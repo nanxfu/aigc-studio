@@ -34,7 +34,7 @@ export interface PromptAnnotation {
   from: number
   to: number
   kind: 'error' | 'warning' | 'risk' | 'weak' | 'strong' | 'clause_miss'
-  source: 'lint' | 'affinity' | 'pre_predict' | 'post_vqa' | 'post_attn'
+  source: 'lint' | 'affinity' | 'pre_predict' | 'post_attn'
   title: string
   detail?: string
   zh?: string

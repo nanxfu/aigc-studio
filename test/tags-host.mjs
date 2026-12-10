@@ -619,7 +619,7 @@ test('M3 post-eval cross-attribution root causes and channel-1 clause_miss annot
   const imgPath = join(dir, 'sample.png')
   await writeFile(imgPath, Buffer.from('png'))
 
-  // 构造 64×64 白盒热力图：token 0 弱峰值（位置衰减），token 1 高峰值且与 token 2 高重叠（IoU > 0.5）
+  // 构造 64×64 白盒热力图：token 0 高峰值，token 1 弱峰值且与 token 0 高重叠（IoU > 0.5），token 2 低峰值无重叠
   const hot = Buffer.alloc(64 * 64, 220).toString('base64')
   const cold = Buffer.alloc(64 * 64, 10).toString('base64')
   const sidecar = {
@@ -632,7 +632,7 @@ test('M3 post-eval cross-attribution root causes and channel-1 clause_miss annot
     prompt: 'red dress, blue hat, golden necklace',
     tokens: [
       { text: 'red dress', from: 0, to: 9, peak: 0.9, map: hot },
-      { text: 'blue hat', from: 11, to: 19, peak: 0.85, map: hot },
+      { text: 'blue hat', from: 11, to: 19, peak: 0.5, map: hot },
       { text: 'golden necklace', from: 21, to: 36, peak: 0.1, map: cold },
     ],
   }
@@ -644,39 +644,67 @@ test('M3 post-eval cross-attribution root causes and channel-1 clause_miss annot
   const evaluated = await evaluatePostGeneration({
     imagePath: imgPath,
     prompt: 'red dress, blue hat, golden necklace',
-    // M5：黑盒主判官已换成端侧 VLM，`vlm_only` / `hybrid_causal` 两种模式都要覆盖。
-    vlmScorer: async () => ({
-      clauses: [
-        { text: 'red dress', from: 0, to: 9, visualStatus: 'hit', score: 0.92, confidence: 0.9, evidence: 'red dress' },
-        { text: 'blue hat', from: 11, to: 19, visualStatus: 'miss', score: 0.18, confidence: 0.8, evidence: 'no hat' },
-        { text: 'golden necklace', from: 21, to: 36, visualStatus: 'partial', score: 0.25, confidence: 0.7, evidence: 'thin chain' },
-      ],
-    }),
+    family: 'SDXL',
     causalScorer: async () => [
-      { index: 0, causalScore: 0.66, map_b64: '' },
-      { index: 1, causalScore: 0.6, map_b64: '' },
+      { index: 0, causalScore: 0.85, map_b64: '' },
+      { index: 1, causalScore: 0.48, map_b64: '' },
       { index: 2, causalScore: 0.05, map_b64: '' },
     ],
   })
-  assert.equal(evaluated.mode, 'hybrid_causal')
+  assert.equal(evaluated.mode, 'whitebox_only')
   assert.equal(evaluated.clauses.length, 3)
   assert.equal(evaluated.clauses[0].visualStatus, 'hit')
-  // 高因果 + 低验真且热力区域重叠 → 注意力竞争（提权会加剧串色）。
+  // 低分且热力区域高重叠 → 注意力竞争（提权会加剧串色，绝不给提权补丁）。
   assert.equal(evaluated.clauses[1].cause, 'attention_competition')
-  // 低因果 + 低验真 → 权重不足（可以提权）。
+  assert.equal(evaluated.clauses[1].fix, undefined)
+  // 低分且无竞争 → 权重不足（SDXL 允许提权）。
   assert.equal(evaluated.clauses[2].cause, 'underweighted')
   assert.equal(evaluated.annotations.length, 2)
   assert.equal(evaluated.annotations[0].kind, 'clause_miss')
+  assert.equal(evaluated.annotations[0].source, 'post_attn')
   assert.equal(evaluated.annotations[1].fix?.label, '提权 +0.15')
 
-  // VLM 不可用（模型未下载 / 图片解码失败）时必须回退到白盒，
-  // 不能被当成「全部漏画」，也不能把缺失当命中。
-  const fallback = await evaluatePostGeneration({
-    imagePath: imgPath,
+  // 无白盒 sidecar 且无 causalScorer 时返回 unconfigured，绝不伪造 clauses。
+  const unconfigured = await evaluatePostGeneration({
+    imagePath: join(dir, 'missing.png'),
     prompt: 'red dress, blue hat, golden necklace',
-    vlmScorer: async () => null,
   })
-  assert.equal(fallback.mode, 'whitebox_only')
+  assert.equal(unconfigured.mode, 'unconfigured')
+  assert.deepEqual(unconfigured.clauses, [])
+
+  // 自然语言系模型（如 FLUX）及空 family 均不吃括号权重语法：underweighted 改为「移至句首」。
+  for (const fam of ['FLUX', '']) {
+    const nonParenEval = await evaluatePostGeneration({
+      imagePath: imgPath,
+      prompt: 'red dress, blue hat, golden necklace',
+      family: fam,
+    })
+    assert.equal(nonParenEval.clauses[2].cause, 'underweighted')
+    assert.equal(nonParenEval.clauses[2].fix?.label, '移至句首')
+    assert.doesNotMatch(nonParenEval.clauses[2].fix?.replacement ?? '', /:1\.15/)
+  }
+
+  // causal-only 且超过 8 段从句时：只向 causalScorer 发送前 8 段；第 9+ 段无分时不伪造 0.5，标为 unknown 且不报错。
+  const longPrompt = Array.from({ length: 10 }, (_, i) => `clause_${i + 1}`).join(', ')
+  let sentCount = 0
+  const causalLong = await evaluatePostGeneration({
+    imagePath: join(dir, 'no-sidecar.png'),
+    prompt: longPrompt,
+    family: 'SDXL',
+    causalScorer: async ({ clauses: list }) => {
+      sentCount = list.length
+      return list.map((c, idx) => ({ index: c.index, causalScore: idx === 0 ? 0.1 : 0.9, map_b64: '' }))
+    },
+  })
+  assert.equal(sentCount, 8)
+  assert.equal(causalLong.mode, 'whitebox_only')
+  assert.equal(causalLong.clauses.length, 10)
+  assert.equal(causalLong.clauses[0].visualStatus, 'miss')
+  assert.equal(causalLong.clauses[8].visualStatus, 'unknown')
+  assert.equal(causalLong.clauses[8].score, null)
+  assert.equal(causalLong.clauses[8].cause, 'unknown')
+  assert.equal(causalLong.clauses[9].visualStatus, 'unknown')
+  assert.equal(causalLong.annotations.length, 1)
 })
 
 test('M4 pre-generation risk predictor gates danbooru, enforces >=0.72 threshold, and merges into analyzeTagPrompt', async () => {
@@ -973,382 +1001,6 @@ test('M4 risk predictor rejects same-dim mismatched L2-A profile (embeddinggemma
   }
 })
 
-test('VLM attribution scorer resolves the precision tier, gates on availability, and yields to generation', async () => {
-  const { createVlmScorer } = await import('../server/prompt-engine/vlm-scorer.js')
-  const { createAttributionRoutes } = await import('../server/routes/attribution.js')
-  const { vlmTierEntries, VLM_DEFAULT_TIER } = await import('../shared/local-models.js')
-
-  const dir = await mkdtemp(join(tmpdir(), 'aigc-vlm-scorer-'))
-  const outputsDir = join(dir, 'outputs')
-  await mkdir(outputsDir, { recursive: true })
-  const imgPath = join(outputsDir, 'shot.png')
-  await writeFile(
-    imgPath,
-    Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=',
-      'base64',
-    ),
-  )
-
-  const entries = vlmTierEntries(VLM_DEFAULT_TIER)
-  assert.ok(entries, '默认档位必须能在注册表里解析出引擎 + 权重 + mmproj')
-  // 引擎解压目录与 vlm-scorer 的约定一致：<models>/vlm-engine/llama-server.exe。
-  const engineDir = join(dir, 'vlm-engine')
-  await mkdir(engineDir, { recursive: true })
-  const enginePath = join(engineDir, 'llama-server.exe')
-  const weightsPath = join(dir, 'weights.gguf')
-  const mmprojPath = join(dir, 'mmproj.gguf')
-  for (const file of [enginePath, weightsPath, mmprojPath]) await writeFile(file, Buffer.from('x'))
-
-  let readyFlag = false
-  const localModels = {
-    async listModels() {
-      const status = readyFlag ? 'ready' : 'missing'
-      return {
-        dir,
-        models: [
-          { id: entries.engine.id, path: join(dir, 'engine.zip'), status },
-          { id: entries.weights.id, path: weightsPath, status },
-          { id: entries.mmproj.id, path: mmprojPath, status },
-        ],
-      }
-    },
-  }
-
-  // 替身运行时：只记录调用，不真的 spawn llama-server。
-  const calls = []
-  const fakeRuntime = {
-    alive: true,
-    status: 'ready',
-    async ensureRunning(spec) {
-      calls.push(spec)
-      return { status: 'ready', tier: spec.tier }
-    },
-    async chat() {
-      // 手写一份合法的 `{items:[...]}` 响应，验证整条解析链。
-      return JSON.stringify({
-        items: [
-          { id: 1, status: 'hit', confidence: 0.9, evidence: 'a red dress', bbox: [10, 20, 300, 400] },
-          { id: 2, status: 'miss', confidence: 0.8, evidence: 'no hat', bbox: null },
-        ],
-      })
-    },
-    async stop() {
-      calls.push('stop')
-    },
-    async yieldToGeneration() {
-      return false
-    },
-  }
-
-  let yieldReason = false
-  const scorer = createVlmScorer({
-    localModels,
-    runtime: fakeRuntime,
-    shouldYield: () => yieldReason,
-  })
-
-  try {
-    // 权重未就绪：必须如实报 false，路由也要如实下发，不能假装可用。
-    assert.equal(await scorer.isAvailable(), false)
-    const ctx = {
-      get(key) {
-        return key === 'workingDirectory' ? { defaultDirectory: dir } : null
-      },
-    }
-    const host = await startHost(createAttributionRoutes({ ctx, log: noopLog, vlm: scorer }))
-    try {
-      const before = await json(host.origin, `${ROUTES.outputAttribution.path}?path=outputs/shot.png`)
-      assert.equal(before.status, 200)
-      assert.equal(before.body.vlmAvailable, false)
-
-      readyFlag = true
-      assert.equal(await scorer.isAvailable(), true)
-      const after = await json(host.origin, `${ROUTES.outputAttribution.path}?path=outputs/shot.png`)
-      assert.equal(after.body.vlmAvailable, true)
-    } finally {
-      await closeServer(host.server)
-    }
-
-    // 未就绪时打分器返回 null（上层降级为白盒），且不会拉起服务。
-    readyFlag = false
-    assert.equal(await scorer({ imagePath: imgPath, prompt: 'red dress, hat' }), null)
-    assert.equal(calls.length, 0)
-
-    // 生图进行中同样直接降级，绝不与 sd-server 抢显存。
-    readyFlag = true
-    yieldReason = 'job_running'
-    assert.equal(await scorer({ imagePath: imgPath, prompt: 'red dress, hat' }), null)
-    assert.equal(calls.length, 0)
-
-    // 正常路径：拉起默认（高精）档并解析出两条从句。
-    yieldReason = false
-    const result = await scorer({ imagePath: imgPath, prompt: 'red dress, hat' })
-    assert.ok(result, '就绪且未让路时必须返回结果')
-    assert.equal(result.tier, VLM_DEFAULT_TIER)
-    assert.equal(calls[0].modelPath, weightsPath)
-    assert.equal(calls[0].mmprojPath, mmprojPath)
-    assert.equal(result.clauses.length, 2)
-    assert.equal(result.clauses[0].visualStatus, 'hit')
-    assert.deepEqual(result.clauses[0].bbox, [10, 20, 300, 400])
-    assert.equal(result.clauses[1].visualStatus, 'miss')
-    assert.equal(result.clauses[1].bbox, null)
-  } finally {
-    await scorer.dispose()
-  }
-})
-
-test('M5 post-eval 2x2 matrix separates unweighted clauses from generation collapse', async () => {
-  const { evaluatePostGeneration } = await import('../server/prompt-engine/post-eval.js')
-
-  const dir = await mkdtemp(join(tmpdir(), 'aigc-m5-matrix-'))
-  const imgPath = join(dir, 'sample.png')
-  await writeFile(imgPath, Buffer.from('png'))
-  const prompt = 'red dress, blue hat, golden necklace'
-
-  // 视觉状态全部 miss；白盒因果一条高、一条低，验证四象限的修复建议方向相反。
-  const vlmScorer = async () => ({
-    clauses: [
-      { text: 'red dress', from: 0, to: 9, visualStatus: 'miss', score: 0.12, confidence: 0.9, evidence: 'none' },
-      { text: 'blue hat', from: 11, to: 19, visualStatus: 'miss', score: 0.12, confidence: 0.9, evidence: 'none' },
-      { text: 'golden necklace', from: 21, to: 36, visualStatus: 'hit', score: 0.9, confidence: 0.9, evidence: 'yes' },
-    ],
-  })
-  const causalScorer = async () => [
-    { index: 0, causalScore: 0.72, map_b64: '' },
-    { index: 1, causalScore: 0.02, map_b64: '' },
-    { index: 2, causalScore: 0.01, map_b64: '' },
-  ]
-
-  const result = await evaluatePostGeneration({
-    imagePath: imgPath,
-    prompt,
-    family: 'SDXL',
-    vlmScorer,
-    causalScorer,
-  })
-  assert.equal(result.mode, 'hybrid_causal')
-  assert.equal(result.clauses.length, 3)
-
-  // 高因果 + 低验真 → 生成崩坏：绝不能给提权建议。
-  assert.equal(result.clauses[0].cause, 'generation_collapse')
-  assert.equal(result.clauses[0].fix, undefined)
-  // 低因果 + 低验真 → 权重不足：可以给提权补丁。
-  assert.equal(result.clauses[1].cause, 'underweighted')
-  assert.ok(result.clauses[1].fix)
-  // 高验真 + 低因果 → 靠先验顺带画出，属于冗余。
-  assert.equal(result.clauses[2].cause, 'prior_implied')
-  assert.equal(result.annotations.length, 2)
-
-  // 无白盒数据时降级为 vlm_only，仍然给出视觉依据。
-  const vlmOnly = await evaluatePostGeneration({ imagePath: imgPath, prompt, vlmScorer })
-  assert.equal(vlmOnly.mode, 'vlm_only')
-  assert.equal(vlmOnly.clauses.length, 3)
-
-  // 两条链路都不可用时返回引导，且不得伪造 clauses。
-  const none = await evaluatePostGeneration({ imagePath: imgPath, prompt })
-  assert.equal(none.mode, 'unconfigured')
-  assert.deepEqual(none.clauses, [])
-})
-
-test('M5 review fixes: vlm_only surfaces evidence, never boosts distorted, prunes causalScorer, and supports non_visual + assistant VLM', async () => {
-  const { evaluatePostGeneration } = await import('../server/prompt-engine/post-eval.js')
-  const { evaluateWithVlm } = await import('../server/prompt-engine/vlm-eval.js')
-  const { createVlmScorer } = await import('../server/prompt-engine/vlm-scorer.js')
-
-  const dir = await mkdtemp(join(tmpdir(), 'aigc-m5-review-'))
-  const imgPath = join(dir, 'sample.png')
-  // 最小合法 PNG 魔数头，便于 imageDataUrl 正确识别 MIME。
-  await writeFile(imgPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]))
-
-  // 1) vlm-eval 原生 non_visual 状态，不再用英文硬正则误杀含 volumetric lighting / bokeh / nsfw 的从句。
-  let capturedPrompt = ''
-  const vlmOut = await evaluateWithVlm({
-    imagePath: imgPath,
-    prompt: 'masterpiece, volumetric lighting on wet skin, 2boys',
-    runtime: {
-      async chat({ userPrompt }) {
-        capturedPrompt = userPrompt
-        return JSON.stringify({
-          items: [
-            { id: 1, status: 'non_visual', confidence: 0.99, evidence: 'abstract quality tag', bbox: null },
-            { id: 2, status: 'distorted', confidence: 0.85, evidence: 'harsh artifacts on torso', bbox: [100, 100, 500, 500] },
-            { id: 3, status: 'miss', confidence: 0.9, evidence: 'only one man visible', bbox: null },
-          ],
-        })
-      },
-    },
-  })
-  assert.ok(capturedPrompt.includes('volumetric lighting on wet skin'))
-  assert.equal(vlmOut.clauses.length, 3)
-  assert.equal(vlmOut.clauses[0].visualStatus, 'non_visual')
-  assert.equal(vlmOut.clauses[0].meta, true)
-
-  // 2) vlm_only 模式：distorted 绝不给提权；annotation.detail 必须保留 VLM 视觉依据且不得伪造白盒注意力结论。
-  const vlmOnly = await evaluatePostGeneration({
-    imagePath: imgPath,
-    prompt: 'masterpiece, volumetric lighting on wet skin, 2boys',
-    vlmScorer: async () => vlmOut,
-  })
-  assert.equal(vlmOnly.mode, 'vlm_only')
-  assert.equal(vlmOnly.clauses[1].cause, 'generation_collapse')
-  assert.equal(vlmOnly.clauses[1].fix, undefined)
-  assert.match(vlmOnly.clauses[1].detail, /harsh artifacts on torso/)
-  assert.match(vlmOnly.clauses[2].detail, /only one man visible/)
-  assert.doesNotMatch(vlmOnly.clauses[2].detail, /几乎没有为这条从句分配注意力/)
-  assert.equal(vlmOnly.annotations.length, 2)
-
-  // 3) VLM 疑点剪枝：causalScorer 只能收到 2 条问题从句（跳过 non_visual / hit）。
-  let prunedIndices = []
-  await evaluatePostGeneration({
-    imagePath: imgPath,
-    prompt: 'masterpiece, volumetric lighting on wet skin, 2boys',
-    vlmScorer: async () => vlmOut,
-    causalScorer: async ({ clauses }) => {
-      prunedIndices = clauses.map((c) => c.index)
-      return clauses.map((c) => ({ index: c.index, causalScore: 0.05 }))
-    },
-  })
-  assert.deepEqual(prunedIndices, [1, 2])
-
-  // 4) 复用创作助手视觉模型（无本机 GGUF 时自动走助手通道）。
-  const fakeCtx = {
-    get(key) {
-      if (key === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'mock', model: 'mock-vlm' }) }
-      if (key === 'llm') {
-        return {
-          describe: () => ({ configured: true }),
-          async *stream({ messages }) {
-            const hasImage = messages?.[0]?.content?.some((b) => b.type === 'image' && b.mimeType === 'image/png')
-            assert.equal(hasImage, true)
-            yield {
-              type: 'text-delta',
-              text: JSON.stringify({
-                items: [{ id: 1, status: 'hit', confidence: 0.95, evidence: 'clear blue sky', bbox: [0, 0, 500, 300] }],
-              }),
-            }
-          },
-        }
-      }
-      return null
-    },
-  }
-  const assistantScorer = createVlmScorer({ ctx: fakeCtx })
-  assert.equal(await assistantScorer.isAvailable(), true)
-  const scored = await assistantScorer({ imagePath: imgPath, prompt: 'blue sky' })
-  assert.equal(scored?.provider, 'assistant')
-  assert.equal(scored?.clauses?.[0]?.visualStatus, 'hit')
-  await assistantScorer.dispose()
-})
-
-test('VLM Phase 2 rollout: compact GBNF grammar, parser, and 768px long-edge downscaling', async () => {
-  const {
-    buildCompactGrammar,
-    evaluateWithVlm,
-    imageDataUrl,
-    LOCAL_VLM_MAX_EDGE,
-    parseCompactVlmItems,
-  } = await import('../server/prompt-engine/vlm-eval.js')
-  const { __test: maskTest, resizeImageToPng } = await import('../server/local-gpu/mask.js')
-
-  assert.equal(LOCAL_VLM_MAX_EDGE, 768)
-
-  // 1) GBNF 语法包含编号锚点与五态词表。
-  const grammar = buildCompactGrammar(3)
-  assert.match(grammar, /root ::= item0 item1 item2/)
-  assert.match(grammar, /item0 ::= "1:" label space/)
-  assert.match(grammar, /item2 ::= "3:" label space/)
-  assert.match(grammar, /"non_visual"/)
-
-  // 2) 紧凑输出解析（含 non_visual 元词标记与空输出兜底）。
-  const sampleClauses = [
-    { index: 0, text: 'masterpiece' },
-    { index: 1, text: 'golden autumn tree' },
-    { index: 2, text: 'wooden boat' },
-  ]
-  const parsed = parseCompactVlmItems('1:non_visual 2:hit 3:miss ', sampleClauses)
-  assert.equal(parsed?.length, 3)
-  assert.equal(parsed?.[0]?.visualStatus, 'non_visual')
-  assert.equal(parsed?.[0]?.meta, true)
-  assert.equal(parsed?.[1]?.visualStatus, 'hit')
-  assert.equal(parsed?.[2]?.visualStatus, 'miss')
-  assert.equal(parseCompactVlmItems('no valid tokens here', sampleClauses), null)
-
-  // 3) 大图按长边 768px 等比降采样（1536×1024 → 768×512），小图原样不重编码。
-  const { deflateSync } = await import('node:zlib')
-  const makeSolidPng = (w, h) => {
-    const raw = Buffer.alloc((w * 3 + 1) * h)
-    const crcTable = new Uint32Array(256)
-    for (let i = 0; i < 256; i += 1) {
-      let c = i
-      for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
-      crcTable[i] = c >>> 0
-    }
-    const chunk = (type, data) => {
-      const t = Buffer.from(type, 'ascii')
-      const len = Buffer.alloc(4)
-      len.writeUInt32BE(data.length, 0)
-      let crc = 0xffffffff
-      for (const buf of [t, data]) {
-        for (const byte of buf) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8)
-      }
-      const out = Buffer.alloc(4)
-      out.writeUInt32BE((crc ^ 0xffffffff) >>> 0, 0)
-      return Buffer.concat([len, t, data, out])
-    }
-    const ihdr = Buffer.alloc(13)
-    ihdr.writeUInt32BE(w, 0)
-    ihdr.writeUInt32BE(h, 4)
-    ihdr[8] = 8
-    ihdr[9] = 2
-    return Buffer.concat([
-      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-      chunk('IHDR', ihdr),
-      chunk('IDAT', deflateSync(raw)),
-      chunk('IEND', Buffer.alloc(0)),
-    ])
-  }
-
-  const bigPng = makeSolidPng(1536, 1024)
-  const resized = await resizeImageToPng(bigPng, LOCAL_VLM_MAX_EDGE)
-  assert.equal(resized?.resized, true)
-  assert.equal(resized?.width, 768)
-  assert.equal(resized?.height, 512)
-
-  const smallPng = makeSolidPng(640, 480)
-  const untouched = await resizeImageToPng(smallPng, LOCAL_VLM_MAX_EDGE)
-  assert.equal(untouched?.resized, false)
-  assert.equal(untouched?.width, 640)
-
-  // 4) evaluateWithVlm(format: 'compact', maxEdge: 768) 传出 grammar 且传入降采后图片。
-  const dir = await mkdtemp(join(tmpdir(), 'aigc-vlm-compact-'))
-  const bigPath = join(dir, 'big.png')
-  await writeFile(bigPath, bigPng)
-  const scaledUrl = await imageDataUrl(bigPath, { maxEdge: LOCAL_VLM_MAX_EDGE })
-  const scaledBuf = Buffer.from(String(scaledUrl).split(',')[1] ?? '', 'base64')
-  const scaledHeader = maskTest.pngHeaderOf(scaledBuf)
-  assert.equal(scaledHeader?.width, 768)
-  assert.equal(scaledHeader?.height, 512)
-
-  let seenGrammar = ''
-  const out = await evaluateWithVlm({
-    imagePath: bigPath,
-    prompt: 'masterpiece, golden autumn tree, wooden boat',
-    maxEdge: LOCAL_VLM_MAX_EDGE,
-    format: 'compact',
-    runtime: {
-      async chat({ grammar: g }) {
-        seenGrammar = g ?? ''
-        return '1:non_visual 2:hit 3:miss '
-      },
-    },
-  })
-  assert.match(seenGrammar, /item0 ::= "1:" label space/)
-  assert.equal(out?.clauses?.length, 3)
-  assert.equal(out?.clauses?.[0]?.visualStatus, 'non_visual')
-  assert.equal(out?.clauses?.[1]?.visualStatus, 'hit')
-  assert.equal(out?.clauses?.[2]?.visualStatus, 'miss')
-})
 
 test('L2-A startBackgroundDownload loads session before vector build and setProfile updates paths', async () => {
   const { createSemanticEngine } = await import('../server/prompt-engine/semantic.js')
@@ -1489,7 +1141,7 @@ test('L2-A GPU acceleration toggles via route, persists, and falls back to 0-VRA
   }
 })
 
-test('M5 causalScorer: Diffusers Worker attribution_delta upgrades post-eval to hybrid_causal and splits 2x2 causes', async () => {
+test('M5 causalScorer: Diffusers Worker attribution_delta drives whitebox_only evaluation', async () => {
   const { createCausalScorer } = await import('../server/prompt-engine/causal-scorer.js')
   const { evaluatePostGeneration } = await import('../server/prompt-engine/post-eval.js')
 
@@ -1512,14 +1164,6 @@ test('M5 causalScorer: Diffusers Worker attribution_delta upgrades post-eval to 
     'utf8',
   )
 
-  const vlmScorer = async () => ({
-    clauses: [
-      { text: 'red dress', from: 0, to: 9, visualStatus: 'hit', score: 0.92, confidence: 0.95, evidence: 'red dress clear' },
-      { text: 'blue hat', from: 11, to: 19, visualStatus: 'miss', score: 0.1, confidence: 0.9, evidence: 'no blue hat' },
-      { text: 'golden necklace', from: 21, to: 36, visualStatus: 'distorted', score: 0.25, confidence: 0.88, evidence: 'broken chain' },
-    ],
-  })
-
   const captured = []
   const causalScorer = createCausalScorer({
     remoteSession: {
@@ -1534,10 +1178,9 @@ test('M5 causalScorer: Diffusers Worker attribution_delta upgrades post-eval to 
           grid: 64,
           degenerate: false,
           results: [
-            // index 0 → suspect[0]（原从句 1：blue hat）低因果 → 没用力
-            { index: 0, causal_score: 0.04, early_score: 0.03, mid_score: 0.05, map_b64: 'AAEC' },
-            // index 1 → suspect[1]（原从句 2：golden necklace）高因果 → 用力但画崩
-            { index: 1, causal_score: 0.68, early_score: 0.52, mid_score: 0.84, map_b64: 'AwQF' },
+            { index: 0, causal_score: 0.85, early_score: 0.8, mid_score: 0.9, map_b64: 'AAEC' },
+            { index: 1, causal_score: 0.04, early_score: 0.03, mid_score: 0.05, map_b64: 'AwQF' },
+            { index: 2, causal_score: 0.68, early_score: 0.52, mid_score: 0.84, map_b64: 'BwgJ' },
           ],
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
@@ -1550,7 +1193,6 @@ test('M5 causalScorer: Diffusers Worker attribution_delta upgrades post-eval to 
     imagePath: imgPath,
     prompt,
     family: 'SDXL',
-    vlmScorer,
     causalScorer,
   })
 
@@ -1562,35 +1204,27 @@ test('M5 causalScorer: Diffusers Worker attribution_delta upgrades post-eval to 
     taskIndex: 1,
     prompt,
     negativePrompt: 'blurry',
-    ablatedPrompts: ['red dress, golden necklace', 'red dress, blue hat'],
+    ablatedPrompts: ['blue hat, golden necklace', 'red dress, golden necklace', 'red dress, blue hat'],
     cfgScale: 6.5,
   })
 
-  assert.equal(result.mode, 'hybrid_causal')
-  // 原从句 1（blue hat）：低因果 + 低验真 → 没用力（underweighted，允许提权）
+  assert.equal(result.mode, 'whitebox_only')
+  assert.equal(result.clauses[0].visualStatus, 'hit')
   assert.equal(result.clauses[1].cause, 'underweighted')
   assert.equal(result.clauses[1].causalScore, 0.04)
   assert.equal(result.clauses[1].causalSource, 'delta')
   assert.ok(result.clauses[1].fix)
-  // 原从句 2（golden necklace）：高因果 + 低验真 → 用力但画崩（generation_collapse，绝不提权）
-  assert.equal(result.clauses[2].cause, 'generation_collapse')
+  assert.equal(result.clauses[2].visualStatus, 'partial')
   assert.equal(result.clauses[2].causalScore, 0.68)
-  assert.equal(result.clauses[2].fix, undefined)
 })
 
-test('M5 causalScorer: gracefully falls back to vlm_only on LatentsUnavailable, missing latents, unpatched sd-server, and shouldYield', async () => {
+test('M5 causalScorer: gracefully returns unconfigured on LatentsUnavailable, missing latents, unpatched sd-server, and shouldYield', async () => {
   const { createCausalScorer } = await import('../server/prompt-engine/causal-scorer.js')
   const { evaluatePostGeneration } = await import('../server/prompt-engine/post-eval.js')
 
   const prompt = 'red dress, blue hat'
-  const vlmScorer = async () => ({
-    clauses: [
-      { text: 'red dress', from: 0, to: 9, visualStatus: 'hit', score: 0.9, confidence: 0.9, evidence: 'ok' },
-      { text: 'blue hat', from: 11, to: 19, visualStatus: 'miss', score: 0.1, confidence: 0.9, evidence: 'missing' },
-    ],
-  })
 
-  // 1) Worker 返回 404 latents_not_found（LatentsUnavailable）→ 优雅回落 vlm_only
+  // 1) Worker 返回 404 latents_not_found（LatentsUnavailable）→ 无 sidecar 时优雅回落 unconfigured
   const workerDir = await mkdtemp(join(tmpdir(), 'aigc-m5-worker-404-'))
   const workerImg = join(workerDir, '01.png')
   await writeFile(workerImg, Buffer.from('png'))
@@ -1611,12 +1245,11 @@ test('M5 causalScorer: gracefully falls back to vlm_only on LatentsUnavailable, 
   const fallback404 = await evaluatePostGeneration({
     imagePath: workerImg,
     prompt,
-    vlmScorer,
     causalScorer: scorer404,
   })
-  assert.equal(fallback404.mode, 'vlm_only')
+  assert.equal(fallback404.mode, 'unconfigured')
 
-  // 2) 本机 sd-server 缺少探针潜变量文件 → 不发起网络请求，优雅回落 vlm_only
+  // 2) 本机 sd-server 缺少探针潜变量文件 → 不发起网络请求，优雅回落 unconfigured
   const localDir = await mkdtemp(join(tmpdir(), 'aigc-m5-local-missing-'))
   const localImg = join(localDir, '01.png')
   await writeFile(localImg, Buffer.from('png'))
@@ -1637,13 +1270,12 @@ test('M5 causalScorer: gracefully falls back to vlm_only on LatentsUnavailable, 
   const fallbackMissing = await evaluatePostGeneration({
     imagePath: localImg,
     prompt,
-    vlmScorer,
     causalScorer: scorerNoLatents,
   })
-  assert.equal(fallbackMissing.mode, 'vlm_only')
+  assert.equal(fallbackMissing.mode, 'unconfigured')
   assert.equal(fetchCalled, 0)
 
-  // 3) 存在探针文件但运行的是未打补丁 sd-server（返回 404 / 400）→ 优雅回落 vlm_only
+  // 3) 存在探针文件但运行的是未打补丁 sd-server（返回 404 / 400）→ 优雅回落 unconfigured
   await writeFile(join(localDir, '01.step008.latents.bin'), Buffer.from('SDCPPLT1'))
   const scorerUnpatched = createCausalScorer({
     getLocalGpuEndpoint: () => 'http://127.0.0.1:8188',
@@ -1657,12 +1289,11 @@ test('M5 causalScorer: gracefully falls back to vlm_only on LatentsUnavailable, 
   const fallbackUnpatched = await evaluatePostGeneration({
     imagePath: localImg,
     prompt,
-    vlmScorer,
     causalScorer: scorerUnpatched,
   })
-  assert.equal(fallbackUnpatched.mode, 'vlm_only')
+  assert.equal(fallbackUnpatched.mode, 'unconfigured')
 
-  // 4) shouldYield 触发（生图队列运行中）→ 直接跳过不发请求，回落 vlm_only
+  // 4) shouldYield 触发（生图队列运行中）→ 直接跳过不发请求，回落 unconfigured
   let yieldFetchCalls = 0
   const scorerYield = createCausalScorer({
     remoteSession: { connection: () => ({ endpoint: 'http://127.0.0.1:9999', token: 'tok' }) },
@@ -1676,10 +1307,9 @@ test('M5 causalScorer: gracefully falls back to vlm_only on LatentsUnavailable, 
   const fallbackYield = await evaluatePostGeneration({
     imagePath: workerImg,
     prompt,
-    vlmScorer,
     causalScorer: scorerYield,
   })
-  assert.equal(fallbackYield.mode, 'vlm_only')
+  assert.equal(fallbackYield.mode, 'unconfigured')
   assert.equal(yieldFetchCalls, 0)
 })
 
@@ -1721,12 +1351,13 @@ test('M5 causalScorer: local sd-server DGL attribution::causal_delta request bui
             degenerate: false,
             grid: 64,
             results: [
-              // local index 0 → 原从句 1（blue hat）：高因果
+              { index: 0, causal_score: 0.9, map: [0.1, 0.1, 0.1] },
               {
-                index: 0,
+                index: 1,
                 causal_score: isMid ? 0.6 : 0.4,
                 map: isMid ? [0, 0.5, 1] : [0.2, 0.2, 0.2],
               },
+              { index: 2, causal_score: 0.85, map: [0.1, 0.1, 0.1] },
             ],
           },
         }),
@@ -1736,19 +1367,10 @@ test('M5 causalScorer: local sd-server DGL attribution::causal_delta request bui
     logger: noopLog,
   })
 
-  const vlmScorer = async () => ({
-    clauses: [
-      { text: 'red dress', from: 0, to: 9, visualStatus: 'hit', score: 0.9, confidence: 0.9, evidence: 'ok' },
-      { text: 'blue hat', from: 11, to: 19, visualStatus: 'miss', score: 0.1, confidence: 0.9, evidence: 'missing' },
-      { text: 'wooden bridge', from: 21, to: 34, visualStatus: 'hit', score: 0.92, confidence: 0.9, evidence: 'ok' },
-    ],
-  })
-
   const evaluated = await evaluatePostGeneration({
     imagePath: imgPath,
     prompt,
     family: 'SDXL',
-    vlmScorer,
     causalScorer,
   })
 
@@ -1757,16 +1379,19 @@ test('M5 causalScorer: local sd-server DGL attribution::causal_delta request bui
   assert.match(requests[0].body.script, /attribution::causal_delta/)
   assert.equal(requests[0].body.inputs.prompt, prompt)
   assert.equal(requests[0].body.inputs.negative_prompt, 'lowres')
-  assert.deepEqual(requests[0].body.inputs.ablated_prompts, ['red dress, wooden bridge'])
+  assert.deepEqual(requests[0].body.inputs.ablated_prompts, [
+    'blue hat, wooden bridge',
+    'red dress, wooden bridge',
+    'red dress, blue hat',
+  ])
   assert.equal(requests[0].body.inputs.cfg_scale, 4.5)
   assert.equal(requests[0].body.inputs.latents, stepEarly)
   assert.equal(requests[1].body.inputs.latents, stepMid)
 
-  assert.equal(evaluated.mode, 'hybrid_causal')
-  // 双步均值 (0.4 + 0.6) / 2 = 0.5 ≥ CAUSAL_HIGH → generation_collapse，不给提权
+  assert.equal(evaluated.mode, 'whitebox_only')
+  // 双步均值 (0.4 + 0.6) / 2 = 0.5 → partial
   assert.equal(evaluated.clauses[1].causalScore, 0.5)
-  assert.equal(evaluated.clauses[1].cause, 'generation_collapse')
-  assert.equal(evaluated.clauses[1].fix, undefined)
+  assert.equal(evaluated.clauses[1].visualStatus, 'partial')
   // 晚步 float [0, 0.5, 1] → uint8 [0, 128, 255] base64
   assert.equal(evaluated.clauses[1].map, Buffer.from([0, 128, 255]).toString('base64'))
 })

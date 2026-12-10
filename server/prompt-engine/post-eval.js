@@ -1,15 +1,12 @@
 /**
- * 成图后生效度复盘与白盒/黑盒交叉根因诊断（M5，宿主侧）。
+ * 成图后白盒归因复盘与根因诊断（宿主侧）。
  *
- * 两条正交证据：
- *  - 白盒因果贡献 `S_causal`：模型有没有「为这条从句用力」（Diffusers Δε / sd.cpp 探针 / 热力图峰值）；
- *  - 黑盒视觉验真：画面到底「画对没」（端侧无审查 VLM，唯一黑盒主判官）。
+ * 只消费真实白盒数据：
+ *  - 热力图 sidecar（`<stem>.attr.json.gz`，来自 Diffusers DAAM / ConceptAttention）；
+ *  - 单步因果差分 `Δε`（来自 Diffusers `/attribution_delta` 或本机 `sd-server` DGL 探针）。
  *
- * 2×2 交叉是这套复盘的核心价值：只有把两者都拿到，才能区分「模型根本没理这句话」
- * 与「模型很努力但画崩了」——这两种情况的修复动作完全相反（前者提权/前置，后者绝不能提权）。
- *
- * 降级策略：没有白盒数据（云端 API 成图、旧图）时以 `vlm_only` 运行，只出视觉状态与 BBox；
- * 没有 VLM 时退回 `whitebox_only`，只出注意力峰值与位置/弱词推断。两条都没有则返回引导。
+ * 无白盒数据时（例如商业 API 成图或未生成归因数据的旧图）直接返回 `unconfigured`，
+ * 不再调用黑盒 VLM 猜测画面内容。
  *
  * @module server/prompt-engine/post-eval
  */
@@ -22,31 +19,27 @@ import { gunzipSync } from 'node:zlib'
 import { normalizePromptAnnotations } from '../../shared/prompt-protocol.js'
 import { normalizeTagKey } from '../../shared/tag-lexicon.js'
 import { readAffinity } from './affinity.js'
+import { MAX_ABLATED_CLAUSES } from './causal-scorer.js'
 import { MAX_PROMPT_CLAUSES, splitPromptClauses } from './clauses.js'
 import { clipBudgetFor } from './lexicon.js'
 
 export { splitPromptClauses }
 
-/** 旧口径阈值：仅用于 `whitebox_only` 降级路径把注意力峰值映射成状态。 */
+/** 白盒响应分阈值：低于该值视为漏画（`miss`），介于该值与 0.72 之间视为弱响应（`partial`）。 */
 export const CLAUSE_MISS_THRESHOLD = 0.45
 
-/** 2×2 矩阵的根因类型（对应规划 §2 的表）。 */
+/** 白盒归因根因类型。 */
 export const CAUSES = Object.freeze({
   verifiedHit: 'verified_hit',
+  unknown: 'unknown',
   positionDecay: 'position_decay',
   weakTag: 'weak_tag',
   underweighted: 'underweighted',
   attentionCompetition: 'attention_competition',
-  generationCollapse: 'generation_collapse',
-  priorImplied: 'prior_implied',
 })
 
-/** 白盒因果贡献的分档阈值：高于 high 视为「模型确实在响应这条从句」。 */
-const CAUSAL_HIGH = 0.35
-const CAUSAL_LOW = 0.12
-
-/** 视觉状态里需要向用户报问题的三种。 */
-const PROBLEM_STATUSES = new Set(['partial', 'miss', 'distorted'])
+/** 响应偏低、需要向用户提示的两种状态。 */
+const PROBLEM_STATUSES = new Set(['partial', 'miss'])
 
 /** 根据成品图路径推导同目录 `<stem>.attr.json.gz` sidecar 路径。 */
 export function sidecarPathFor(imageAbsolutePath) {
@@ -56,7 +49,7 @@ export function sidecarPathFor(imageAbsolutePath) {
   return join(dir, `${stem}.attr.json.gz`)
 }
 
-/** 读取并解压白盒/黑盒热力图 sidecar；不存在或损坏时返回 null。 */
+/** 读取并解压白盒热力图 sidecar；不存在或损坏时返回 null。 */
 export async function readAttributionSidecar(imageAbsolutePath) {
   if (typeof imageAbsolutePath !== 'string' || !imageAbsolutePath) return null
   const sidecar = sidecarPathFor(imageAbsolutePath)
@@ -85,7 +78,7 @@ export function computeHeatmapIoU(bufA, bufB, threshold = 140) {
   return union > 0 ? inter / union : 0
 }
 
-/** 把漏画从句移到句首（CLIP Chunk 1）的确定性补丁。 */
+/** 把低响应从句移到句首（CLIP Chunk 1）的确定性补丁。 */
 function moveClauseToFront(prompt, clause) {
   const value = String(prompt ?? '')
   const before = value.slice(0, clause.from).replace(/[\s,，]+$/, '')
@@ -94,7 +87,16 @@ function moveClauseToFront(prompt, clause) {
   return rest ? `${clause.text}, ${rest}` : clause.text
 }
 
-/** 给漏画从句快速提权 +0.15 的确定性补丁。 */
+/** 括号权重 `(clause:1.15)` 仅对 CLIP 权重系模型（SDXL / SD1.5 等）有效；FLUX / Qwen / Sana 等自然语言编码器不吃括号语法。 */
+const PAREN_WEIGHT_FAMILIES = new Set(['sdxl', 'sd15', 'sd1.5', 'pony', 'illustrious'])
+
+export function supportsParenWeight(family) {
+  const normalized = typeof family === 'string' ? family.trim().toLowerCase() : ''
+  if (!normalized) return false
+  return PAREN_WEIGHT_FAMILIES.has(normalized)
+}
+
+/** 给低响应从句快速提权 +0.15 的确定性补丁。 */
 function boostClauseWeight(clauseText) {
   const trimmed = String(clauseText ?? '').trim()
   const wrapped = /^\(([^()]+?)\s*:\s*(-?\d+(?:\.\d+)?)\)$/.exec(trimmed)
@@ -105,13 +107,13 @@ function boostClauseWeight(clauseText) {
   return `(${trimmed}:1.15)`
 }
 
-/** 从 sidecar 里找覆盖该从句的热力图 token（用于因果代理与 IoU 竞争检测）。 */
+/** 从 sidecar 里找覆盖该从句的热力图 token（用于注意力峰值与 IoU 竞争检测）。 */
 function tokenForClause(sidecar, clause) {
   if (!Array.isArray(sidecar?.tokens)) return null
   return sidecar.tokens.find((t) => t && t.from <= clause.to && t.to >= clause.from) ?? null
 }
 
-/** 把注意力峰值/因果分统一成 0..1；缺值时返回 null（而不是 0.5，避免伪造中间值）。 */
+/** 把注意力峰值/因果分统一成 0..1；缺值时返回 null。 */
 function numericScore(value) {
   const n = Number(value)
   if (!Number.isFinite(n)) return null
@@ -122,7 +124,6 @@ function numericScore(value) {
  * 白盒因果贡献。
  *
  * 优先用 Δε 的 `causalScore`（有真实单步差分时），否则退回注意力热力图的相对峰值。
- * 两者的量纲不同，所以返回值带上来源，前端提示语可以据此说明「依据来自注意力峰值还是因果差分」。
  */
 function causalOf(clause, { causalByIndex, sidecar, index }) {
   const direct = causalByIndex?.get(index)
@@ -136,26 +137,16 @@ function causalOf(clause, { causalByIndex, sidecar, index }) {
   return { score: null, source: 'none', map: '' }
 }
 
-/** 把 VLM 客观视觉依据拼到诊断文案前，避免编辑器悬停时丢失实际观察结果。 */
-function withEvidence(evidence, detail) {
-  const obs = typeof evidence === 'string' ? evidence.trim() : ''
-  if (!obs) return detail
-  return detail ? `视觉依据：${obs}。${detail}` : `视觉依据：${obs}`
-}
-
 /**
- * 2×2 交叉诊断。
- *
- * 关键决策：
- *  - **无白盒数据（`causalScore === null`）绝不伪造「模型没分配注意力」**，直接以 VLM 视觉证据为主；
- *    若 VLM 已判为 `distorted`（画崩），即便没有白盒也不给提权建议；
- *  - **高因果 + 低验真时绝不给提权建议**，避免把同区域注意力挤得更死。
+ * 白盒根因诊断：
+ *  - 优先检查热力图空间重叠（IoU > 0.5）：若存在注意力竞争/串色，绝不建议提权；
+ *  - 否则结合 CLIP 分块位置与模型词表亲和度区分位置衰减、弱响应词与权重不足。
  */
-export function diagnose({ clause, prompt, causal, visualStatus, evidence = '', affinity, sidecar, clipBoundaries }) {
-  if (visualStatus === 'non_visual') {
-    return { cause: CAUSES.verifiedHit, detail: '' }
+export function diagnose({ clause, prompt, family = '', causal, visualStatus, affinity, sidecar, clipBoundaries }) {
+  if (visualStatus === 'unknown' || causal.score === null) {
+    return { cause: CAUSES.unknown, detail: '' }
   }
-
+  const competition = findCompetition(clause, sidecar)
   const key = normalizeTagKey(clause.text)
   const weakSet = new Set(
     affinity && Array.isArray(affinity.weak) ? affinity.weak.map((v) => normalizeTagKey(v)).filter(Boolean) : [],
@@ -163,77 +154,21 @@ export function diagnose({ clause, prompt, causal, visualStatus, evidence = '', 
   const firstBoundary = Array.isArray(clipBoundaries) && clipBoundaries.length > 0 ? clipBoundaries[0] : null
   const inLateChunk = firstBoundary !== null && clause.from >= firstBoundary
   const causalScore = causal.score
+  const metricLabel = causal.source === 'delta' ? '因果差分' : '注意力峰值'
 
-  // ---- 低验真：画面没画对 ----
   if (PROBLEM_STATUSES.has(visualStatus)) {
-    // 路径 A：无白盒数据（`vlm_only`），诚实基于 VLM 视觉证据与静态先验（CLIP 分块 / 词表亲和度）诊断。
-    if (causalScore === null) {
-      if (visualStatus === 'distorted') {
-        return {
-          cause: CAUSES.generationCollapse,
-          detail: withEvidence(
-            evidence,
-            '画面呈现存在畸变或融合错误，属于生成崩坏。不建议提权；可换姿势 / 构图参考，或对局部区域重绘。',
-          ),
-        }
-      }
-      if (inLateChunk) {
-        const moved = moveClauseToFront(prompt, clause)
-        return {
-          cause: CAUSES.positionDecay,
-          detail: withEvidence(evidence, '该从句位于 CLIP 第 2/3 块，可能存在位置衰减；建议移至句首。'),
-          fix:
-            moved !== prompt
-              ? { label: '移至句首', replaceFrom: 0, replaceTo: String(prompt ?? '').length, replacement: moved }
-              : undefined,
-        }
-      }
-      if (weakSet.has(key)) {
-        return {
-          cause: CAUSES.weakTag,
-          detail: withEvidence(evidence, `「${clause.text}」在当前模型词表雷达中为弱响应词，建议替换为同类强响应词。`),
-        }
-      }
-      const boosted = boostClauseWeight(clause.text)
+    if (competition) {
       return {
-        cause: CAUSES.underweighted,
-        detail: withEvidence(evidence, '画面未充分体现该从句；可尝试前置描写或小幅提权。'),
-        fix:
-          boosted !== clause.text
-            ? { label: '提权 +0.15', replaceFrom: clause.from, replaceTo: clause.to, replacement: boosted }
-            : undefined,
+        cause: CAUSES.attentionCompetition,
+        detail: `该从句${metricLabel}偏低（${fmt(causalScore)}），且与「${competition.text}」的热力区域高度重叠（IoU ${competition.iou.toFixed(2)}），存在注意力竞争/串色。提权只会加剧竞争，建议拆分描写或局部重绘。`,
       }
     }
 
-    // 路径 B：有白盒因果数据，严格按 2×2 矩阵区分「没用力」与「用力了但崩」。
-    const high = causalScore >= CAUSAL_HIGH
-    const low = causalScore <= CAUSAL_LOW
-
-    if (high) {
-      const competition = findCompetition(clause, sidecar)
-      if (competition) {
-        return {
-          cause: CAUSES.attentionCompetition,
-          detail: withEvidence(
-            evidence,
-            `模型在这条从句上投入了注意力（因果占比 ${fmt(causalScore)}），但与「${competition.text}」的热力区域高度重叠（IoU ${competition.iou.toFixed(2)}），属性发生串色。提权只会加剧竞争，建议拆分描写或局部重绘。`,
-          ),
-        }
-      }
-      return {
-        cause: CAUSES.generationCollapse,
-        detail: withEvidence(
-          evidence,
-          `模型确实响应了这条从句（因果占比 ${fmt(causalScore)}），但画面没有正确呈现，属于生成阶段崩坏。不建议提权；可换姿势 / 构图参考，或对局部区域重绘。`,
-        ),
-      }
-    }
-
-    if (low && inLateChunk) {
+    if (inLateChunk) {
       const moved = moveClauseToFront(prompt, clause)
       return {
         cause: CAUSES.positionDecay,
-        detail: withEvidence(evidence, '热力与因果响应都很低，且该从句位于 CLIP 第 2/3 块，存在位置衰减；建议移至句首。'),
+        detail: `白盒${metricLabel}偏低（${fmt(causalScore)}），且该从句位于 CLIP 第 2/3 块，存在位置衰减；建议移至句首。`,
         fix:
           moved !== prompt
             ? { label: '移至句首', replaceFrom: 0, replaceTo: String(prompt ?? '').length, replacement: moved }
@@ -241,43 +176,33 @@ export function diagnose({ clause, prompt, causal, visualStatus, evidence = '', 
       }
     }
 
-    if (low && weakSet.has(key)) {
+    if (weakSet.has(key)) {
       return {
         cause: CAUSES.weakTag,
-        detail: withEvidence(evidence, `响应极低，且「${clause.text}」在当前模型词表雷达中为弱响应词，建议替换为同类强响应词。`),
+        detail: `白盒${metricLabel}偏低（${fmt(causalScore)}），且「${clause.text}」在当前模型词表雷达中为弱响应词，建议替换为同类强响应词。`,
       }
     }
 
-    if (low) {
-      const boosted = boostClauseWeight(clause.text)
+    if (!supportsParenWeight(family)) {
+      const moved = moveClauseToFront(prompt, clause)
       return {
         cause: CAUSES.underweighted,
-        detail: withEvidence(evidence, '模型几乎没有为这条从句分配注意力，属于权重不足；可轻微提权或前置描写。'),
+        detail: `白盒${metricLabel}偏低（${fmt(causalScore)}），模型为该从句分配的响应不足；当前模型家族不支持括号权重语法，建议前置描写或补充更具体的视觉细节。`,
         fix:
-          boosted !== clause.text
-            ? { label: '提权 +0.15', replaceFrom: clause.from, replaceTo: clause.to, replacement: boosted }
+          moved !== prompt
+            ? { label: '移至句首', replaceFrom: 0, replaceTo: String(prompt ?? '').length, replacement: moved }
             : undefined,
       }
     }
 
-    // 中间地带（0.12 < 因果 < 0.35）：证据不足，只报事实，不给确定动作。
+    const boosted = boostClauseWeight(clause.text)
     return {
       cause: CAUSES.underweighted,
-      detail: withEvidence(
-        evidence,
-        `画面未充分体现，白盒因果贡献居中（${fmt(causalScore)}），证据不足以判定是权重不足还是生成崩坏；可先小幅提权再复测。`,
-      ),
-    }
-  }
-
-  // ---- 高验真：画面画对了，但模型没怎么用力 → 靠先验顺带画出，属于冗余描写 ----
-  if (causalScore !== null && causalScore <= CAUSAL_LOW) {
-    return {
-      cause: CAUSES.priorImplied,
-      detail: withEvidence(
-        evidence,
-        `画面已正确呈现，但模型几乎没为这条从句分配注意力（因果占比 ${fmt(causalScore)}），说明它由上下文先验顺带画出；可精简以释放 token 预算。`,
-      ),
+      detail: `白盒${metricLabel}偏低（${fmt(causalScore)}），模型为该从句分配的响应不足；可轻微提权或前置描写。`,
+      fix:
+        boosted !== clause.text
+          ? { label: '提权 +0.15', replaceFrom: clause.from, replaceTo: clause.to, replacement: boosted }
+          : undefined,
     }
   }
 
@@ -302,7 +227,7 @@ function findCompetition(clause, sidecar) {
   return null
 }
 
-/** 把白盒注意力峰值映射成视觉状态（仅 `whitebox_only` 降级路径使用）。 */
+/** 把白盒注意力峰值 / 因果分映射成视觉状态。 */
 function statusFromScore(score) {
   if (score >= 0.72) return 'hit'
   if (score >= CLAUSE_MISS_THRESHOLD) return 'partial'
@@ -310,7 +235,7 @@ function statusFromScore(score) {
 }
 
 /**
- * 成图后生效度复盘主入口。
+ * 成图后白盒归因复盘主入口。
  *
  * @param {{
  *   imagePath: string,
@@ -318,8 +243,7 @@ function statusFromScore(score) {
  *   family?: string,
  *   presetId?: string,
  *   modelsDir?: string,
- *   vlmScorer?: (input: { imagePath: string, prompt: string }) => Promise<{ clauses: Array } | null>,
- *   causalScorer?: (input: { imagePath: string, clauses: Array }) => Promise<Array<{ index: number, causalScore: number, map_b64?: string }> | null>,
+ *   causalScorer?: (input: { imagePath: string, clauses: Array, allClauses: Array }) => Promise<Array<{ index: number, causalScore: number, map_b64?: string }> | null>,
  * }} input
  */
 export async function evaluatePostGeneration({
@@ -328,7 +252,6 @@ export async function evaluatePostGeneration({
   family = '',
   presetId = '',
   modelsDir,
-  vlmScorer = null,
   causalScorer = null,
 } = {}) {
   const text = String(prompt ?? '')
@@ -342,58 +265,35 @@ export async function evaluatePostGeneration({
     return { mode: 'unconfigured', guidance: true, clauses: [], annotations: [], sidecar: null }
   }
 
-  // 黑盒验真是主判据；失败（模型未下载 / 图片过大 / JSON 解析失败）必须整体降级，
-  // 绝不能把「不可用」当成「全部漏画」。
-  let vlm = null
-  if (typeof vlmScorer === 'function') {
-    vlm = await vlmScorer({ imagePath, prompt: text }).catch(() => null)
-  }
-  const vlmClauses = Array.isArray(vlm?.clauses) && vlm.clauses.length === clauses.length ? vlm.clauses : null
-
-  // 白盒因果：Δε 优先，没有则用注意力峰值兜底。
-  // VLM 已产出结果时只对疑点从句（miss/partial/distorted 且非元词）跑按需因果差分，避免浪费前向步。
   let causalByIndex = null
   if (typeof causalScorer === 'function' && imagePath) {
-    const suspectClauses = vlmClauses
-      ? clauses
-          .map((clause, index) => ({ ...clause, index }))
-          .filter((_, index) => {
-            const item = vlmClauses[index]
-            return item && !item.meta && PROBLEM_STATUSES.has(item.visualStatus)
-          })
-      : clauses.map((clause, index) => ({ ...clause, index }))
-    if (suspectClauses.length > 0) {
-      const list = await causalScorer({ imagePath, clauses: suspectClauses, allClauses: clauses }).catch(() => null)
-      if (Array.isArray(list)) {
-        causalByIndex = new Map(
-          list
-            .filter((item) => item && Number.isFinite(Number(item.index)))
-            .map((item) => [Number(item.index), item]),
-        )
-      }
+    // 因果差分单次上限为 MAX_ABLATED_CLAUSES（8 段），显式切片避免将截断伪装成全量评估。
+    const indexed = clauses.slice(0, MAX_ABLATED_CLAUSES).map((clause, index) => ({ ...clause, index }))
+    const list = await causalScorer({ imagePath, clauses: indexed, allClauses: clauses }).catch(() => null)
+    if (Array.isArray(list)) {
+      causalByIndex = new Map(
+        list
+          .filter((item) => item && Number.isFinite(Number(item.index)))
+          .map((item) => [Number(item.index), item]),
+      )
     }
   }
 
   const hasWhitebox = Boolean(sidecar) || Boolean(causalByIndex)
-  let mode = 'unconfigured'
-  if (vlmClauses && hasWhitebox) mode = 'hybrid_causal'
-  else if (vlmClauses) mode = 'vlm_only'
-  else if (hasWhitebox) mode = 'whitebox_only'
-
-  if (mode === 'unconfigured') {
-    return { mode, guidance: true, clauses: [], annotations: [], sidecar: null }
+  if (!hasWhitebox) {
+    return { mode: 'unconfigured', guidance: true, clauses: [], annotations: [], sidecar: null }
   }
 
   const enriched = clauses.map((clause, index) => {
-    const fromVlm = vlmClauses?.[index] ?? null
     const causal = causalOf(clause, { causalByIndex, sidecar, index })
-    const visualStatus = fromVlm?.visualStatus ?? statusFromScore(causal.score ?? 0.5)
+    const score = causal.score
+    const visualStatus = score === null ? 'unknown' : statusFromScore(score)
     const diag = diagnose({
       clause,
       prompt: text,
+      family,
       causal,
       visualStatus,
-      evidence: fromVlm?.evidence ?? '',
       affinity,
       sidecar,
       clipBoundaries,
@@ -401,11 +301,7 @@ export async function evaluatePostGeneration({
     return {
       ...clause,
       visualStatus,
-      score: fromVlm?.score ?? causal.score ?? 0.5,
-      ...(fromVlm?.confidence !== undefined ? { confidence: fromVlm.confidence } : {}),
-      ...(fromVlm?.evidence ? { evidence: fromVlm.evidence } : {}),
-      ...(fromVlm?.bbox ? { bbox: fromVlm.bbox } : {}),
-      ...(fromVlm?.meta || clause.meta ? { meta: true } : {}),
+      score,
       ...(causal.score !== null ? { causalScore: causal.score, causalSource: causal.source } : {}),
       ...(causal.map ? { map: causal.map } : {}),
       cause: diag.cause,
@@ -414,18 +310,16 @@ export async function evaluatePostGeneration({
     }
   })
 
-  const source = vlmClauses ? 'post_vqa' : 'post_attn'
-  // 元词不报漏画：它们描述画质风格，本就不该被 VLM 逐条核查。
   const annotations = normalizePromptAnnotations(
     enriched
       .map((item, idx) => ({ item, idx }))
-      .filter(({ item }) => !item.meta && PROBLEM_STATUSES.has(item.visualStatus))
+      .filter(({ item }) => PROBLEM_STATUSES.has(item.visualStatus))
       .map(({ item, idx }) => ({
         id: `post:${item.cause}:${item.from}-${item.to}:${idx}`,
         from: item.from,
         to: item.to,
         kind: 'clause_miss',
-        source,
+        source: 'post_attn',
         title: item.text,
         detail: item.detail,
         score: item.score,
@@ -435,7 +329,7 @@ export async function evaluatePostGeneration({
   )
 
   return {
-    mode,
+    mode: 'whitebox_only',
     guidance: false,
     clauses: enriched,
     annotations,

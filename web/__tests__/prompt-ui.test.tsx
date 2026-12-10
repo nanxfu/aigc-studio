@@ -265,44 +265,6 @@ describe('PromptSection CodeMirror 6 editor, CLIP 3-segment meter, and telemetry
     expect(container.querySelector('canvas.ofs-attribution-overlay.is-inspect')).not.toBeNull()
   })
 
-  it('AttributionOverlay reverse-picks smallest enclosing BBox with original clause index', () => {
-    const onPickTokens = vi.fn()
-    const boxes = [
-      { text: 'masterpiece', from: 0, to: 11, visualStatus: 'non_visual', bbox: null },
-      { text: 'shower room', from: 13, to: 24, visualStatus: 'hit', score: 0.9, bbox: [100, 100, 900, 900] },
-      { text: 'massive pecs', from: 26, to: 38, visualStatus: 'hit', score: 0.9, bbox: [300, 300, 500, 500] },
-    ]
-    const { container } = render(
-      <AttributionOverlay
-        attribution={null}
-        boxes={boxes}
-        activeBoxIndex={2}
-        inspectMode={true}
-        onPickTokens={onPickTokens}
-        width={400}
-        height={400}
-      />,
-    )
-    const canvas = container.querySelector('canvas.ofs-attribution-overlay.is-boxes') as HTMLCanvasElement
-    expect(canvas).not.toBeNull()
-    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
-      left: 0,
-      top: 0,
-      width: 400,
-      height: 400,
-      right: 400,
-      bottom: 400,
-      x: 0,
-      y: 0,
-      toJSON: () => ({}),
-    })
-    fireEvent.click(canvas, { clientX: 160, clientY: 160 })
-    expect(onPickTokens).toHaveBeenCalledTimes(1)
-    const hits = onPickTokens.mock.calls[0][0]
-    expect(hits[0]?.index).toBe(2)
-    expect(hits[0]?.token.text).toBe('massive pecs')
-  })
-
   it('PromptEditor mounts CodeMirror tooltip container onto .ofs-root outside .ofs-panel and cleans it up on unmount', () => {
     const { container, unmount } = render(
       <div className="ofs-root">
@@ -340,7 +302,7 @@ describe('PromptSection CodeMirror 6 editor, CLIP 3-segment meter, and telemetry
             from: 0,
             to: 12,
             kind: 'warning',
-            source: 'post_vqa',
+            source: 'post_attn',
             title: 'stale',
           },
           {
@@ -393,27 +355,8 @@ describe('PromptSection CodeMirror 6 editor, CLIP 3-segment meter, and telemetry
     unmount()
   })
 
-  it('useAttributionStore.setActiveCaretPos resolves whitebox tokens and VLM clauses independently', () => {
+  it('useAttributionStore.setActiveCaretPos resolves whitebox token index from caret position', () => {
     useAttributionStore.getState().reset()
-    useAttributionStore.getState().setInspectResult({
-      imagePath: 'out/a.png',
-      sourcePrompt: '1girl, red dress in neon city',
-      attribution: null,
-      postAnnotations: [],
-      clauses: [
-        { text: '1girl', from: 0, to: 5, visualStatus: 'hit', score: 0.9, bbox: [10, 10, 200, 200] },
-        { text: 'red dress', from: 7, to: 16, visualStatus: 'miss', score: 0.2, bbox: [20, 40, 180, 300] },
-      ],
-      mode: 'vlm_only',
-      inspectMode: true,
-    })
-
-    // 纯 VLM 模式（attribution 为 null）下仍能命中对应从句下标
-    useAttributionStore.getState().setActiveCaretPos(10)
-    expect(useAttributionStore.getState().activeTokenIndex).toBe(-1)
-    expect(useAttributionStore.getState().activeClauseIndex).toBe(1)
-
-    // 混合模式下 token 下标与 clause 下标各自独立，不串位
     useAttributionStore.getState().setInspectResult({
       imagePath: 'out/b.png',
       sourcePrompt: '1girl, red dress in neon city',
@@ -433,16 +376,33 @@ describe('PromptSection CodeMirror 6 editor, CLIP 3-segment meter, and telemetry
       },
       postAnnotations: [],
       clauses: [
-        { text: '1girl', from: 0, to: 5, visualStatus: 'hit', score: 0.9, bbox: [10, 10, 200, 200] },
-        { text: 'red dress', from: 7, to: 16, visualStatus: 'hit', score: 0.8, bbox: [20, 40, 180, 300] },
+        { text: '1girl', from: 0, to: 5, visualStatus: 'hit', score: 0.9 },
+        { text: 'red dress', from: 7, to: 16, visualStatus: 'hit', score: 0.8 },
       ],
-      mode: 'hybrid_causal',
+      mode: 'whitebox_only',
       inspectMode: true,
     })
 
     useAttributionStore.getState().setActiveCaretPos(13)
     expect(useAttributionStore.getState().activeTokenIndex).toBe(2)
-    expect(useAttributionStore.getState().activeClauseIndex).toBe(1)
+
+    // causal-only（无 sidecar，仅 clauses[].map）时应自动合成只读热力视图并联动光标
+    useAttributionStore.getState().setInspectResult({
+      imagePath: 'out/c.png',
+      sourcePrompt: '1girl, red dress',
+      attribution: null,
+      postAnnotations: [],
+      clauses: [
+        { text: '1girl', from: 0, to: 5, visualStatus: 'hit', score: 0.9, causalScore: 0.9, map: 'AAEC' },
+        { text: 'red dress', from: 7, to: 16, visualStatus: 'miss', score: 0.1, causalScore: 0.1, map: 'AwQF' },
+      ],
+      mode: 'whitebox_only',
+      inspectMode: true,
+    })
+    expect(useAttributionStore.getState().attribution?.method).toBe('causal_delta')
+    expect(useAttributionStore.getState().attribution?.tokens).toHaveLength(2)
+    useAttributionStore.getState().setActiveCaretPos(10)
+    expect(useAttributionStore.getState().activeTokenIndex).toBe(1)
     useAttributionStore.getState().reset()
   })
 
@@ -458,11 +418,11 @@ describe('PromptSection CodeMirror 6 editor, CLIP 3-segment meter, and telemetry
           from: 0,
           to: 10,
           kind: 'clause_miss',
-          source: 'post_vqa',
+          source: 'post_attn',
           title: 'old prompt',
         },
       ],
-      mode: 'vlm_only',
+      mode: 'whitebox_only',
       inspectMode: true,
     })
 

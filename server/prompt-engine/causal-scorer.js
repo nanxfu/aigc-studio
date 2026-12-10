@@ -1,16 +1,16 @@
 /**
- * 白盒单步因果差分 `Δε` 宿主客户端（M5.2 / M5.3 宿主接线层）。
+ * 白盒单步因果差分 `Δε` 宿主客户端。
  *
  * 职责：
- *  - 接收 `post-eval.js` 经 VLM 疑点剪枝后的从句列表（仅 `miss` / `partial` / `distorted`）；
+ *  - 接收 `post-eval.js` 传入的从句列表；
  *  - 读取同目录 `meta.json` 识别图片来源（Diffusers Worker 还是本机 `sd-server`）；
  *  - 构造删词提示词 `ablated_prompts`（P \ c_i），按通道分别请求：
  *    1. Diffusers Worker：`POST /attribution_delta`；
  *    2. 本机 `sd-server`：检查探针潜变量文件是否存在，存在时调用 `POST /sdcpp/v1/dgl/script`
  *       执行 `attribution::causal_delta` DGL 算子；
- *  - 与 `vlm-scorer.js` 共用 `shouldYield` 显存让路机制：生图队列运行中时直接跳过并返回 `null`；
+ *  - 复用 `shouldYield` 显存让路机制：生图队列运行中时直接跳过并返回 `null`；
  *  - 任何不可用情况（`LatentsUnavailable`、快照缺失/过期、Worker 离线、未打补丁 `sd-server`、
- *    HTTP/网络异常、分母退化）均优雅返回 `null`，由 `post-eval.js` 自动降级回 `vlm_only`，绝不抛错阻断复盘。
+ *    HTTP/网络异常、分母退化）均优雅返回 `null`，由 `post-eval.js` 自动回退热力图峰值或跳过。
  *
  * @module server/prompt-engine/causal-scorer
  */
@@ -385,7 +385,7 @@ export function createCausalScorer({
       try {
         data = e2eeSession.openJson(data, 'POST', '/attribution_delta')
       } catch (error) {
-        logger?.debug?.(`归因响应解密失败，降级为 vlm_only：${error?.message ?? error}`)
+        logger?.debug?.(`归因响应解密失败，跳过因果差分：${error?.message ?? error}`)
         return null
       }
     }
@@ -393,9 +393,9 @@ export function createCausalScorer({
     if (!res.ok || !data || data.ok !== true || data.degenerate === true) {
       const code = data?.error?.code
       if (res.status === 404 || code === 'latents_not_found') {
-        logger?.debug?.(`Worker 潜变量快照不可用（jobId=${jobId}），降级为 vlm_only`)
+        logger?.debug?.(`Worker 潜变量快照不可用（jobId=${jobId}），跳过因果差分`)
       } else if (res.status !== 0) {
-        logger?.debug?.(`Worker attribution_delta 返回 ${res.status}，降级为 vlm_only`)
+        logger?.debug?.(`Worker attribution_delta 返回 ${res.status}，跳过因果差分`)
       }
       return null
     }
@@ -447,7 +447,7 @@ export function createCausalScorer({
       })
       if (!res.ok || !res.data) {
         if (res.status === 404 || res.status === 400) {
-          logger?.debug?.(`本机 sd-server 不支持 attribution::causal_delta（HTTP ${res.status}），降级为 vlm_only`)
+          logger?.debug?.(`本机 sd-server 不支持 attribution::causal_delta（HTTP ${res.status}），跳过因果差分`)
         }
         return null
       }
@@ -496,7 +496,7 @@ export function createCausalScorer({
       }
       return await scoreViaWorker({ meta, taskIndex, prompt, negativePrompt, cfgScale, targets })
     } catch (error) {
-      logger?.warn?.(`白盒因果差分异常（已降级为 vlm_only）：${error?.message ?? error}`)
+      logger?.warn?.(`白盒因果差分异常，已跳过：${error?.message ?? error}`)
       return null
     }
   }

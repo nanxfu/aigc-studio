@@ -23,7 +23,6 @@ export const ANNOTATION_SOURCES = Object.freeze([
   'lint',
   'affinity',
   'pre_predict',
-  'post_vqa',
   'post_attn',
 ])
 

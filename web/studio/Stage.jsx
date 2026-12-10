@@ -381,24 +381,14 @@ export function Stage(props) {
 
   const attributionImagePath = useAttributionStore((s) => s.imagePath)
   const attributionData = useAttributionStore((s) => s.attribution)
-  const attributionClauses = useAttributionStore((s) => s.clauses)
   const inspectAttribution = useAttributionStore((s) => s.inspectMode)
   const evaluatingAttribution = useAttributionStore((s) => s.evaluating)
   const activeAttrTokenIndex = useAttributionStore((s) => s.activeTokenIndex)
-  const activeAttrClauseIndex = useAttributionStore((s) => s.activeClauseIndex)
   const setAttributionResult = useAttributionStore((s) => s.setInspectResult)
   const setInspectAttribution = useAttributionStore((s) => s.setInspectMode)
   const setEvaluatingAttribution = useAttributionStore((s) => s.setEvaluating)
   const pickAttributionSpan = useAttributionStore((s) => s.pickSpan)
   const resetAttribution = useAttributionStore((s) => s.reset)
-
-  // 编辑器光标落入的从句下标 → 命中同一条从句的框（与白盒 token 下标解耦）。
-  const activeAttributionBoxIndex = React.useMemo(() => {
-    if (!Array.isArray(attributionClauses) || attributionClauses.length === 0) return -1
-    const active = attributionClauses[activeAttrClauseIndex]
-    if (!active || !Array.isArray(active.bbox)) return -1
-    return activeAttrClauseIndex
-  }, [attributionClauses, activeAttrClauseIndex])
 
   const currentImageRelPath = image && typeof image.path === 'string' ? image.path : ''
   const currentImageRelPathRef = React.useRef(currentImageRelPath)
@@ -432,13 +422,12 @@ export function Stage(props) {
       // 结果只对「发起时那张图」有效：图片已切走就整条丢弃（mutation 不负责取消）。
       if (currentImageRelPathRef.current !== reqPath) return
       if (!result.sidecar && result.annotations.length === 0 && result.mode === 'unconfigured') {
-        ui?.showToast?.(
-          result.vlmAvailable === false
-            ? t('studio.attribution.vlmMissing')
-            : t('studio.attribution.unavailable'),
-        )
+        ui?.showToast?.(t('studio.attribution.unavailable'))
         return
       }
+      const hasCausalHeatmap = result.clauses.some(
+        (item) => typeof item?.map === 'string' && item.map.length > 0,
+      )
       setAttributionResult({
         imagePath: reqPath,
         sourcePrompt: reqPrompt,
@@ -446,10 +435,7 @@ export function Stage(props) {
         postAnnotations: result.annotations,
         clauses: result.clauses,
         mode: result.mode,
-        // 没有白盒热力图时，只要拿到 VLM 框也进入检视态：定位信息来自 bbox 而不是热力蒙版。
-        inspectMode:
-          Boolean(result.sidecar) ||
-          result.clauses.some((item) => Array.isArray(item?.bbox)),
+        inspectMode: Boolean(result.sidecar) || hasCausalHeatmap,
       })
       ui?.showToast?.(
         formatText(t('studio.attribution.evaluated'), { missed: result.annotations.length }),
@@ -1699,12 +1685,9 @@ export function Stage(props) {
                   title={t('studio.stage.zoom')}
                   aria-label={t('studio.stage.zoom')}
                 />
-                {attributionImagePath === currentImageRelPath &&
-                (attributionData || attributionClauses.length > 0) ? (
+                {attributionImagePath === currentImageRelPath && attributionData ? (
                   <AttributionOverlay
                     attribution={attributionData}
-                    boxes={attributionClauses}
-                    activeBoxIndex={activeAttributionBoxIndex}
                     activeTokenIndex={activeAttrTokenIndex}
                     inspectMode={inspectAttribution}
                     onPickTokens={(hits) => {

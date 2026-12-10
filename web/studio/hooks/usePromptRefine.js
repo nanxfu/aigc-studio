@@ -347,7 +347,7 @@ export function usePromptRefine({
     if (!ann || !ann.fix) return
     const current = formRef.current.prompt
     // 校验偏移仍属于当前文本快照，避免把旧图/旧词的 replaceFrom..replaceTo 误切进新内容。
-    if (ann.source === 'post_vqa' || ann.source === 'post_attn') {
+    if (ann.source === 'post_attn') {
       if (useAttributionStore.getState().sourcePrompt !== current) return
     } else if (tags.analyzedPrompt && tags.analyzedPrompt !== current) {
       return

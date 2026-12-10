@@ -18,8 +18,6 @@ export interface EvaluatePromptResult {
   annotations: Record<string, unknown>[]
   clauses: Record<string, unknown>[]
   mode: string
-  /** sidecar 接口报告 VLM 不可用时为 false，用于区分「没算」与「算不出来」。 */
-  vlmAvailable: boolean
 }
 
 function objectOf(value: unknown): Record<string, unknown> | null {
@@ -43,12 +41,11 @@ export function useEvaluatePromptAttributionMutation() {
         fetchOutputAttribution(path),
         evaluateOutputPrompt({ path, prompt, family, presetId }),
       ])
-      if (!attrResult.ok && !evalResult.ok) {
-        throw new ApiError(
-          attrResult.status || evalResult.status,
-          attrResult.code || evalResult.code,
-          attrResult.message || evalResult.message,
-        )
+      if (!evalResult.ok) {
+        throw new ApiError(evalResult.status, evalResult.code, evalResult.message)
+      }
+      if (!attrResult.ok && attrResult.status !== 404) {
+        throw new ApiError(attrResult.status, attrResult.code, attrResult.message)
       }
       const attrData = attrResult.ok ? objectOf(attrResult.data) : null
       const evalData = evalResult.ok ? objectOf(evalResult.data) : null
@@ -60,7 +57,6 @@ export function useEvaluatePromptAttributionMutation() {
           : [],
         clauses: Array.isArray(evalData?.clauses) ? (evalData.clauses as Record<string, unknown>[]) : [],
         mode: evalResult.ok ? String(evalData?.mode ?? 'unconfigured') : 'unconfigured',
-        vlmAvailable: attrData?.vlmAvailable !== false,
       }
     },
   })

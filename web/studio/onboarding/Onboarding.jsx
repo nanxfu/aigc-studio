@@ -1,7 +1,5 @@
 import React from 'react'
 
-import { VLM_DEFAULT_TIER, vlmTierEntries } from '../../../shared/local-models.js'
-import { useLocalModelMutations } from '../../query/useLocalModelQueries.ts'
 import { normalizeError } from '../../query/errors.ts'
 import {
   useAppSettingsQuery,
@@ -70,7 +68,6 @@ export function Onboarding({
   const saveAppSettingsMutation = useSaveAppSettingsMutation()
   const llmModelsMutation = useLlmModelsMutation()
   const semanticTagsMutation = useControlSemanticTagsMutation()
-  const { download: downloadModel } = useLocalModelMutations()
 
   React.useEffect(() => {
     mounted.current = true
@@ -205,14 +202,10 @@ export function Onboarding({
         onboarding: { version: 1, status: skipped ? 'skipped' : 'completed' },
       })
       if (!mounted.current) return
-      // 新手引导完成时默认在后台静默准备提示词智能包（L2-A 语义找词 + 端侧 VLM 复盘），
-      // 走多线程分片下载且生图自动让路，不阻塞首图进入工作台。
+      // 新手引导完成时默认在后台静默准备提示词语义找词包（L2-A），
+      // 生图时自动让路，不阻塞首图进入工作台。
       if (!skipped && preparePromptBundle) {
         void semanticTagsMutation.mutateAsync({ action: 'download' }).catch(() => {})
-        // 只预取默认（高精）档的三件套：引擎 + 权重 + mmproj。
-        for (const id of vlmTierEntries(VLM_DEFAULT_TIER)?.ids ?? []) {
-          void downloadModel.mutateAsync(id).catch(() => {})
-        }
       }
       onClose?.({ settingsTab })
     } catch (cause) {
@@ -562,8 +555,8 @@ export function Onboarding({
                   />
                   <span>
                     {t?.lang === 'en'
-                      ? 'Prepare Prompt Intelligence bundle in background (semantic search + post-gen check, yields while generating)'
-                      : '后台静默准备提示词智能包（语义找词 + 成图复盘，生图自动让路）'}
+                      ? 'Prepare Prompt Semantic Search in background (yields while generating)'
+                      : '后台静默准备提示词语义找词包（生图自动让路）'}
                   </span>
                 </label>
               </aside>

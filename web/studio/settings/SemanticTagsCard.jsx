@@ -6,12 +6,10 @@
 
 import React from 'react'
 
-import { useLocalModelMutations } from '../../query/useLocalModelQueries.ts'
 import {
   useControlSemanticTagsMutation,
   useTagStatusQuery,
 } from '../../query/useSettingsQueries.ts'
-import { VLM_DEFAULT_TIER, vlmTierEntries } from '../../../shared/local-models.js'
 import { Icon } from '../icons.jsx'
 
 function statusLabelOf(semantic, isEn) {
@@ -41,17 +39,14 @@ function statusLabelOf(semantic, isEn) {
   return isEn ? 'Not downloaded' : '未下载'
 }
 
-export function SemanticTagsCard({ t, promptEvalModels = [], onRefreshModels = null }) {
+export function SemanticTagsCard({ t }) {
   const isEn = t?.lang === 'en'
   const [busy, setBusy] = React.useState(false)
-  const [evalBusy, setEvalBusy] = React.useState(false)
-  const [evalError, setEvalError] = React.useState('')
   const [requestError, setRequestError] = React.useState('')
   const aliveRef = React.useRef(false)
 
   const tagStatus = useTagStatusQuery()
   const control = useControlSemanticTagsMutation()
-  const modelMutations = useLocalModelMutations()
   const semantic = tagStatus.data?.semantic ?? null
 
   React.useEffect(() => {
@@ -208,147 +203,6 @@ export function SemanticTagsCard({ t, promptEvalModels = [], onRefreshModels = n
           ) : null}
         </div>
       </div>
-
-      {promptEvalModels.length > 0
-        ? (() => {
-            // 复盘包按档位组织：引擎 + 权重 + mmproj 三件套。默认只装高精档，
-            // 避免一次性拉满两档（约 3.9 GB）——2B 档留给弱机在设置里按需补装。
-            const defaultTierIds = new Set(vlmTierEntries(VLM_DEFAULT_TIER)?.ids ?? [])
-            const bundleModels = promptEvalModels.filter((item) => defaultTierIds.has(item.id))
-            const bundle = bundleModels.length > 0 ? bundleModels : promptEvalModels
-            const totalBytes = bundle.reduce((sum, item) => sum + (Number(item.bytes) || 0), 0)
-            const totalMb = Math.max(1, Math.round(totalBytes / (1024 * 1024)))
-            const evalReady = bundle.every((item) => item.status === 'ready' && !item.disabled)
-            const evalDownloading = bundle.some((item) => item.status === 'downloading')
-            const evalHasAny = bundle.some((item) => item.status === 'ready')
-            const evalFailed = bundle.find((item) => item.status === 'error')
-            const downloadedBytes = bundle.reduce((sum, item) => {
-              if (item.status === 'ready') return sum + (Number(item.bytes) || 0)
-              if (item.status === 'downloading') return sum + (Number(item.downloadedBytes) || 0)
-              return sum
-            }, 0)
-            const evalPct = totalBytes > 0 ? Math.min(100, Math.round((downloadedBytes / totalBytes) * 100)) : 0
-            const evalBadgeClass = evalReady ? 'is-ok' : evalFailed ? 'is-warn' : ''
-            const evalStatusText = evalReady
-              ? isEn
-                ? 'Ready'
-                : '已就绪'
-              : evalDownloading
-                ? isEn
-                  ? `Downloading ${evalPct}%`
-                  : `下载中 ${evalPct}%`
-                : evalFailed
-                  ? isEn
-                    ? 'Failed'
-                    : '下载失败'
-                  : isEn
-                    ? 'Not downloaded'
-                    : '未下载'
-            const evalTitle = isEn ? 'Prompt Attribution Bundle (local uncensored VLM)' : '提示词复盘包（端侧无审查 VLM）'
-            const evalSub = isEn
-              ? `Qwen3-VL + llama.cpp runtime (~${totalMb} MB) · verifies every clause against the finished image`
-              : `Qwen3-VL + llama.cpp 运行时（约 ${totalMb} MB）· 逐条核对从句是否真的画进画面`
-            const evalErrMsg = evalError || (evalFailed?.error ? String(evalFailed.error) : '')
-            // 档位说明：默认高精档是实测结论（2B 会凭空确认不存在的物体），2B 仅作弱机备选。
-            const tierNote = isEn
-              ? 'Precision tier (4B) is the default: the 2B tier confidently confirms objects that are not in the image.'
-              : '默认使用高精档（4B）：实测 2B 档会以高置信度确认画面里不存在的物体。'
-
-            const downloadBundle = async () => {
-              setEvalBusy(true)
-              setEvalError('')
-              try {
-                const pending = bundle.filter((item) => item.status !== 'ready')
-                // 逐个下载，串行失败即止；`Promise.allSettled` 让「有一项失败」不吞掉其余结果。
-                const results = await Promise.allSettled(
-                  pending.map((item) => modelMutations.download.mutateAsync(item.id)),
-                )
-                const failed = results.find((res) => res.status === 'rejected')
-                if (failed && aliveRef.current) {
-                  const reason = failed.status === 'rejected' ? failed.reason : null
-                  setEvalError(
-                    String(
-                      (reason instanceof Error ? reason.message : '')
-                        || (isEn ? 'Download failed' : '下载失败'),
-                    ),
-                  )
-                }
-                await onRefreshModels?.()
-              } catch (err) {
-                if (aliveRef.current) setEvalError(String(err?.message || err))
-              } finally {
-                if (aliveRef.current) setEvalBusy(false)
-              }
-            }
-
-            const clearBundle = async () => {
-              setEvalBusy(true)
-              setEvalError('')
-              try {
-                const installed = promptEvalModels.filter((item) => item.status === 'ready')
-                await Promise.allSettled(
-                  installed.map((item) => modelMutations.remove.mutateAsync(item.id)),
-                )
-                await onRefreshModels?.()
-              } catch (err) {
-                if (aliveRef.current) setEvalError(String(err?.message || err))
-              } finally {
-                if (aliveRef.current) setEvalBusy(false)
-              }
-            }
-
-            return (
-              <div className="ofs-local-model-card" style={{ marginTop: 10 }}>
-                <div className="ofs-local-model-head">
-                  <span className="ofs-aux-glyph" aria-hidden="true">
-                    <Icon name={evalReady ? 'check' : 'sparkles'} size={15} />
-                  </span>
-                  <div className="ofs-local-model-title-wrap">
-                    <span className="ofs-local-model-title">{evalTitle}</span>
-                    <span className="ofs-local-model-meta">{evalSub}</span>
-                  </div>
-                  <span className={`ofs-settings-block-badge ${evalBadgeClass}`.trim()}>
-                    {evalStatusText}
-                  </span>
-                </div>
-                {evalErrMsg ? (
-                  <p className="ofs-shelf-error" role="alert">
-                    {evalErrMsg}
-                  </p>
-                ) : null}
-                <p className="ofs-local-model-meta">{tierNote}</p>
-                <div className="ofs-local-model-actions">
-                  {!evalReady ? (
-                    <button
-                      type="button"
-                      className="ofs-chip"
-                      disabled={evalBusy || evalDownloading}
-                      onClick={() => void downloadBundle()}
-                    >
-                      {evalDownloading
-                        ? isEn
-                          ? `Downloading ${evalPct}%`
-                          : `下载中 ${evalPct}%`
-                        : isEn
-                          ? `Download bundle (~${totalMb} MB)`
-                          : `一键下载（约 ${totalMb} MB）`}
-                    </button>
-                  ) : null}
-                  {evalHasAny ? (
-                    <button
-                      type="button"
-                      className="ofs-chip"
-                      disabled={evalBusy || evalDownloading}
-                      onClick={() => void clearBundle()}
-                    >
-                      {isEn ? 'Clear cache' : '清理缓存'}
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-            )
-          })()
-        : null}
     </section>
   )
 }

@@ -82,7 +82,6 @@ export function registerAllRoutes({
   traces,
   log,
   semanticEngine,
-  vlmScorer,
   causalScorer,
   cloudInventory,
 }) {
@@ -136,13 +135,10 @@ export function registerAllRoutes({
     ...createVideoRoutes({ ctx, log }),
     // L1/L2-A/L3 提示词智能：L1 随包词库 + 工作区可选 `.txt` Wildcards；L2-A 由 app 装配层统一托管与卸载。
     ...createTagRoutes({ ctx, log, semanticEngine }),
-    // M5 成图归因热力图读取与按需生效度复盘：白盒 sidecar 之外，
-    // 端侧无审查 VLM（llama.cpp）负责全部算力来源的黑盒验真，与白盒因果组成 2×2 诊断。
+    // 成图白盒归因热力图读取与按需生效度复盘（Diffusers / sd-server 热力图与 Δε 因果差分）。
     ...createAttributionRoutes({
       ctx,
       log,
-      localModels,
-      vlm: vlmScorer,
       causal: causalScorer,
     }),
     // 灵感提示词：代理公开生图社区作品流（Civitai），清洗后返回给草稿舞台预览。

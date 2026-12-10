@@ -819,11 +819,6 @@ export const en = {
   'error.code.local_model_not_found': 'The requested local model is not registered',
   'error.code.local_model_unavailable':
     'The local model is unavailable. Check network or model directory and retry',
-  'error.code.vlm_not_installed':
-    'The local evaluation runtime is not installed. Install the prompt attribution bundle in Settings · Local models',
-  'error.code.vlm_broken_engine':
-    'The local evaluation runtime is incomplete. Clear it and re-download the prompt attribution bundle',
-  'error.code.vlm_not_running': 'The local evaluation model is not running yet. Try again shortly',
 
   // ── Workbench shell ───────────────────────────────────────────
   'studio.nav.label': 'AIGC Studio',
@@ -1347,13 +1342,11 @@ export const en = {
   'studio.editor.badgeSemantic': 'Semantic',
   'studio.editor.badgeVideo': 'Video',
   'studio.editor.acShortcuts': '↑↓ Select · Tab Insert · Esc Close',
-  'studio.attribution.inspect': 'Inspect prompt attribution & adherence',
+  'studio.attribution.inspect': 'Inspect whitebox attribution heatmap',
   'studio.attribution.unavailable':
-    'This output has no whitebox heatmap yet, and the local VLM is temporarily unavailable (generation running or image undecodable).',
-  'studio.attribution.vlmMissing':
-    'The local evaluation model is not downloaded. Install the prompt attribution bundle in Settings · Local models, then retry.',
+    'No whitebox attribution data is available for this output (requires Diffusers / local model heatmaps or causal delta).',
   'studio.attribution.evaluated':
-    'Evaluation done: {missed} missed clause(s) highlighted in the prompt editor.',
+    'Attribution done: {missed} low-response clause(s) highlighted in the prompt editor.',
   'studio.negative': 'Exclusions',
   'studio.negativePlaceholder': 'What should stay out of the picture (blur, text)',
   'studio.negativeTooltip':
@@ -1429,8 +1422,6 @@ export const en = {
   'settings.localModels.readyUse.cutout': 'Ready for local background removal.',
   'settings.localModels.readyUse.depth': 'Ready for local depth estimation and spatial effects.',
   'settings.localModels.readyUse.upscale': 'Ready for local image upscaling.',
-  'settings.localModels.readyUse.prompt-eval':
-    'Ready for post-generation prompt attribution (local uncensored VLM).',
   'settings.localModels.openTool': 'Use it',
   'settings.localModels.upscaleNext': 'Select a work, then choose Upscale to use the local model.',
   'studio.seed.roll': 'Draw and lock a seed',
@@ -1818,7 +1809,6 @@ export const en = {
   'settings.localModels.task.cutout': 'Background removal',
   'settings.localModels.task.depth': 'Depth estimation',
   'settings.localModels.task.upscale': 'Upscaling',
-  'settings.localModels.task.prompt-eval': 'Prompt attribution',
   'settings.localModels.effectiveDir': 'Current path: {dir}',
   'settings.localModels.diskUsage': '{size} used',
   'settings.localModels.dirPlaceholder': 'Default app data directory',
@@ -2976,11 +2966,21 @@ export const en = {
   'studio.video.audioFoleyTitle': 'Offline Foley Post-Processing (MMAudio V2A)',
   'studio.video.audioFoleyToggle': 'Synthesize 44.1kHz synchronized audio after render',
   'studio.video.audioFoleyHint':
-    'Runs offline (~1-2s, uncensored) after video finishes; optionally mount a custom community V2A checkpoint (.safetensors / .pth)',
+    'Runs offline (uncensored, ~2.7s warm) after video finishes. Pick general foley or a community intimate-voice preset; community weights are fetched from Hugging Face on demand.',
+  'studio.video.audioFoleyPreset': 'Voice model preset',
+  'studio.video.audioFoleyPreset.generic': 'General foley (large_44k_v2)',
+  'studio.video.audioFoleyPreset.nsfw_mm': 'Intimate voice (NSFW_MM · large_44k)',
+  'studio.video.audioFoleyPreset.custom': 'Custom checkpoint',
   'studio.video.audioFoleyPrompt': 'Audio Prompt (Optional)',
   'studio.video.audioFoleyPromptPlaceholder': 'Leave blank to follow video prompt, e.g. soft breathing, fabric rustling',
+  'studio.video.audioFoleyNegative': 'Audio Negative Prompt (Optional)',
+  'studio.video.audioFoleyNegativePlaceholder': 'Leave blank for preset default, e.g. singing, music, talking',
+  'studio.video.audioFoleySeed': 'Audio Seed (Optional)',
+  'studio.video.audioFoleySeedPlaceholder': 'Leave blank to follow the video seed; set it to reroll audio only',
+  'studio.video.audioFoleyNsfwHint': 'NSFW_MM is a large_44k fine-tune; it switches to large_44k and excludes singing / music / talking by default',
+  'studio.video.audioFoleyCustomHint': 'Custom checkpoints accept a local path, direct URL or HF repo+file; the architecture must match the selected variant',
   'studio.video.audioFoleyCheckpoint': 'Custom V2A Checkpoint (Optional)',
-  'studio.video.audioFoleyCheckpointPlaceholder': 'Leave blank for MIT large_44k_v2, or enter local path / URL',
+  'studio.video.audioFoleyCheckpointPlaceholder': 'Local path / direct URL / HF repo+file; leave blank to fall back to general foley',
   'studio.video.checkpointPlaceholder': 'models/custom.gguf or https://huggingface.co/...',
   'studio.video.checkpointClear': 'Reset',
   'studio.video.nativeGpuBadge': 'Cloud / Local 24GB+',

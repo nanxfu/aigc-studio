@@ -4516,12 +4516,6 @@
   cursor: crosshair;
 }
 
-/* VLM BBox 层没有热力蒙版可点：检视模式也不接管指针，避免挡住画面上的其它交互。 */
-.ofs-attribution-overlay.is-boxes.is-inspect {
-  pointer-events: none;
-  cursor: default;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .ofs-attribution-overlay {
     transition: none;

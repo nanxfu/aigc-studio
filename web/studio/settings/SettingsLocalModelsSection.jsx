@@ -208,16 +208,8 @@ export function SettingsLocalModelsSection({
     .sort((a, b) => groupPriority(a) - groupPriority(b))
   const modelPriority = (item) =>
     ['downloading', 'error'].includes(item.status) ? 0 : auxiliaryManaged(item) ? 1 : 2
-  const promptEvalModels = models.filter(
-    (item) => (item.task || LOCAL_MODELS.find((model) => model.id === item.id)?.task) === 'prompt-eval',
-  )
   const visibleModels = models
-    .filter((item) => {
-      const task = item.task || LOCAL_MODELS.find((model) => model.id === item.id)?.task
-      // FG-CLIP2 三件套已在下方「提示词生效度复盘包」整合为单卡一键下载，不再拆成三张散卡干扰决策。
-      if (task === 'prompt-eval') return false
-      return catalogOpen || auxiliaryManaged(item)
-    })
+    .filter((item) => catalogOpen || auxiliaryManaged(item))
     .sort((a, b) => modelPriority(a) - modelPriority(b))
   const managedCount =
     modelGroups.filter(gpuGroupManaged).length + models.filter(auxiliaryManaged).length
@@ -660,7 +652,7 @@ export function SettingsLocalModelsSection({
         </section>
       ) : null}
 
-      <SemanticTagsCard t={t} promptEvalModels={promptEvalModels} onRefreshModels={refresh} />
+      <SemanticTagsCard t={t} />
 
       <section className="ofs-settings-section ofs-local-builtin-section">
         <button
