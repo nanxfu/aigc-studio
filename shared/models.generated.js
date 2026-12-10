@@ -1985,8 +1985,8 @@ export const PUBLIC_PRESETS = [
     "family": "Chroma",
     "short": "Chroma1-HD",
     "description": {
-      "zh": "8.9B 去蒸馏原生无审查 DiT：支持 Flash 10 步极速档与原版 30 步质量档（云端 Q6_K / 本机 Q4 & Q8）",
-      "en": "8.9B de-distilled uncensored DiT with 10-step Flash fast tier & 30-step full quality tier (cloud Q6_K / local Q4 & Q8)"
+      "zh": "8.9B 去蒸馏原生无审查 DiT：支持 Flash 8 步极速档与原版 30 步质量档（云端 Q6_K / 本机 Q4 & Q8）",
+      "en": "8.9B de-distilled uncensored DiT with 8-step Flash fast tier & 30-step full quality tier (cloud Q6_K / local Q4 & Q8)"
     },
     "repo": "lodestones/Chroma1-HD",
     "params": "8.9B DiT + T5-XXL",
@@ -2010,20 +2010,20 @@ export const PUBLIC_PRESETS = [
       "step": 16
     },
     "recommendedMaxPixels": 1572864,
-    "steps": 10,
+    "steps": 8,
     "stepRange": {
       "min": 8,
       "max": 45,
       "step": 1,
       "fast": 8,
-      "balanced": 10,
-      "fine": 14
+      "balanced": 8,
+      "fine": 12
     },
     "stepsRange": {
       "min": 8,
       "max": 45
     },
-    "cfg": 1.5,
+    "cfg": 1,
     "cfgRange": {
       "min": 1,
       "max": 7
@@ -2035,7 +2035,7 @@ export const PUBLIC_PRESETS = [
     "negativeHint": "lowres, bad anatomy, bad hands, plastic skin, airbrushed, CGI, 3d render, deformed, blurry, watermark",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "Chroma1-HD（8.9B Apache-2.0 原生无审查 DiT，T5-XXL 编码器）：支持详细自然语言段落描写人物外貌、体态、服装与肌肤细节、光线和镜头；极速 Flash 档 8~12 步（CFG 1~2），质量原版 30 步（CFG 3.5~5.0）；完整消费负向词，避免在正向词写 no xxx。",
+    "promptGuide": "Chroma1-HD（8.9B Apache-2.0 原生无审查 DiT，T5-XXL 编码器）：支持详细自然语言段落描写人物外貌、体态、服装与肌肤细节、光线和镜头；极速 Flash 档 8 步（Heun · CFG 1.0），质量原版 30 步（CFG 3.5~5.0）；完整消费负向词，避免在正向词写 no xxx。",
     "promptMaxChars": 2000,
     "loraLoader": "chroma",
     "supportsChinese": false,
@@ -2122,8 +2122,8 @@ export const PUBLIC_PRESETS = [
         "mode": "fast",
         "precisionTier": "q8",
         "tier": "fast",
-        "steps": 10,
-        "cfg": 1.5,
+        "steps": 8,
+        "cfg": 1,
         "cfgRange": {
           "min": 1,
           "max": 3
@@ -2133,8 +2133,8 @@ export const PUBLIC_PRESETS = [
           "max": 16,
           "step": 1,
           "fast": 8,
-          "balanced": 10,
-          "fine": 14
+          "balanced": 8,
+          "fine": 12
         },
         "providers": [
           "local-gpu"
@@ -15281,8 +15281,8 @@ export const PRESETS = [
     "family": "Chroma",
     "short": "Chroma1-HD",
     "description": {
-      "zh": "8.9B 去蒸馏原生无审查 DiT：支持 Flash 10 步极速档与原版 30 步质量档（云端 Q6_K / 本机 Q4 & Q8）",
-      "en": "8.9B de-distilled uncensored DiT with 10-step Flash fast tier & 30-step full quality tier (cloud Q6_K / local Q4 & Q8)"
+      "zh": "8.9B 去蒸馏原生无审查 DiT：支持 Flash 8 步极速档与原版 30 步质量档（云端 Q6_K / 本机 Q4 & Q8）",
+      "en": "8.9B de-distilled uncensored DiT with 8-step Flash fast tier & 30-step full quality tier (cloud Q6_K / local Q4 & Q8)"
     },
     "repo": "lodestones/Chroma1-HD",
     "params": "8.9B DiT + T5-XXL",
@@ -15306,20 +15306,20 @@ export const PRESETS = [
       "step": 16
     },
     "recommendedMaxPixels": 1572864,
-    "steps": 10,
+    "steps": 8,
     "stepRange": {
       "min": 8,
       "max": 45,
       "step": 1,
       "fast": 8,
-      "balanced": 10,
-      "fine": 14
+      "balanced": 8,
+      "fine": 12
     },
     "stepsRange": {
       "min": 8,
       "max": 45
     },
-    "cfg": 1.5,
+    "cfg": 1,
     "cfgRange": {
       "min": 1,
       "max": 7
@@ -15331,7 +15331,7 @@ export const PRESETS = [
     "negativeHint": "lowres, bad anatomy, bad hands, plastic skin, airbrushed, CGI, 3d render, deformed, blurry, watermark",
     "promptStyle": "natural",
     "qualityPrefix": "",
-    "promptGuide": "Chroma1-HD（8.9B Apache-2.0 原生无审查 DiT，T5-XXL 编码器）：支持详细自然语言段落描写人物外貌、体态、服装与肌肤细节、光线和镜头；极速 Flash 档 8~12 步（CFG 1~2），质量原版 30 步（CFG 3.5~5.0）；完整消费负向词，避免在正向词写 no xxx。",
+    "promptGuide": "Chroma1-HD（8.9B Apache-2.0 原生无审查 DiT，T5-XXL 编码器）：支持详细自然语言段落描写人物外貌、体态、服装与肌肤细节、光线和镜头；极速 Flash 档 8 步（Heun · CFG 1.0），质量原版 30 步（CFG 3.5~5.0）；完整消费负向词，避免在正向词写 no xxx。",
     "promptMaxChars": 2000,
     "loraLoader": "chroma",
     "supportsChinese": false,
@@ -15418,8 +15418,8 @@ export const PRESETS = [
         "mode": "fast",
         "precisionTier": "q8",
         "tier": "fast",
-        "steps": 10,
-        "cfg": 1.5,
+        "steps": 8,
+        "cfg": 1,
         "cfgRange": {
           "min": 1,
           "max": 3
@@ -15429,8 +15429,8 @@ export const PRESETS = [
           "max": 16,
           "step": 1,
           "fast": 8,
-          "balanced": 10,
-          "fine": 14
+          "balanced": 8,
+          "fine": 12
         },
         "providers": [
           "local-gpu"
@@ -15962,7 +15962,7 @@ export const PRESETS = [
       },
       {
         "id": "local-q8",
-        "revision": 2,
+        "revision": 3,
         "editionId": "flash",
         "tierIds": [
           "fast"
@@ -16021,23 +16021,23 @@ export const PRESETS = [
           }
         ],
         "sampling": {
-          "steps": 10,
-          "cfg": 1.5,
+          "steps": 8,
+          "cfg": 1,
           "stepRange": {
             "min": 8,
             "max": 16,
             "step": 1,
             "fast": 8,
-            "balanced": 10,
-            "fine": 14
+            "balanced": 8,
+            "fine": 12
           },
           "cfgRange": {
             "min": 1,
             "max": 3
           },
           "scheduler": {
-            "sampleMethod": "euler",
-            "scheduler": "discrete"
+            "sampleMethod": "heun",
+            "scheduler": "smoothstep"
           }
         },
         "capabilities": {
@@ -16075,16 +16075,16 @@ export const PRESETS = [
           },
           "precision": "GGUF Q8_0",
           "tier": "fast",
-          "steps": 10,
+          "steps": 8,
           "stepRange": {
             "min": 8,
             "max": 16,
             "step": 1,
             "fast": 8,
-            "balanced": 10,
-            "fine": 14
+            "balanced": 8,
+            "fine": 12
           },
-          "cfg": 1.5,
+          "cfg": 1,
           "cfgRange": {
             "min": 1,
             "max": 3
@@ -16112,11 +16112,11 @@ export const PRESETS = [
             "downloadGb": null
           }
         },
-        "digest": "917390499b4855a7ee58d8bd866ff0830e6ff2511aac75af35518459f29557bc"
+        "digest": "22a3fe86b32da279d58080c178de23c4a811a6a7ad4973da700c2ea32f299fea"
       },
       {
         "id": "quality-q4",
-        "revision": 2,
+        "revision": 3,
         "editionId": "base",
         "tierIds": [
           "quality"
@@ -16191,7 +16191,7 @@ export const PRESETS = [
           },
           "scheduler": {
             "sampleMethod": "euler",
-            "scheduler": "discrete"
+            "scheduler": "smoothstep"
           }
         },
         "capabilities": {
@@ -16266,11 +16266,11 @@ export const PRESETS = [
             "downloadGb": null
           }
         },
-        "digest": "e10d273e21c8b2dcbf580fe5a096c8c37fcaf20a1b7663d2f7f9b743b467ce58"
+        "digest": "6f776cbdb150783cfd039133a69a920e8c766581c260629b1762791a72c5e249"
       },
       {
         "id": "quality-q8",
-        "revision": 2,
+        "revision": 3,
         "editionId": "base",
         "tierIds": [
           "quality"
@@ -16345,7 +16345,7 @@ export const PRESETS = [
           },
           "scheduler": {
             "sampleMethod": "euler",
-            "scheduler": "discrete"
+            "scheduler": "smoothstep"
           }
         },
         "capabilities": {
@@ -16420,7 +16420,7 @@ export const PRESETS = [
             "downloadGb": null
           }
         },
-        "digest": "17d70e00a3e5473acfdd98d672cb222daad13150bb200ee996ef7a8ad78e2087"
+        "digest": "d3788f7106f02a2c489d1e120b47af934142dc4433d2c38fac9978198ee59073"
       }
     ],
     "runtimePolicy": {

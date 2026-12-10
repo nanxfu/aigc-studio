@@ -557,8 +557,8 @@ export const LOCAL_GPU_MODEL_ASSETS = {
     "loader": "chroma",
     "splitDiffusion": true,
     "sampling": {
-      "sampleMethod": "euler",
-      "scheduler": "discrete"
+      "sampleMethod": "heun",
+      "scheduler": "smoothstep"
     },
     "files": [
       {
@@ -1466,8 +1466,8 @@ export const LOCAL_GPU_VARIANT_ASSETS = {
     "loader": "chroma",
     "splitDiffusion": true,
     "sampling": {
-      "sampleMethod": "euler",
-      "scheduler": "discrete"
+      "sampleMethod": "heun",
+      "scheduler": "smoothstep"
     },
     "files": [
       {
@@ -1507,7 +1507,7 @@ export const LOCAL_GPU_VARIANT_ASSETS = {
     "splitDiffusion": true,
     "sampling": {
       "sampleMethod": "euler",
-      "scheduler": "discrete"
+      "scheduler": "smoothstep"
     },
     "files": [
       {
@@ -1547,7 +1547,7 @@ export const LOCAL_GPU_VARIANT_ASSETS = {
     "splitDiffusion": true,
     "sampling": {
       "sampleMethod": "euler",
-      "scheduler": "discrete"
+      "scheduler": "smoothstep"
     },
     "files": [
       {

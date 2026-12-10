@@ -11,8 +11,8 @@
     "loader": "chroma",
     "splitDiffusion": true,
     "sampling": {
-      "sampleMethod": "euler",
-      "scheduler": "discrete"
+      "sampleMethod": "heun",
+      "scheduler": "smoothstep"
     },
     "files": [
       {
@@ -41,8 +41,8 @@
       "loader": "chroma",
       "splitDiffusion": true,
       "sampling": {
-        "sampleMethod": "euler",
-        "scheduler": "discrete"
+        "sampleMethod": "heun",
+        "scheduler": "smoothstep"
       },
       "files": [
         {
@@ -71,7 +71,7 @@
       "splitDiffusion": true,
       "sampling": {
         "sampleMethod": "euler",
-        "scheduler": "discrete"
+        "scheduler": "smoothstep"
       },
       "files": [
         {
@@ -100,7 +100,7 @@
       "splitDiffusion": true,
       "sampling": {
         "sampleMethod": "euler",
-        "scheduler": "discrete"
+        "scheduler": "smoothstep"
       },
       "files": [
         {

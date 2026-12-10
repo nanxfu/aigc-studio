@@ -458,7 +458,7 @@
     },
     {
       "id": "local-q8",
-      "revision": 2,
+      "revision": 3,
       "editionId": "flash",
       "tierIds": [
         "fast"
@@ -517,23 +517,23 @@
         }
       ],
       "sampling": {
-        "steps": 10,
-        "cfg": 1.5,
+        "steps": 8,
+        "cfg": 1,
         "stepRange": {
           "min": 8,
           "max": 16,
           "step": 1,
           "fast": 8,
-          "balanced": 10,
-          "fine": 14
+          "balanced": 8,
+          "fine": 12
         },
         "cfgRange": {
           "min": 1,
           "max": 3
         },
         "scheduler": {
-          "sampleMethod": "euler",
-          "scheduler": "discrete"
+          "sampleMethod": "heun",
+          "scheduler": "smoothstep"
         }
       },
       "capabilities": {
@@ -571,16 +571,16 @@
         },
         "precision": "GGUF Q8_0",
         "tier": "fast",
-        "steps": 10,
+        "steps": 8,
         "stepRange": {
           "min": 8,
           "max": 16,
           "step": 1,
           "fast": 8,
-          "balanced": 10,
-          "fine": 14
+          "balanced": 8,
+          "fine": 12
         },
-        "cfg": 1.5,
+        "cfg": 1,
         "cfgRange": {
           "min": 1,
           "max": 3
@@ -611,7 +611,7 @@
     },
     {
       "id": "quality-q4",
-      "revision": 2,
+      "revision": 3,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -686,7 +686,7 @@
         },
         "scheduler": {
           "sampleMethod": "euler",
-          "scheduler": "discrete"
+          "scheduler": "smoothstep"
         }
       },
       "capabilities": {
@@ -764,7 +764,7 @@
     },
     {
       "id": "quality-q8",
-      "revision": 2,
+      "revision": 3,
       "editionId": "base",
       "tierIds": [
         "quality"
@@ -839,7 +839,7 @@
         },
         "scheduler": {
           "sampleMethod": "euler",
-          "scheduler": "discrete"
+          "scheduler": "smoothstep"
         }
       },
       "capabilities": {
