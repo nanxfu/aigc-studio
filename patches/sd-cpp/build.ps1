@@ -108,7 +108,16 @@ try {
 
 Write-Host "[5/6] CMake 配置与构建（Vulkan / Release）" -ForegroundColor Cyan
 $build = Join-Path $WorkDir 'build'
-& $cmake -S $src -B $build -DSD_VULKAN=ON -DCMAKE_BUILD_TYPE=Release -DSD_SERVER_BUILD_FRONTEND=OFF
+& $cmake -S $src -B $build `
+    -DSD_VULKAN=ON `
+    -DSD_BUILD_SHARED_LIBS=ON `
+    -DGGML_NATIVE=OFF `
+    -DSD_BUILD_SHARED_GGML_LIB=ON `
+    -DGGML_BACKEND_DL=ON `
+    -DGGML_CPU_ALL_VARIANTS=ON `
+    -DCMAKE_BUILD_TYPE=Release `
+    -DSD_SERVER_BUILD_FRONTEND=OFF `
+    "-DCMAKE_CXX_FLAGS=/bigobj"
 if ($LASTEXITCODE -ne 0) { throw 'CMake 配置失败（查看上方输出定位缺失依赖）' }
 
 & $cmake --build $build --config Release --target sd-server -j ([Environment]::ProcessorCount)

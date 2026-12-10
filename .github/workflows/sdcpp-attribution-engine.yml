@@ -58,10 +58,21 @@ jobs:
           }
 
       - name: Install Vulkan SDK
-        uses: humbletim/install-vulkan-sdk@v1.2
-        with:
-          version: 1.4.309.0
-          cache: true
+        shell: pwsh
+        env:
+          VULKAN_VERSION: '1.4.328.1'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sdkDir = "C:\VulkanSDK\$env:VULKAN_VERSION"
+          if (-not (Test-Path $sdkDir)) {
+            $installer = Join-Path $env:RUNNER_TEMP "VulkanSDK-Installer-$env:VULKAN_VERSION.exe"
+            curl.exe -fL -o $installer "https://sdk.lunarg.com/sdk/download/$env:VULKAN_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_VERSION.exe"
+            if ($LASTEXITCODE -ne 0) { throw "Failed to download Vulkan SDK $env:VULKAN_VERSION" }
+            & $installer --accept-licenses --default-answer --confirm-command install
+            if ($LASTEXITCODE -ne 0) { throw "Failed to install Vulkan SDK $env:VULKAN_VERSION" }
+          }
+          Add-Content $env:GITHUB_ENV "VULKAN_SDK=$sdkDir"
+          Add-Content $env:GITHUB_PATH "$sdkDir\Bin"
 
       - name: Build with the repo build script
         shell: pwsh

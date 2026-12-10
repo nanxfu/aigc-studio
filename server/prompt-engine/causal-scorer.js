@@ -6,8 +6,8 @@
  *  - 读取同目录 `meta.json` 识别图片来源（Diffusers Worker 还是本机 `sd-server`）；
  *  - 构造删词提示词 `ablated_prompts`（P \ c_i），按通道分别请求：
  *    1. Diffusers Worker：`POST /attribution_delta`；
- *    2. 本机 `sd-server`：检查探针潜变量文件是否存在，存在时调用 `POST /sdcpp/v1/dgl/script`
- *       执行 `attribution::causal_delta` DGL 算子；
+ *    2. 本机 `sd-server`：检查探针潜变量文件是否存在，存在时调用 `POST /sdcpp/v1/attribution/delta`
+ *       执行单步因果差分（底层复用 DGL 组件缓存与 `attribution::causal_delta` 算子）；
  *  - 复用 `shouldYield` 显存让路机制：生图队列运行中时直接跳过并返回 `null`；
  *  - 任何不可用情况（`LatentsUnavailable`、快照缺失/过期、Worker 离线、未打补丁 `sd-server`、
  *    HTTP/网络异常、分母退化）均优雅返回 `null`，由 `post-eval.js` 自动回退热力图峰值或跳过。
@@ -191,21 +191,24 @@ export function encodeFloatGridToBase64(mapValue) {
   return Buffer.from(bytes).toString('base64')
 }
 
-/** 构造发往 `sd-server` `POST /sdcpp/v1/dgl/script` 的 `attribution::causal_delta` 请求体。 */
-export function buildSdCppDglRequest({ prompt, negativePrompt = '', ablatedPrompts, cfgScale = 1.0, latentsPath }) {
-  const script = [
-    'delta = attribution::causal_delta(positive = positive, ablated = ablated, latents = latents)',
-    'return delta',
-  ].join('\n')
+/** 构造发往 `sd-server` `POST /sdcpp/v1/attribution/delta` 的请求体。 */
+export function buildSdCppDglRequest({
+  prompt,
+  negativePrompt = '',
+  ablatedPrompts,
+  cfgScale = 1.0,
+  width = 1024,
+  height = 1024,
+  latentsPath,
+}) {
   return {
-    script,
-    inputs: {
-      prompt: String(prompt ?? ''),
-      negative_prompt: String(negativePrompt ?? ''),
-      ablated_prompts: [...ablatedPrompts],
-      cfg_scale: Number.isFinite(Number(cfgScale)) ? Number(cfgScale) : 1.0,
-      latents: String(latentsPath ?? ''),
-    },
+    prompt: String(prompt ?? ''),
+    negative_prompt: String(negativePrompt ?? ''),
+    ablated_prompts: [...ablatedPrompts],
+    cfg_scale: Number.isFinite(Number(cfgScale)) ? Number(cfgScale) : 1.0,
+    width: Number.isFinite(Number(width)) && Number(width) > 0 ? Number(width) : 1024,
+    height: Number.isFinite(Number(height)) && Number(height) > 0 ? Number(height) : 1024,
+    latents: String(latentsPath ?? ''),
   }
 }
 
@@ -429,6 +432,9 @@ export function createCausalScorer({
     const baseUrl = typeof rawBase === 'string' ? rawBase.trim().replace(/\/+$/, '') : ''
     if (!baseUrl) return null
 
+    const { record } = locateImageRecord(imagePath, meta)
+    const width = Number(record?.width ?? meta?.params?.width) || 1024
+    const height = Number(record?.height ?? meta?.params?.height) || 1024
     const ablatedPrompts = targets.map((item) => item.ablatedPrompt)
     const snapshots = []
 
@@ -438,16 +444,18 @@ export function createCausalScorer({
         negativePrompt,
         ablatedPrompts,
         cfgScale,
+        width,
+        height,
         latentsPath,
       })
-      const res = await postJsonSafe(`${baseUrl}/sdcpp/v1/dgl/script`, {
+      const res = await postJsonSafe(`${baseUrl}/sdcpp/v1/attribution/delta`, {
         body,
         timeoutMs,
         fetchImpl,
       })
       if (!res.ok || !res.data) {
         if (res.status === 404 || res.status === 400) {
-          logger?.debug?.(`本机 sd-server 不支持 attribution::causal_delta（HTTP ${res.status}），跳过因果差分`)
+          logger?.debug?.(`本机 sd-server 不支持 /sdcpp/v1/attribution/delta（HTTP ${res.status}），跳过因果差分`)
         }
         return null
       }

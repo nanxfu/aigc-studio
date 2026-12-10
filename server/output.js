@@ -9,8 +9,8 @@
  * 历史接口透传这条链，`/history/tree` 按根跨分页拉整棵树。
  */
 
-import { mkdir, readFile, readdir, stat } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 
 import { LIMITS, MESH3D, PROVIDER_IDS, UPSCALE, WORKSHOP } from '../shared/contract.js'
 import { normalizeWorkshopPerceptionTag } from '../shared/workshop-scenes.js'
@@ -612,6 +612,31 @@ export async function saveJobOutput(ctx, job, results) {
           await writeFileAtomic(sidecarPathFor(absoluteImagePath), attrBytes)
         }
       } catch {}
+    }
+    if (
+      mediaType === 'image' &&
+      !channelRole &&
+      Array.isArray(result?.latentsPaths) &&
+      result.latentsPaths.length > 0
+    ) {
+      const latentsDir = join(absoluteDir, 'attribution-latents')
+      const stem = basename(file, extname(file))
+      let ensured = false
+      for (const srcPath of result.latentsPaths.slice(0, 4)) {
+        if (typeof srcPath !== 'string' || !srcPath.toLowerCase().endsWith('.latents.bin')) continue
+        try {
+          const bytes = await readFile(srcPath)
+          if (bytes.length === 0) continue
+          if (!ensured) {
+            await mkdir(latentsDir, { recursive: true })
+            ensured = true
+          }
+          const stepMatch = /\.step(\d+)\.latents\.bin$/i.exec(basename(srcPath))
+          const suffix = stepMatch ? `.step${stepMatch[1].padStart(3, '0')}.latents.bin` : '.step000.latents.bin'
+          await writeFileAtomic(join(latentsDir, `${stem}${suffix}`), bytes)
+          await rm(srcPath, { force: true }).catch(() => {})
+        } catch {}
+      }
     }
 
     const relative = toRelative(ctx, absoluteImagePath)

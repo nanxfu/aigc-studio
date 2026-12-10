@@ -13,8 +13,9 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { copyFile, link, mkdir, rm, stat } from 'node:fs/promises'
+import { copyFile, link, mkdir, readdir, rm, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { LIMITS, PROTOCOL_VERSION, TIMEOUTS } from '../../shared/contract.js'
@@ -40,6 +41,39 @@ const IMAGE_DATA_URL_PREFIX = /^data:image\/[a-z0-9.+-]+;base64,/i
 const REFERENCE_LIMIT_MB = Math.round((LIMITS.reference.maxBytes / 1024 / 1024) * 10) / 10
 const NATIVE_REFERENCE_LIMIT_MB = Math.round((LIMITS.referenceImages.maxBytes / 1024 / 1024) * 10) / 10
 const MASK_LIMIT_MB = Math.round((LIMITS.mask.maxBytes / 1024 / 1024) * 10) / 10
+const PROBE_LATENTS_DIR = join(tmpdir(), 'aigc-studio-attribution-latents')
+const PROBE_STEP_INDEX_RE = /\.step(\d+)\.latents\.bin$/i
+
+function probePrefixOf(jobId) {
+  return String(jobId ?? '').replace(/[^A-Za-z0-9._-]/g, '') || 'probe'
+}
+
+async function collectStagedLatents(dir, prefix) {
+  if (!dir || !prefix) return []
+  let entries = []
+  try {
+    entries = await readdir(dir)
+  } catch {
+    return []
+  }
+  const head = `${prefix}.`.toLowerCase()
+  const matched = entries
+    .filter((name) => {
+      const lower = name.toLowerCase()
+      return lower.startsWith(head) && lower.endsWith('.latents.bin')
+    })
+    .sort((a, b) => {
+      const ma = PROBE_STEP_INDEX_RE.exec(a)
+      const mb = PROBE_STEP_INDEX_RE.exec(b)
+      return (ma ? Number(ma[1]) : 0) - (mb ? Number(mb[1]) : 0)
+    })
+  return matched.map((name) => join(dir, name))
+}
+
+async function cleanupStagedLatents(dir, prefix) {
+  const files = await collectStagedLatents(dir, prefix)
+  await Promise.all(files.map((filePath) => rm(filePath, { force: true }).catch(() => {})))
+}
 
 function finiteNumber(value) {
   if (value === null || value === undefined || typeof value === 'boolean') return null
@@ -968,6 +1002,12 @@ export function createLocalGpuBridge({
     }
     const activeModelPath = resolvedModel?.modelPath || currentConfig?.modelPath || ''
     const modelWarmKey = activeModelPath || effectivePresetId
+    const probePrefix = probePrefixOf(jobId)
+    parsed.request.probe_latents = {
+      dir: PROBE_LATENTS_DIR,
+      prefix: probePrefix,
+      steps: '0.25,0.55',
+    }
     const record = {
       id: jobId,
       digest,
@@ -986,6 +1026,8 @@ export function createLocalGpuBridge({
       error: null,
       lastProgress: null,
       request: parsed.request,
+      probeLatentsDir: PROBE_LATENTS_DIR,
+      probeLatentsPrefix: probePrefix,
       presetId,
       variantId,
       resolvedModel,
@@ -1162,6 +1204,14 @@ export function createLocalGpuBridge({
       }
     }
     if (mapped.status === 'done' || mapped.status === 'failed' || mapped.status === 'cancelled') {
+      if (mapped.status === 'done' && record.probeLatentsDir && record.probeLatentsPrefix) {
+        const latentsPaths = await collectStagedLatents(record.probeLatentsDir, record.probeLatentsPrefix)
+        if (latentsPaths.length > 0 && Array.isArray(mapped.results) && mapped.results[0]) {
+          mapped.results[0].latentsPaths = latentsPaths
+        }
+      } else if (record.probeLatentsDir && record.probeLatentsPrefix) {
+        await cleanupStagedLatents(record.probeLatentsDir, record.probeLatentsPrefix)
+      }
       record.status = mapped.status
       record.completedAt = Date.now()
       record.result = mapped

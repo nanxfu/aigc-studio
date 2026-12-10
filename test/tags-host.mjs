@@ -1344,22 +1344,21 @@ test('M5 causalScorer: local sd-server DGL attribution::causal_delta request bui
     fetchImpl: async (url, init) => {
       const body = JSON.parse(init.body)
       requests.push({ url, body })
-      const isMid = body.inputs.latents.endsWith('step011.latents.bin')
+      const isMid = body.latents.endsWith('step011.latents.bin')
       return new Response(
         JSON.stringify({
-          result: {
-            degenerate: false,
-            grid: 64,
-            results: [
-              { index: 0, causal_score: 0.9, map: [0.1, 0.1, 0.1] },
-              {
-                index: 1,
-                causal_score: isMid ? 0.6 : 0.4,
-                map: isMid ? [0, 0.5, 1] : [0.2, 0.2, 0.2],
-              },
-              { index: 2, causal_score: 0.85, map: [0.1, 0.1, 0.1] },
-            ],
-          },
+          ok: true,
+          degenerate: false,
+          grid: 64,
+          results: [
+            { index: 0, causal_score: 0.9, map: [0.1, 0.1, 0.1] },
+            {
+              index: 1,
+              causal_score: isMid ? 0.6 : 0.4,
+              map: isMid ? [0, 0.5, 1] : [0.2, 0.2, 0.2],
+            },
+            { index: 2, causal_score: 0.85, map: [0.1, 0.1, 0.1] },
+          ],
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       )
@@ -1375,18 +1374,17 @@ test('M5 causalScorer: local sd-server DGL attribution::causal_delta request bui
   })
 
   assert.equal(requests.length, 2)
-  assert.equal(requests[0].url, 'http://127.0.0.1:18080/sdcpp/v1/dgl/script')
-  assert.match(requests[0].body.script, /attribution::causal_delta/)
-  assert.equal(requests[0].body.inputs.prompt, prompt)
-  assert.equal(requests[0].body.inputs.negative_prompt, 'lowres')
-  assert.deepEqual(requests[0].body.inputs.ablated_prompts, [
+  assert.equal(requests[0].url, 'http://127.0.0.1:18080/sdcpp/v1/attribution/delta')
+  assert.equal(requests[0].body.prompt, prompt)
+  assert.equal(requests[0].body.negative_prompt, 'lowres')
+  assert.deepEqual(requests[0].body.ablated_prompts, [
     'blue hat, wooden bridge',
     'red dress, wooden bridge',
     'red dress, blue hat',
   ])
-  assert.equal(requests[0].body.inputs.cfg_scale, 4.5)
-  assert.equal(requests[0].body.inputs.latents, stepEarly)
-  assert.equal(requests[1].body.inputs.latents, stepMid)
+  assert.equal(requests[0].body.cfg_scale, 4.5)
+  assert.equal(requests[0].body.latents, stepEarly)
+  assert.equal(requests[1].body.latents, stepMid)
 
   assert.equal(evaluated.mode, 'whitebox_only')
   // 双步均值 (0.4 + 0.6) / 2 = 0.5 → partial
@@ -1394,6 +1392,85 @@ test('M5 causalScorer: local sd-server DGL attribution::causal_delta request bui
   assert.equal(evaluated.clauses[1].visualStatus, 'partial')
   // 晚步 float [0, 0.5, 1] → uint8 [0, 128, 255] base64
   assert.equal(evaluated.clauses[1].map, Buffer.from([0, 128, 255]).toString('base64'))
+})
+
+test('M5 sd-server probe persistence: saveJobOutput moves latentsPaths into attribution-latents/ and causalScorer discovers them', async () => {
+  const { existsSync } = await import('node:fs')
+  const { saveJobOutput } = await import('../server/output.js')
+  const { createCausalScorer } = await import('../server/prompt-engine/causal-scorer.js')
+  const { evaluatePostGeneration } = await import('../server/prompt-engine/post-eval.js')
+
+  const workspace = await mkdtemp(join(tmpdir(), 'aigc-m5-probe-persist-'))
+  const stageDir = await mkdtemp(join(tmpdir(), 'aigc-m5-probe-stage-'))
+  const stagedEarly = join(stageDir, 'job-local-9.step001.latents.bin')
+  const stagedMid = join(stageDir, 'job-local-9.step003.latents.bin')
+  await writeFile(stagedEarly, Buffer.from('SDCPPLT1-step1'))
+  await writeFile(stagedMid, Buffer.from('SDCPPLT1-step3'))
+
+  const pngB64 = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=',
+    'base64',
+  ).toString('base64')
+
+  const ctx = {
+    get(key) {
+      if (key === 'workingDirectory') return { defaultDirectory: workspace }
+      return null
+    },
+  }
+  const saved = await saveJobOutput(
+    ctx,
+    {
+      id: 'job-local-9',
+      presetId: 'lustify-endgame-dmd2',
+      provider: 'local-gpu',
+      createdAt: new Date().toISOString(),
+      finishedAt: new Date().toISOString(),
+      params: { prompt: 'red dress, blue hat', negativePrompt: '', width: 512, height: 512, steps: 6, cfg: 1, seed: 7 },
+    },
+    [{ name: '01', seed: 7, width: 512, height: 512, image_b64: pngB64, latentsPaths: [stagedEarly, stagedMid] }],
+  )
+
+  const { dirname } = await import('node:path')
+  const absImage = join(workspace, saved.images[0].path)
+  const outDir = dirname(absImage)
+  const expectedEarly = join(outDir, 'attribution-latents', '01.step001.latents.bin')
+  const expectedMid = join(outDir, 'attribution-latents', '01.step003.latents.bin')
+  assert.equal(existsSync(expectedEarly), true)
+  assert.equal(existsSync(expectedMid), true)
+  assert.equal(existsSync(stagedEarly), false)
+  assert.equal(existsSync(stagedMid), false)
+
+  const seenLatents = []
+  const causalScorer = createCausalScorer({
+    getLocalGpuEndpoint: () => 'http://127.0.0.1:18080',
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body)
+      seenLatents.push(body.latents)
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          degenerate: false,
+          grid: 64,
+          results: [
+            { index: 0, causal_score: 0.9, map_b64: Buffer.from([200]).toString('base64') },
+            { index: 1, causal_score: 0.08, map_b64: Buffer.from([12]).toString('base64') },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      )
+    },
+    logger: noopLog,
+  })
+  const evaluated = await evaluatePostGeneration({
+    imagePath: absImage,
+    prompt: 'red dress, blue hat',
+    family: 'SDXL',
+    causalScorer,
+  })
+  assert.deepEqual(seenLatents, [expectedEarly, expectedMid])
+  assert.equal(evaluated.mode, 'whitebox_only')
+  assert.equal(evaluated.clauses[1].cause, 'underweighted')
 })
 
 test('video prompt lexicon: supports 5 categories including framing and audio', async () => {

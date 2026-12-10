@@ -1,31 +1,280 @@
-From 90ab8c95e8bd0664035ae8440f7434da7d8086f6 Mon Sep 17 00:00:00 2001
-From: ag <a@b>
-Date: Tue, 8 Dec 2026 13:58:57 +0800
+From c6777c704da5ef98618adba8fd71fdf9f913ed1c Mon Sep 17 00:00:00 2001
+From: aigc <a@b>
+Date: Fri, 11 Dec 2026 06:28:26 +0800
 Subject: [PATCH] attribution
 
 ---
- src/dgl/bindings/attribution.cpp  | 119 +++++++++++++++++++++++
- src/dgl/bindings/attribution.h    |  19 ++++
- src/dgl/bindings/registration.cpp |   6 ++
- src/dgl/ops/attribution.cpp       | 153 ++++++++++++++++++++++++++++++
- src/dgl/ops/attribution.h         |  49 ++++++++++
- 5 files changed, 346 insertions(+)
+ examples/server/routes_sdcpp.cpp  |  28 ++++++
+ include/stable-diffusion.h        |   4 +-
+ src/api/api.cpp                   |  25 +++++
+ src/api/generation.cpp            |  51 ++++++++++
+ src/api/generation.h              |   8 ++
+ src/api/generation_program.cpp    |  57 +++++++++++
+ src/dgl/bindings/attribution.cpp  | 154 ++++++++++++++++++++++++++++++
+ src/dgl/bindings/attribution.h    |  17 ++++
+ src/dgl/bindings/registration.cpp |   5 +
+ src/dgl/ops/attribution.cpp       | 147 ++++++++++++++++++++++++++++
+ src/dgl/ops/attribution.h         |  45 +++++++++
+ 11 files changed, 540 insertions(+), 1 deletion(-)
  create mode 100644 src/dgl/bindings/attribution.cpp
  create mode 100644 src/dgl/bindings/attribution.h
  create mode 100644 src/dgl/ops/attribution.cpp
  create mode 100644 src/dgl/ops/attribution.h
 
+diff --git a/examples/server/routes_sdcpp.cpp b/examples/server/routes_sdcpp.cpp
+index ce47e2d..45af4ac 100644
+--- a/examples/server/routes_sdcpp.cpp
++++ b/examples/server/routes_sdcpp.cpp
+@@ -654,4 +654,32 @@ void register_sdcpp_api_endpoints(httplib::Server& svr, ServerRuntime& rt) {
+         res.status = 200;
+         res.set_content(make_async_job_json(manager, job).dump(), "application/json");
+     });
++
++    routes.post("/sdcpp/v1/attribution/delta", [runtime](const httplib::Request& req, httplib::Response& res) {
++        res.set_header("Cache-Control", "no-store");
++        if (req.body.empty()) {
++            res.status = 400;
++            res.set_content(R"({"ok":false,"error":"empty body"})", "application/json");
++            return;
++        }
++        std::lock_guard<std::mutex> lock(*runtime->sd_ctx_mutex);
++        if (!has_current_model(*runtime) || !runtime->sd_ctx) {
++            res.status = 503;
++            res.set_content(R"({"ok":false,"error":"model not loaded"})", "application/json");
++            return;
++        }
++        char* raw_json = nullptr;
++        const auto status = sd_compute_causal_delta(runtime->sd_ctx, req.body.c_str(), &raw_json);
++        if (status != SD_STATUS_OK || !raw_json) {
++            const char* detail = sd_get_last_error();
++            res.status = status == SD_STATUS_INVALID_ARGUMENT ? 400 : 500;
++            res.set_content(json({{"ok", false}, {"error", detail && *detail ? detail : "causal delta failed"}}).dump(),
++                            "application/json");
++            return;
++        }
++        std::string payload(raw_json);
++        sd_free_string(raw_json);
++        res.status = 200;
++        res.set_content(payload, "application/json");
++    });
+ }
+diff --git a/include/stable-diffusion.h b/include/stable-diffusion.h
+index fb28e40..1228cba 100644
+--- a/include/stable-diffusion.h
++++ b/include/stable-diffusion.h
+@@ -599,9 +599,11 @@ SD_API bool sd_add_rpc_servers(const char* servers);
+ SD_API int32_t sd_get_num_physical_cores();
+ SD_API const char* sd_get_system_info();
+ 
+-// Latent probe (whitebox causal attribution)
++// Latent probe & whitebox causal attribution
+ SD_API void sd_set_active_latent_probe(const char* dir, const char* prefix, const char* steps);
+ SD_API void sd_clear_active_latent_probe(void);
++SD_API sd_status_t sd_compute_causal_delta(sd_ctx_t* context, const char* request_json, char** response_json_out);
++SD_API void sd_free_string(char* str);
+ 
+ // Build information
+ 
+diff --git a/src/api/api.cpp b/src/api/api.cpp
+index 0b1c786..ce3f6ad 100644
+--- a/src/api/api.cpp
++++ b/src/api/api.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include <algorithm>
+ #include <cstdio>
++#include <cstdlib>
+ #include <cstring>
+ #include <limits>
+ 
+@@ -254,3 +255,27 @@ void sd_set_active_latent_probe(const char* dir, const char* prefix, const char*
+ void sd_clear_active_latent_probe(void) {
+     sd::dgl::ops::clear_active_latent_probe();
+ }
++
++sd_status_t sd_compute_causal_delta(sd_ctx_t* context, const char* request_json, char** response_json_out) {
++    if (response_json_out)
++        *response_json_out = nullptr;
++    return sd::api::call([&] {
++        if (!response_json_out || !context || !context->engine)
++            return sd::api::error(SD_STATUS_INVALID_ARGUMENT, nullptr, "context and response_json_out are required");
++        std::string payload;
++        const auto status = sd::api::compute_causal_delta(*context->engine, request_json, payload);
++        if (status != SD_STATUS_OK)
++            return status;
++        char* copy = static_cast<char*>(std::malloc(payload.size() + 1));
++        if (!copy)
++            return sd::api::error(SD_STATUS_OUT_OF_MEMORY, nullptr, "out of memory");
++        std::memcpy(copy, payload.data(), payload.size() + 1);
++        *response_json_out = copy;
++        return SD_STATUS_OK;
++    },
++                         SD_STATUS_GENERATION_FAILED);
++}
++
++void sd_free_string(char* str) {
++    std::free(str);
++}
+diff --git a/src/api/generation.cpp b/src/api/generation.cpp
+index 4a16651..98006b1 100644
+--- a/src/api/generation.cpp
++++ b/src/api/generation.cpp
+@@ -262,4 +262,55 @@ namespace sd::api {
+         return SD_STATUS_OK;
+     }
+ 
++    sd_status_t compute_causal_delta(GenerationContext& context, const char* request_json, std::string& response_json) {
++        if (!request_json || !*request_json)
++            throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "request_json is required");
++        const auto req = nlohmann::json::parse(request_json);
++        if (!req.is_object())
++            throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "request body must be a JSON object");
++        const std::string prompt          = req.value("prompt", std::string(""));
++        const std::string negative_prompt = req.value("negative_prompt", std::string(""));
++        const std::string latents_path    = req.value("latents", std::string(""));
++        const int width                   = req.value("width", 1024);
++        const int height                  = req.value("height", 1024);
++        std::vector<std::string> ablated;
++        if (const auto it = req.find("ablated_prompts"); it != req.end() && it->is_array()) {
++            for (const auto& item : *it) {
++                if (item.is_string() && !item.get_ref<const std::string&>().empty()) {
++                    ablated.push_back(item.get<std::string>());
++                    if (ablated.size() >= 8)
++                        break;
++                }
++            }
++        }
++        if (prompt.empty() || latents_path.empty() || ablated.empty())
++            throw dgl::Error(SD_STATUS_INVALID_ARGUMENT, "prompt, latents, and ablated_prompts are required");
++
++        GenerationRun request(context);
++        FileAccessScope access(context.execution.file_access);
++        auto program = causal_delta_program(context, prompt, negative_prompt, ablated, width, height, latents_path);
++        auto value   = request.execute_program(program);
++
++        nlohmann::json out;
++        out["ok"]         = true;
++        out["degenerate"] = value.fields.count("degenerate") ? value.fields.at("degenerate").scalar.get<bool>() : true;
++        out["grid"]       = value.fields.count("grid") ? value.fields.at("grid").scalar.get<int>() : 64;
++        nlohmann::json results = nlohmann::json::array();
++        if (const auto it = value.fields.find("results"); it != value.fields.end()) {
++            for (const auto& item : it->second.items) {
++                nlohmann::json entry;
++                if (item.fields.count("index"))
++                    entry["index"] = item.fields.at("index").scalar;
++                if (item.fields.count("causal_score"))
++                    entry["causal_score"] = item.fields.at("causal_score").scalar;
++                if (item.fields.count("map_b64"))
++                    entry["map_b64"] = item.fields.at("map_b64").scalar;
++                results.push_back(std::move(entry));
++            }
++        }
++        out["results"] = std::move(results);
++        response_json  = out.dump();
++        return SD_STATUS_OK;
++    }
++
+ }
+diff --git a/src/api/generation.h b/src/api/generation.h
+index 159ac4c..0a3cba6 100644
+--- a/src/api/generation.h
++++ b/src/api/generation.h
+@@ -69,8 +69,16 @@ namespace sd::api {
+ 
+     GenerationProgram image_program(GenerationContext& context, const ImageConfig& image, const sd_opt_t* explicit_options, int64_t seed);
+     GenerationProgram video_program(GenerationContext& context, const VideoConfig& video, const sd_opt_t* explicit_options, int64_t seed);
++    GenerationProgram causal_delta_program(GenerationContext& context,
++                                           const std::string& prompt,
++                                           const std::string& negative_prompt,
++                                           const std::vector<std::string>& ablated_prompts,
++                                           int width,
++                                           int height,
++                                           const std::string& latents_path);
+     sd_status_t generate_images(GenerationContext& context, const sd_img_gen_opt_t* options, sd_result_t** result);
+     sd_status_t generate_video(GenerationContext& context, const sd_vid_gen_opt_t* options, sd_result_t** result);
++    sd_status_t compute_causal_delta(GenerationContext& context, const char* request_json, std::string& response_json);
+ }
+ 
+ #endif  // __SD_API_GENERATION_H__
+diff --git a/src/api/generation_program.cpp b/src/api/generation_program.cpp
+index 30cb658..40bb4d3 100644
+--- a/src/api/generation_program.cpp
++++ b/src/api/generation_program.cpp
+@@ -350,4 +350,61 @@ namespace sd::api {
+         return generation_program(context, common, explicit_options, seed, &video);
+     }
+ 
++    GenerationProgram causal_delta_program(GenerationContext& context,
++                                           const std::string& prompt,
++                                           const std::string& negative_prompt,
++                                           const std::vector<std::string>& ablated_prompts,
++                                           int width,
++                                           int height,
++                                           const std::string& latents_path) {
++        auto& model            = context.model;
++        const auto& definition = model.definition(context);
++        const auto& settings   = model.config.context;
++        const auto components  = component_bindings(settings, definition);
++
++        nlohmann::json values = components.values;
++        values["prompt"]          = prompt;
++        values["negative_prompt"] = negative_prompt;
++        values["width"]           = width > 0 ? width : 1024;
++        values["height"]          = height > 0 ? height : 1024;
++        values["latents"]         = latents_path;
++        for (size_t i = 0; i < ablated_prompts.size(); ++i) {
++            values["ablated_" + std::to_string(i)] = ablated_prompts[i];
++        }
++
++        const auto predictor_options = arguments({{"prediction", settings.prediction == PREDICTION_COUNT ? "auto" : sd_prediction_name(settings.prediction)},
++                                                  {"guidance", 3.5},
++                                                  {"circular_x", false},
++                                                  {"circular_y", false}});
++
++        std::string src;
++        src += "# version: 0.0.0\n\n";
++        src += "var {\n";
++        src += variables(values);
++        src += "}\n\n";
++        src += "fn main() {\n";
++        src += "    model = " + components.fields.at("model_loader") + "(model_path" + components.fields.at("model_options") + ")\n";
++        src += "    text = load_text_encoder(text_path" + components.fields.at("text_options") + ")\n";
++        src += "    pos_cond = encode_prompt(text, prompt, width = width, height = height, clip_skip = -1)\n";
++        src += "    neg_cond = encode_prompt(text, negative_prompt, width = width, height = height, clip_skip = -1)\n";
++        src += "    pos = predictor(model, pos_cond" + predictor_options + ")\n";
++        src += "    neg = predictor(model, neg_cond" + predictor_options + ")\n";
++        std::string ablated_list;
++        for (size_t i = 0; i < ablated_prompts.size(); ++i) {
++            const std::string idx = std::to_string(i);
++            src += "    abl_cond_" + idx + " = encode_prompt(text, ablated_" + idx + ", width = width, height = height, clip_skip = -1)\n";
++            src += "    abl_" + idx + " = predictor(model, abl_cond_" + idx + predictor_options + ")\n";
++            if (!ablated_list.empty()) {
++                ablated_list += ", ";
++            }
++            ablated_list += "abl_" + idx;
++        }
++        src += "    return attribution::causal_delta(positive = pos, unconditional = neg, ablated = [" + ablated_list + "], latents = latents)\n";
++        src += "}\n";
++
++        GenerationProgram program;
++        program.source = std::move(src);
++        return program;
++    }
++
+ }
 diff --git a/src/dgl/bindings/attribution.cpp b/src/dgl/bindings/attribution.cpp
 new file mode 100644
-index 0000000..1e2fae1
+index 0000000..d544943
 --- /dev/null
 +++ b/src/dgl/bindings/attribution.cpp
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,154 @@
 +#include "dgl/bindings/attribution.h"
 +
++#include <algorithm>
 +#include <cmath>
 +#include <cstdint>
 +#include <cstring>
++#include <filesystem>
 +#include <fstream>
 +#include <map>
 +#include <string>
@@ -39,14 +288,47 @@ index 0000000..1e2fae1
 +namespace sd::dgl {
 +
 +    namespace {
-+        /**
-+         * 把 `<root>.stepNNN.latents.bin` 反序列化回张量。
-+         *
-+         * 与 `ops/latent_probe.cpp` 的写端严格对称。文件来自磁盘、可能被截断或被改过，
-+         * 因此每个字段都先校验再用，绝不按声明尺寸直接分配内存。
-+         */
++        std::string encode_base64(const std::vector<uint8_t>& bytes) {
++            static constexpr char kAlphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
++            std::string out;
++            out.reserve(((bytes.size() + 2) / 3) * 4);
++            size_t i = 0;
++            while (i + 2 < bytes.size()) {
++                const uint32_t triple = (static_cast<uint32_t>(bytes[i]) << 16) |
++                                        (static_cast<uint32_t>(bytes[i + 1]) << 8) |
++                                        static_cast<uint32_t>(bytes[i + 2]);
++                out.push_back(kAlphabet[(triple >> 18) & 0x3fu]);
++                out.push_back(kAlphabet[(triple >> 12) & 0x3fu]);
++                out.push_back(kAlphabet[(triple >> 6) & 0x3fu]);
++                out.push_back(kAlphabet[triple & 0x3fu]);
++                i += 3;
++            }
++            if (i < bytes.size()) {
++                const uint32_t b0 = bytes[i];
++                const uint32_t b1 = (i + 1 < bytes.size()) ? bytes[i + 1] : 0u;
++                out.push_back(kAlphabet[(b0 >> 2) & 0x3fu]);
++                out.push_back(kAlphabet[((b0 & 0x03u) << 4) | ((b1 >> 4) & 0x0fu)]);
++                out.push_back((i + 1 < bytes.size()) ? kAlphabet[(b1 & 0x0fu) << 2] : '=');
++                out.push_back('=');
++            }
++            return out;
++        }
++
++        std::string quantize_map_b64(const Tensor<float>& map) {
++            if (map.empty()) {
++                return {};
++            }
++            std::vector<uint8_t> bytes(static_cast<size_t>(map.numel()));
++            const float* src = map.data();
++            for (size_t i = 0; i < bytes.size(); ++i) {
++                const float v = std::isfinite(src[i]) ? std::max(0.0f, std::min(1.0f, src[i])) : 0.0f;
++                bytes[i] = static_cast<uint8_t>(std::lround(v * 255.0f));
++            }
++            return encode_base64(bytes);
++        }
++
 +        bool read_latents_file(const std::string& path, sd::Tensor<float>& out, float& sigma) {
-+            std::ifstream in(path, std::ios::binary);
++            std::ifstream in(std::filesystem::u8path(path), std::ios::binary);
 +            if (!in) {
 +                return false;
 +            }
@@ -98,8 +380,9 @@ index 0000000..1e2fae1
 +    }  // namespace
 +
 +    Value execute_causal_delta(Values& args, RunState&) {
-+        const auto positive = object<ops::Predictor>(args, "positive");
-+        const auto latent_path = get_string(args, "latents");
++        const auto positive      = object<ops::Predictor>(args, "positive");
++        const auto unconditional = object<ops::Predictor>(args, "unconditional");
++        const auto latent_path   = get_string(args, "latents");
 +
 +        sd::Tensor<float> latent;
 +        float sigma = 0.0f;
@@ -107,7 +390,6 @@ index 0000000..1e2fae1
 +            throw std::runtime_error("cannot read latent probe file: " + latent_path);
 +        }
 +
-+        // ablated 在 DGL 里是 Predictor 列表，每个元素对应一条删词提示词的完整 predictor。
 +        std::vector<ops::Predictor> ablated;
 +        for (const auto& item : args.at("ablated").items) {
 +            const auto predictor = item.as<ops::Predictor>();
@@ -121,15 +403,15 @@ index 0000000..1e2fae1
 +        }
 +
 +        const int grid = 64;
-+        const auto delta = ops::run_causal_delta(*positive, ablated, latent, sigma, grid);
++        const auto delta = ops::run_causal_delta(*positive, *unconditional, ablated, latent, sigma, grid);
 +
-+        // 输出形状与宿主契约一致：每项 { index, causal_score, map }（map 是 64×64 f32 张量）。
 +        std::vector<Value> items;
 +        items.reserve(delta.clauses.size());
 +        for (const auto& clause : delta.clauses) {
 +            std::map<std::string, Value> fields;
 +            fields.emplace("index", Value::literal(clause.index));
 +            fields.emplace("causal_score", Value::literal(clause.score));
++            fields.emplace("map_b64", Value::literal(quantize_map_b64(clause.map)));
 +            fields.emplace("map", tensor_value(clause.map));
 +            items.push_back(Value::dict(std::move(fields)));
 +        }
@@ -142,10 +424,10 @@ index 0000000..1e2fae1
 +}  // namespace sd::dgl
 diff --git a/src/dgl/bindings/attribution.h b/src/dgl/bindings/attribution.h
 new file mode 100644
-index 0000000..faef7ac
+index 0000000..aafa975
 --- /dev/null
 +++ b/src/dgl/bindings/attribution.h
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,17 @@
 +#ifndef __SD_DGL_BINDINGS_ATTRIBUTION_H__
 +#define __SD_DGL_BINDINGS_ATTRIBUTION_H__
 +
@@ -155,18 +437,16 @@ index 0000000..faef7ac
 +    struct RunState;
 +
 +    /**
-+     * DGL 绑定：`attribution::causal_delta(positive, ablated, latents)`。
++     * DGL 绑定：`attribution::causal_delta(positive, unconditional, ablated, latents)`。
 +     *
-+     * `positive` 是原始（含 CFG 的）predictor，内部直接用它的 pred_cond / pred_uncond
-+     * 得到 CFG 分母；`ablated` 是删词后的 predictor 列表（1..8 条），
-+     * `latents` 是探针文件路径。返回 `ops::CausalDelta` 对象。
++     * 返回 Dict：`{ degenerate, grid, results: [{ index, causal_score, map, map_b64 }] }`。
 +     */
 +    Value execute_causal_delta(Values& args, RunState& state);
 +}  // namespace sd::dgl
 +
 +#endif  // __SD_DGL_BINDINGS_ATTRIBUTION_H__
 diff --git a/src/dgl/bindings/registration.cpp b/src/dgl/bindings/registration.cpp
-index eb090a8..dac95ce 100644
+index eb090a8..8e4c8d4 100644
 --- a/src/dgl/bindings/registration.cpp
 +++ b/src/dgl/bindings/registration.cpp
 @@ -6,6 +6,7 @@
@@ -177,24 +457,23 @@ index eb090a8..dac95ce 100644
  #include "dgl/bindings/component_loader.h"
  #include "dgl/bindings/components.h"
  #include "dgl/bindings/condition.h"
-@@ -644,6 +645,11 @@ namespace sd::dgl {
+@@ -644,6 +645,10 @@ namespace sd::dgl {
          registry["latent_probe"] = make_operation(
              {required("dir", Kind::String), optional("steps", Kind::String, "0.25,0.55"), optional("strength", Kind::String, "probe")},
              {Kind::SamplingObserver}, make_latent_probe);
-+        // 推理期因果差分：暴露成 DGL 内建算子后，宿主可直接用既有 /sdcpp/v1/dgl/script
-+        // 端点按需触发，不需要为本功能新增 HTTP 路由，也天然复用了 DGL 的组件缓存。
 +        registry["attribution::causal_delta"] = make_operation(
-+            {required("positive", Kind::Predictor), list_argument("ablated", Kind::Predictor), required("latents", Kind::String)},
++            {required("positive", Kind::Predictor), required("unconditional", Kind::Predictor),
++             list_argument("ablated", Kind::Predictor), required("latents", Kind::String)},
 +            {Kind::Dict}, execute_causal_delta);
          std::vector<std::string> sample_methods;
          for (int i = 0; i < SAMPLE_METHOD_COUNT; ++i)
              sample_methods.emplace_back(sd_sample_method_name(static_cast<sample_method_t>(i)));
 diff --git a/src/dgl/ops/attribution.cpp b/src/dgl/ops/attribution.cpp
 new file mode 100644
-index 0000000..9bd3b2d
+index 0000000..a635f7d
 --- /dev/null
 +++ b/src/dgl/ops/attribution.cpp
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,147 @@
 +#include "dgl/ops/attribution.h"
 +
 +#include <algorithm>
@@ -222,9 +501,8 @@ index 0000000..9bd3b2d
 +        /**
 +         * 通道维 L2 差 + 双线性下采样到 GRID×GRID。
 +         *
-+         * sd::Tensor 的 shape[0] 是最连续维，latents 为 [width, height, channels, batch]，
-+         * 因此内层循环走 channel。差分图本身是「这个位置有多少预测差异」，
-+         * 与热力图的语义一致，可与白盒 DAAM 图直接比较。
++         * sd::Tensor 的 shape[0] 是最连续维，latents 内存布局为 [width, height, channels, batch]，
++         * 即元素 (x, y, c) 位于 `c * (width * height) + y * width + x`。
 +         */
 +        Tensor<float> diff_map(const Tensor<float>& positive, const Tensor<float>& ablated, int grid) {
 +            const auto& shape = positive.shape();
@@ -244,7 +522,7 @@ index 0000000..9bd3b2d
 +            for (int64_t pos = 0; pos < spatial; ++pos) {
 +                float acc = 0.0f;
 +                for (int64_t c = 0; c < channels; ++c) {
-+                    const int64_t index = pos * channels + c;
++                    const int64_t index = c * spatial + pos;
 +                    const float d       = pp[index] - pa[index];
 +                    acc += d * d;
 +                }
@@ -258,13 +536,11 @@ index 0000000..9bd3b2d
 +                lo = std::min(lo, v);
 +                hi = std::max(hi, v);
 +            }
-+            // 全平差分会出现在「这条从句对整体预测完全无影响」时；
-+            // 此时输出全 0 而不是 NaN，让上层能区分「无贡献」与「算不出来」。
 +            const bool flat = !(hi - lo > 1e-8f);
 +            for (int y = 0; y < grid; ++y) {
 +                const float sy = (y + 0.5f) * static_cast<float>(height) / static_cast<float>(grid) - 0.5f;
-+                const int y0 = std::max<int64_t>(0, std::min<int64_t>(height - 1, static_cast<int64_t>(std::floor(sy))));
-+                const int y1 = std::max<int64_t>(0, std::min<int64_t>(height - 1, y0 + 1));
++                const int y0 = static_cast<int>(std::max<int64_t>(0, std::min<int64_t>(height - 1, static_cast<int64_t>(std::floor(sy)))));
++                const int y1 = static_cast<int>(std::max<int64_t>(0, std::min<int64_t>(height - 1, static_cast<int64_t>(y0) + 1)));
 +                const float wy = std::max(0.0f, std::min(1.0f, sy - static_cast<float>(y0)));
 +                for (int x = 0; x < grid; ++x) {
 +                    if (flat) {
@@ -272,8 +548,8 @@ index 0000000..9bd3b2d
 +                        continue;
 +                    }
 +                    const float sx = (x + 0.5f) * static_cast<float>(width) / static_cast<float>(grid) - 0.5f;
-+                    const int x0 = std::max<int64_t>(0, std::min<int64_t>(width - 1, static_cast<int64_t>(std::floor(sx))));
-+                    const int x1 = std::max<int64_t>(0, std::min<int64_t>(width - 1, x0 + 1));
++                    const int x0 = static_cast<int>(std::max<int64_t>(0, std::min<int64_t>(width - 1, static_cast<int64_t>(std::floor(sx)))));
++                    const int x1 = static_cast<int>(std::max<int64_t>(0, std::min<int64_t>(width - 1, static_cast<int64_t>(x0) + 1)));
 +                    const float wx = std::max(0.0f, std::min(1.0f, sx - static_cast<float>(x0)));
 +                    const float v00 = plane[static_cast<size_t>(y0 * width + x0)];
 +                    const float v01 = plane[static_cast<size_t>(y0 * width + x1)];
@@ -290,6 +566,7 @@ index 0000000..9bd3b2d
 +    }  // namespace
 +
 +    CausalDelta run_causal_delta(const Predictor& positive,
++                                 const Predictor& unconditional,
 +                                 const std::vector<Predictor>& ablated,
 +                                 const Tensor<float>& latent,
 +                                 float sigma,
@@ -300,30 +577,28 @@ index 0000000..9bd3b2d
 +            return result;
 +        }
 +
-+        // 分母必须取「条件分支」与「无条件分支」的差，不能用 GuiderOutput.pred：
-+        // pred 已经过 CFG 合成（pred = uncond + scale*(cond-uncond)），
-+        // 拿它当条件预测会把 guidance 的放大系数混进分母，不同 cfg 强度之间就不可比了。
-+        // 因此对同一条带 CFG 的 predictor 求值一次，直接取 pred_cond / pred_uncond。
 +        const std::vector<float> sigmas{sigma, 0.0f};
 +        PredictionExecutionOptions options;
-+        options.need_unconditional = true;
-+        options.batched_cfg        = true;
++        options.need_unconditional = false;
++        options.batched_cfg        = false;
 +
-+        PredictionExecution positive_exec(positive, sigmas, options);
 +        const Tensor<float> no_mask;
 +        models::DiffusionPredictionStep step{latent, no_mask};
 +        step.index          = 1;
 +        step.solver_index   = 1;
 +        step.completes_step = true;
++
++        PredictionExecution positive_exec(positive, sigmas, options);
 +        const auto positive_out = positive_exec.evaluate(latent, sigma, step);
 +
-+        if (positive_out.pred_cond.empty() || positive_out.pred_uncond.empty()) {
++        PredictionExecution uncond_exec(unconditional, sigmas, options);
++        const auto uncond_out = uncond_exec.evaluate(latent, sigma, step);
++
++        if (positive_out.pred.empty() || uncond_out.pred.empty()) {
 +            result.degenerate = true;
 +            return result;
 +        }
-+        const double denominator = l2(positive_out.pred_cond, positive_out.pred_uncond);
-+        // CFG 强度为 0 或潜变量已收敛时分母趋近 0；比值随之失去意义，
-+        // 必须显式标记退化，绝不返回 inf/nan 让上层当成有效分数。
++        const double denominator = l2(positive_out.pred, uncond_out.pred);
 +        if (!(denominator > 1e-6)) {
 +            result.degenerate = true;
 +            return result;
@@ -332,17 +607,15 @@ index 0000000..9bd3b2d
 +        for (size_t i = 0; i < ablated.size(); ++i) {
 +            PredictionExecution ablated_exec(ablated[i], sigmas, options);
 +            const auto ablated_out = ablated_exec.evaluate(latent, sigma, step);
-+            if (ablated_out.pred_cond.empty()) {
++            if (ablated_out.pred.empty()) {
 +                continue;
 +            }
 +            CausalClause clause;
 +            clause.index           = static_cast<int>(i);
-+            const double numerator = l2(positive_out.pred_cond, ablated_out.pred_cond);
++            const double numerator = l2(positive_out.pred, ablated_out.pred);
 +            const double ratio     = numerator / denominator;
-+            // 超过 1000 的比值说明删一次词几乎抹掉了整条引导，属于数值异常而非真实贡献，
-+            // 钳住上界以免几何平均被单点爆炸拉偏。
 +            clause.score = std::isfinite(ratio) ? std::max(0.0, std::min(1000.0, ratio)) : 0.0;
-+            clause.map   = diff_map(positive_out.pred_cond, ablated_out.pred_cond, grid);
++            clause.map   = diff_map(positive_out.pred, ablated_out.pred, grid);
 +            result.clauses.push_back(std::move(clause));
 +        }
 +        return result;
@@ -350,10 +623,10 @@ index 0000000..9bd3b2d
 +}  // namespace sd::dgl::ops
 diff --git a/src/dgl/ops/attribution.h b/src/dgl/ops/attribution.h
 new file mode 100644
-index 0000000..dc1207c
+index 0000000..287ba80
 --- /dev/null
 +++ b/src/dgl/ops/attribution.h
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,45 @@
 +#ifndef __SD_DGL_OPS_ATTRIBUTION_H__
 +#define __SD_DGL_OPS_ATTRIBUTION_H__
 +
@@ -378,7 +651,7 @@ index 0000000..dc1207c
 +    };
 +
 +    struct CausalDelta {
-+        /** 分母退化（CFG 为 0 / 潜变量已收敛）：所有分数无意义，调用方必须如实上报。 */
++        /** 分母退化（条件/无条件预测无差异或潜变量已收敛）：所有分数无意义，调用方必须如实上报。 */
 +        bool degenerate = false;
 +        std::vector<CausalClause> clauses;
 +    };
@@ -387,15 +660,11 @@ index 0000000..dc1207c
 +     * 单步因果差分：
 +     *   S(c_i) = ||eps(x_t, P) - eps(x_t, P \ c_i)||_2 / ||eps(x_t, P) - eps(x_t, ∅)||_2
 +     *
-+     * 固定探针步的 `x_t` 与 `sigma`，对条件 / 无条件 / 每条删词提示词各做**一次**前向。
-+     * 分母是整条提示词的 CFG 条件引导总量，因此分数自带物理标尺，
-+     * 不需要为不同模型、不同 CFG 强度人工标定 sigmoid 中心。
-+     *
-+     * 之所以不放进 `sample()`：那会把因果诊断绑死在采样循环里，
-+     * 每张图都要多跑 N 次前向且无法按需触发。这里做成独立算子，
-+     * 由宿主在用户点「复盘」时对 2–5 条疑点从句按需调用。
++     * 固定探针步的 `x_t` 与 `sigma`，分别对正向提示词、无条件/负向提示词与每条删词提示词做一次前向。
++     * 直接对单分支 Predictor 求值，因此对 CFG=1.0 的蒸馏加速模型（如 DMD2 / FLUX / Z-Image）同样有效。
 +     */
 +    CausalDelta run_causal_delta(const Predictor& positive,
++                                 const Predictor& unconditional,
 +                                 const std::vector<Predictor>& ablated,
 +                                 const Tensor<float>& latent,
 +                                 float sigma,

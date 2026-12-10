@@ -1,59 +1,139 @@
-From 6307b61aae5a7b9555d9f1d331241d7579888ef0 Mon Sep 17 00:00:00 2001
-From: ag <a@b>
-Date: Tue, 8 Dec 2026 13:58:31 +0800
+From 427c9c43580153c9869a3cb139d6eb0b73c0d124 Mon Sep 17 00:00:00 2001
+From: aigc <a@b>
+Date: Fri, 11 Dec 2026 06:26:26 +0800
 Subject: [PATCH] probe
 
 ---
- src/dgl/bindings/latent_probe.cpp |  38 ++++++++
- src/dgl/bindings/latent_probe.h   |  13 +++
+ examples/server/async_jobs.cpp    |  16 +++
+ examples/server/routes_sdcpp.cpp  |   5 +
+ examples/server/runtime.h         |   3 +
+ include/stable-diffusion.h        |   4 +
+ src/api/api.cpp                   |   9 ++
+ src/dgl/bindings/latent_probe.cpp |  15 ++
+ src/dgl/bindings/latent_probe.h   |  13 ++
  src/dgl/bindings/registration.cpp |   4 +
- src/dgl/ops/latent_probe.cpp      | 151 ++++++++++++++++++++++++++++++
- src/dgl/ops/latent_probe.h        |  35 +++++++
- 5 files changed, 241 insertions(+)
+ src/dgl/ops/latent_probe.cpp      | 221 ++++++++++++++++++++++++++++++
+ src/dgl/ops/latent_probe.h        |  43 ++++++
+ src/dgl/ops/sampling_observer.cpp |   5 +
+ src/dgl/ops/sampling_observer.h   |   1 +
+ 12 files changed, 339 insertions(+)
  create mode 100644 src/dgl/bindings/latent_probe.cpp
  create mode 100644 src/dgl/bindings/latent_probe.h
  create mode 100644 src/dgl/ops/latent_probe.cpp
  create mode 100644 src/dgl/ops/latent_probe.h
 
+diff --git a/examples/server/async_jobs.cpp b/examples/server/async_jobs.cpp
+index bf66c56..fb1a54a 100644
+--- a/examples/server/async_jobs.cpp
++++ b/examples/server/async_jobs.cpp
+@@ -386,6 +386,22 @@ bool execute_img_gen_job(ServerRuntime& runtime,
+             return false;
+         }
+         JobCancellationMonitor cancellation(runtime.sd_ctx, job);
++        struct ScopedLatentProbe {
++            bool active = false;
++            ScopedLatentProbe(const ImgGenJobRequest& req) {
++                if (!req.probe_latents_dir.empty()) {
++                    sd_set_active_latent_probe(req.probe_latents_dir.c_str(),
++                                               req.probe_latents_prefix.c_str(),
++                                               req.probe_latents_steps.c_str());
++                    active = true;
++                }
++            }
++            ~ScopedLatentProbe() {
++                if (active) {
++                    sd_clear_active_latent_probe();
++                }
++            }
++        } latent_probe(job.img_gen);
+         if (!generate_server_images(runtime.sd_ctx, job.img_gen, results, error_message) || job.cancel_requested.load()) {
+             return false;
+         }
+diff --git a/examples/server/routes_sdcpp.cpp b/examples/server/routes_sdcpp.cpp
+index 54a039b..ce47e2d 100644
+--- a/examples/server/routes_sdcpp.cpp
++++ b/examples/server/routes_sdcpp.cpp
+@@ -409,6 +409,11 @@ static bool parse_img_gen_request(const json& body,
+     }
+     request.preview_mode     = body.value("preview", std::string("none"));
+     request.preview_interval = body.value("preview_interval", 1);
++    if (const auto probe = body.find("probe_latents"); probe != body.end() && probe->is_object()) {
++        request.probe_latents_dir    = probe->value("dir", std::string(""));
++        request.probe_latents_prefix = probe->value("prefix", std::string("probe"));
++        request.probe_latents_steps  = probe->value("steps", std::string("0.25,0.55"));
++    }
+     // Intentionally disable prompt-embedded LoRA tag parsing for server APIs.
+     if (!request.gen_params.resolve_and_validate(IMG_GEN, "", runtime.ctx_params->hires_upscalers_dir, true)) {
+         error_message = "invalid generation parameters";
+diff --git a/examples/server/runtime.h b/examples/server/runtime.h
+index 746aaae..540648c 100644
+--- a/examples/server/runtime.h
++++ b/examples/server/runtime.h
+@@ -100,6 +100,9 @@ struct ImgGenJobRequest {
+     int preview_interval      = 1;
+     bool adetailer_enabled    = true;
+     std::vector<ServerADetailerPass> adetailer_passes;
++    std::string probe_latents_dir;
++    std::string probe_latents_prefix;
++    std::string probe_latents_steps;
+ 
+     SDOptPtr to_image_opt() { return gen_params.to_image_opt(); }
+ };
+diff --git a/include/stable-diffusion.h b/include/stable-diffusion.h
+index fdd63fc..fb28e40 100644
+--- a/include/stable-diffusion.h
++++ b/include/stable-diffusion.h
+@@ -599,6 +599,10 @@ SD_API bool sd_add_rpc_servers(const char* servers);
+ SD_API int32_t sd_get_num_physical_cores();
+ SD_API const char* sd_get_system_info();
+ 
++// Latent probe (whitebox causal attribution)
++SD_API void sd_set_active_latent_probe(const char* dir, const char* prefix, const char* steps);
++SD_API void sd_clear_active_latent_probe(void);
++
+ // Build information
+ 
+ SD_API const char* sd_commit(void);
+diff --git a/src/api/api.cpp b/src/api/api.cpp
+index 6070de4..0b1c786 100644
+--- a/src/api/api.cpp
++++ b/src/api/api.cpp
+@@ -12,6 +12,7 @@
+ #include "core/ggml_extend.h"
+ #include "core/option_types.h"
+ #include "core/util.h"
++#include "dgl/ops/latent_probe.h"
+ #include "model/vae/geometry.hpp"
+ 
+ static thread_local char last_error[512] = {};
+@@ -245,3 +246,11 @@ sd_status_t sd_generate_video(sd_ctx_t* context, const sd_vid_gen_opt_t* params,
+     },
+                          SD_STATUS_GENERATION_FAILED);
+ }
++
++void sd_set_active_latent_probe(const char* dir, const char* prefix, const char* steps) {
++    sd::dgl::ops::set_active_latent_probe(dir ? dir : "", prefix ? prefix : "", steps ? steps : "");
++}
++
++void sd_clear_active_latent_probe(void) {
++    sd::dgl::ops::clear_active_latent_probe();
++}
 diff --git a/src/dgl/bindings/latent_probe.cpp b/src/dgl/bindings/latent_probe.cpp
 new file mode 100644
-index 0000000..0c5dbbc
+index 0000000..c3fabba
 --- /dev/null
 +++ b/src/dgl/bindings/latent_probe.cpp
-@@ -0,0 +1,38 @@
-+#include <string>
-+#include <vector>
+@@ -0,0 +1,15 @@
++#include "dgl/bindings/latent_probe.h"
++
++#include <memory>
 +
 +#include "dgl/bindings/arguments.h"
-+#include "dgl/bindings/latent_probe.h"
 +#include "dgl/ops/latent_probe.h"
 +
 +namespace sd::dgl {
 +    Value make_latent_probe(Values& args, RunState&) {
-+        std::vector<float> fractions;
-+        const std::string raw = get_string(args, "steps");
-+        if (!raw.empty()) {
-+            size_t cursor = 0;
-+            while (cursor < raw.size()) {
-+                size_t comma = raw.find(',', cursor);
-+                if (comma == std::string::npos) {
-+                    comma = raw.size();
-+                }
-+                const std::string piece = raw.substr(cursor, comma - cursor);
-+                if (!piece.empty()) {
-+                    const float value = std::stof(piece);
-+                    // 0 与 1 两端都采不到有效状态（纯噪声 / 已收敛），钳进开区间，
-+                    // 免得调用方传了 0/1 却得到空目录还以为补丁没生效。
-+                    if (value > 0.0f && value < 1.0f) {
-+                        fractions.push_back(value);
-+                    }
-+                }
-+                cursor = comma + 1;
-+            }
-+        }
-+        if (fractions.empty()) {
-+            fractions = {0.25f, 0.55f};
-+        }
++        auto fractions = ops::parse_probe_fractions(get_string(args, "steps"));
 +        std::shared_ptr<ops::SamplingObserver> observer = std::make_shared<ops::LatentProbeObserver>(
 +            get_string(args, "dir"), std::move(fractions), get_string(args, "strength"));
 +        return Value::object(std::move(observer));
@@ -102,49 +182,65 @@ index ebfc5f4..eb090a8 100644
              sample_methods.emplace_back(sd_sample_method_name(static_cast<sample_method_t>(i)));
 diff --git a/src/dgl/ops/latent_probe.cpp b/src/dgl/ops/latent_probe.cpp
 new file mode 100644
-index 0000000..2b4d652
+index 0000000..2c2629e
 --- /dev/null
 +++ b/src/dgl/ops/latent_probe.cpp
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,221 @@
 +#include "dgl/ops/latent_probe.h"
 +
 +#include <algorithm>
 +#include <cmath>
++#include <cstdint>
 +#include <cstdio>
 +#include <cstring>
++#include <filesystem>
 +#include <fstream>
++#include <mutex>
 +
 +#include "dgl/ops/sampling_observer.h"
 +
 +namespace sd::dgl::ops {
 +    namespace {
++        namespace fs = std::filesystem;
++
 +        constexpr char kProbeMagic[8] = {'S', 'D', 'C', 'P', 'P', 'L', 'T', '1'};
 +        constexpr uint32_t kProbeVersion = 1;
 +
-+        // 只保留有效数字最低的 4 位：探针文件按「每步一个快照」落盘，
-+        // 16 位状态足够区分 0.0001 量级的步进分数差异，翻倍字长没有收益。
++        std::mutex g_active_probe_mutex;
++        std::shared_ptr<SamplingObserver> g_active_probe;
++
++        // 16 位半精度足够区分 0.0001 量级的步进差分，节省一半磁盘占用。
 +        uint16_t float_to_half_bits(float value) {
 +            uint32_t bits = 0;
 +            std::memcpy(&bits, &value, sizeof(bits));
 +            const uint32_t sign = (bits >> 16) & 0x8000u;
-+            int32_t exponent     = static_cast<int32_t>((bits >> 23) & 0xffu) - 127 + 15;
-+            uint32_t mantissa    = bits & 0x7fffffu;
++            int32_t exponent    = static_cast<int32_t>((bits >> 23) & 0xffu) - 127 + 15;
++            uint32_t mantissa   = bits & 0x7fffffu;
 +            if (exponent <= 0) {
 +                return static_cast<uint16_t>(sign);
 +            }
 +            if (exponent >= 0x1f) {
 +                return static_cast<uint16_t>(sign | 0x7c00u);
 +            }
-+            // 截断而非就近舍入：探针只用于差分比较，舍入带来的偏差两边同样存在，
-+            // 相减后会抵消；这样省掉一次分支判断。
 +            return static_cast<uint16_t>(sign | (static_cast<uint32_t>(exponent) << 10) | (mantissa >> 13));
++        }
++
++        std::string sanitize_prefix(const std::string& raw) {
++            std::string out;
++            out.reserve(raw.size());
++            for (const unsigned char ch : raw) {
++                if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') ||
++                    ch == '-' || ch == '_' || ch == '.') {
++                    out.push_back(static_cast<char>(ch));
++                }
++            }
++            return out.empty() ? std::string("probe") : out;
 +        }
 +
 +        struct ProbeWriter {
 +            std::ofstream out;
-+            bool header_written = false;
 +
-+            explicit ProbeWriter(const std::string& path) : out(path, std::ios::binary | std::ios::trunc) {}
++            explicit ProbeWriter(const fs::path& path) : out(path, std::ios::binary | std::ios::trunc) {}
 +
 +            bool ok() const {
 +                return out.is_open();
@@ -159,7 +255,6 @@ index 0000000..2b4d652
 +                out.write(reinterpret_cast<const char*>(&channels), sizeof(channels));
 +                out.write(reinterpret_cast<const char*>(&height), sizeof(height));
 +                out.write(reinterpret_cast<const char*>(&width), sizeof(width));
-+                header_written = true;
 +            }
 +
 +            void write_latents(const Tensor<float>& latents) {
@@ -176,30 +271,23 @@ index 0000000..2b4d652
 +        class LatentProbeSession final : public SamplingObserverSession {
 +            SamplingRun run_;
 +            std::string directory_;
-+            std::vector<float> fractions_;
-+            int writes_ = 0;
++            std::string prefix_;
++            std::vector<int> target_steps_;
++            std::vector<int> written_steps_;
 +
 +            bool selected(const SamplingStep& step) const {
-+                if (run_.total_steps <= 0 || fractions_.empty()) {
++                if (target_steps_.empty()) {
 +                    return false;
 +                }
-+                // 首末步都不采：首步是纯噪声，末步已完全去噪，两者都对「这词影响了构图/细节」
-+                // 没有信息量，采了只会白占磁盘并污染因果比值的均值。
-+                if (step.index <= 0 || step.index >= run_.total_steps - 1) {
++                if (std::find(written_steps_.begin(), written_steps_.end(), step.index) != written_steps_.end()) {
 +                    return false;
 +                }
-+                const float progress = static_cast<float>(step.index) / static_cast<float>(run_.total_steps - 1);
-+                for (const float target : fractions_) {
-+                    if (std::fabs(progress - target) <= kProbeFractionTolerance) {
-+                        return true;
-+                    }
-+                }
-+                return false;
++                return std::find(target_steps_.begin(), target_steps_.end(), step.index) != target_steps_.end();
 +            }
 +
 +            void dump(const SamplingStep& step, const Tensor<float>& x) {
 +                const auto& shape = x.shape();
-+                if (shape.empty() || strength_.empty()) {
++                if (shape.empty() || directory_.empty() || prefix_.empty()) {
 +                    return;
 +                }
 +                // sd::Tensor 的 shape[0] 是最连续的维度，latents 为 [width, height, channels, batch]。
@@ -209,43 +297,86 @@ index 0000000..2b4d652
 +                if (width <= 0 || height <= 0 || channels <= 0) {
 +                    return;
 +                }
-+                char name[64];
-+                std::snprintf(name, sizeof(name), "%s/%s.step%03d.latents.bin", directory_.c_str(),
-+                              strength_.c_str(), step.index);
-+                ProbeWriter writer(name);
++                std::error_code ec;
++                const fs::path dir_path = fs::u8path(directory_);
++                fs::create_directories(dir_path, ec);
++                if (ec) {
++                    return;
++                }
++                char suffix[32];
++                std::snprintf(suffix, sizeof(suffix), ".step%03d.latents.bin", step.index);
++                const fs::path file_path = dir_path / fs::u8path(prefix_ + suffix);
++                ProbeWriter writer(file_path);
 +                if (!writer.ok()) {
 +                    return;
 +                }
 +                writer.write_header(step.index, step.sigma, static_cast<int32_t>(channels),
 +                                    static_cast<int32_t>(height), static_cast<int32_t>(width));
 +                writer.write_latents(x);
-+                ++writes_;
++                written_steps_.push_back(step.index);
 +            }
 +
 +        public:
-+            LatentProbeSession(SamplingRun run, std::string directory, std::vector<float> fractions, std::string strength)
++            LatentProbeSession(SamplingRun run, std::string directory, std::vector<float> fractions, std::string prefix)
 +                : run_(run),
 +                  directory_(std::move(directory)),
-+                  fractions_(std::move(fractions)),
-+                  strength_(std::move(strength)) {
++                  prefix_(sanitize_prefix(prefix)) {
++                // 按采样步数直接映射最近的整数步号（覆盖 4/6 步加速模型与 20+ 步标准模型）。
++                if (run_.total_steps <= 0) {
++                    return;
++                }
++                if (run_.total_steps <= 2) {
++                    target_steps_.push_back(run_.total_steps == 2 ? 1 : 0);
++                    return;
++                }
++                for (const float frac : fractions) {
++                    const int idx = std::max(1, std::min(run_.total_steps - 2,
++                                                         static_cast<int>(std::lround(frac * static_cast<float>(run_.total_steps - 1)))));
++                    target_steps_.push_back(idx);
++                }
++                std::sort(target_steps_.begin(), target_steps_.end());
++                target_steps_.erase(std::unique(target_steps_.begin(), target_steps_.end()), target_steps_.end());
 +            }
 +
 +            void before_prediction(const SamplingStep& step, const Tensor<float>& x) override {
 +                if (!selected(step)) {
 +                    return;
 +                }
-+                // 在预测之前抓 x_t：after_prediction 拿到的是已经走了一步的状态，
-+                // 而因果差分公式里的 x_t 必须是模型实际接收的那个张量。
 +                dump(step, x);
 +            }
-+
-+        private:
-+            std::string strength_;
 +        };
 +    }  // namespace
 +
-+    LatentProbeObserver::LatentProbeObserver(std::string directory, std::vector<float> fractions, std::string strength)
-+        : directory_(std::move(directory)), fractions_(std::move(fractions)), strength_(std::move(strength)) {
++    std::vector<float> parse_probe_fractions(const std::string& raw) {
++        std::vector<float> fractions;
++        if (!raw.empty()) {
++            size_t cursor = 0;
++            while (cursor < raw.size()) {
++                size_t comma = raw.find(',', cursor);
++                if (comma == std::string::npos) {
++                    comma = raw.size();
++                }
++                const std::string piece = raw.substr(cursor, comma - cursor);
++                if (!piece.empty()) {
++                    try {
++                        const float value = std::stof(piece);
++                        if (std::isfinite(value) && value > 0.0f && value < 1.0f) {
++                            fractions.push_back(value);
++                        }
++                    } catch (...) {
++                    }
++                }
++                cursor = comma + 1;
++            }
++        }
++        if (fractions.empty()) {
++            fractions = {0.25f, 0.55f};
++        }
++        return fractions;
++    }
++
++    LatentProbeObserver::LatentProbeObserver(std::string directory, std::vector<float> fractions, std::string prefix)
++        : directory_(std::move(directory)), fractions_(std::move(fractions)), prefix_(std::move(prefix)) {
 +        std::sort(fractions_.begin(), fractions_.end());
 +        fractions_.erase(std::unique(fractions_.begin(), fractions_.end()), fractions_.end());
 +    }
@@ -254,50 +385,119 @@ index 0000000..2b4d652
 +        if (directory_.empty() || fractions_.empty()) {
 +            return {};
 +        }
-+        return std::make_unique<LatentProbeSession>(run, directory_, fractions_, strength_);
++        return std::make_unique<LatentProbeSession>(run, directory_, fractions_, prefix_);
++    }
++
++    void set_active_latent_probe(const std::string& directory, const std::string& prefix, const std::string& steps) {
++        std::lock_guard<std::mutex> lock(g_active_probe_mutex);
++        if (directory.empty()) {
++            g_active_probe.reset();
++            return;
++        }
++        g_active_probe = std::make_shared<LatentProbeObserver>(directory, parse_probe_fractions(steps), prefix);
++    }
++
++    void clear_active_latent_probe() {
++        std::lock_guard<std::mutex> lock(g_active_probe_mutex);
++        g_active_probe.reset();
++    }
++
++    std::shared_ptr<SamplingObserver> active_latent_probe_observer() {
++        std::lock_guard<std::mutex> lock(g_active_probe_mutex);
++        return g_active_probe;
 +    }
 +}  // namespace sd::dgl::ops
 diff --git a/src/dgl/ops/latent_probe.h b/src/dgl/ops/latent_probe.h
 new file mode 100644
-index 0000000..acf53b5
+index 0000000..565c968
 --- /dev/null
 +++ b/src/dgl/ops/latent_probe.h
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,43 @@
 +#ifndef __SD_DGL_OPS_LATENT_PROBE_H__
 +#define __SD_DGL_OPS_LATENT_PROBE_H__
 +
++#include <memory>
 +#include <string>
 +#include <vector>
 +
 +#include "dgl/models/fwd.h"
-+
 +#include "dgl/ops/sampling_observer.h"
 +
 +namespace sd::dgl::ops {
 +
-+    /** 探针步匹配容差：采样步是离散的，按比例命中需要允许半格误差。 */
-+    constexpr float kProbeFractionTolerance = 0.5f / 32.0f;
++    /**
++     * 解析逗号分隔的探针比例列表（如 "0.25,0.55"），过滤到 (0, 1) 开区间；
++     * 为空时退回默认 {0.25f, 0.55f}。
++     */
++    std::vector<float> parse_probe_fractions(const std::string& raw);
 +
 +    /**
 +     * 采样期潜变量探针（对应 M5.3 补丁 1）。
 +     *
 +     * 纯观察者实现：只在 `before_prediction` 里把当前 `x_t` 拷一份落盘，
 +     * 不参与采样计算、不改张量、不影响随机数，因此对出图结果零影响。
-+     * 文件名 `<strength>.step<NNN>.latents.bin`，由调用方传入分支标识（通常是种子/任务名），
++     * 文件名 `<prefix>.step<NNN>.latents.bin`，由调用方传入前缀标识（通常是任务名），
 +     * 保证同目录下多次生成不会互相覆盖。
 +     */
 +    class LatentProbeObserver final : public SamplingObserver {
 +        std::string directory_;
 +        std::vector<float> fractions_;
-+        std::string strength_;
++        std::string prefix_;
 +
 +    public:
-+        LatentProbeObserver(std::string directory, std::vector<float> fractions, std::string strength);
++        LatentProbeObserver(std::string directory, std::vector<float> fractions, std::string prefix);
 +        std::unique_ptr<SamplingObserverSession> start(const SamplingRun& run) const override;
 +    };
++
++    /** 设置/清除当前生成任务附加的潜变量探针（与 PreviewObserver 并行工作，不干扰实时预览）。 */
++    void set_active_latent_probe(const std::string& directory, const std::string& prefix, const std::string& steps);
++    void clear_active_latent_probe();
++    std::shared_ptr<SamplingObserver> active_latent_probe_observer();
 +}  // namespace sd::dgl::ops
 +
 +#endif  // __SD_DGL_OPS_LATENT_PROBE_H__
+diff --git a/src/dgl/ops/sampling_observer.cpp b/src/dgl/ops/sampling_observer.cpp
+index e1bdf7e..5c69a93 100644
+--- a/src/dgl/ops/sampling_observer.cpp
++++ b/src/dgl/ops/sampling_observer.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "dgl/models/diffusion_prediction.h"
+ #include "dgl/models/fwd.h"
++#include "dgl/ops/latent_probe.h"
+ #include "dgl/run_events.h"
+ 
+ namespace sd::dgl::ops {
+@@ -10,6 +11,8 @@ namespace sd::dgl::ops {
+         run_.events.begin_sample(run_.total_steps);
+         if (observer)
+             session_ = observer->start(run_);
++        if (const auto probe = active_latent_probe_observer())
++            probe_session_ = probe->start(run_);
+         run_.events.check_cancelled();
+     }
+ 
+@@ -21,6 +24,8 @@ namespace sd::dgl::ops {
+         run_.events.check_cancelled();
+         if (session_)
+             session_->before_prediction(step, x);
++        if (probe_session_)
++            probe_session_->before_prediction(step, x);
+         run_.events.check_cancelled();
+     }
+ 
+diff --git a/src/dgl/ops/sampling_observer.h b/src/dgl/ops/sampling_observer.h
+index 6f48c5a..9b8f6ed 100644
+--- a/src/dgl/ops/sampling_observer.h
++++ b/src/dgl/ops/sampling_observer.h
+@@ -47,6 +47,7 @@ namespace sd::dgl {
+         class SamplingObservation {
+             SamplingRun run_;
+             std::unique_ptr<SamplingObserverSession> session_;
++            std::unique_ptr<SamplingObserverSession> probe_session_;
+             int evaluations_ = 0;
+             int completed_   = 0;
+ 
 -- 
 2.49.0.windows.1
 
