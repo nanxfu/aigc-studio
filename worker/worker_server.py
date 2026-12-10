@@ -464,6 +464,9 @@ def run(options) -> int:  # noqa: ANN001
             inpaint_loaders=d.SUPPORTED_INPAINT_LOADERS,
             worker_profile=d.CONFIG.worker_profile,
             mesh3d=d.mesh3d_capabilities(),
+            # ready 行与 /health 必须是同一份能力口径：Host 只读 ready 时也要能
+            # 判断该不该握手。缺这个字段会让启动握手指到明文协议上。
+            e2ee=(d.E2EE.advertise() or {}).get("version"),
         ),
         "worker_profile": d.CONFIG.worker_profile,
     }

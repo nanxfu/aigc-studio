@@ -353,6 +353,50 @@ class HttpE2eeTest(DaemonUnitTest):
 
 
 @unittest.skipUnless(HAS_CRYPTO, "需要 cryptography")
+class ReadyCapabilityParityTest(unittest.TestCase):
+    """启动 ready 行与 /health 必须是同一份能力口径。
+
+    Host 在拿到 ready 时会直接判断该不该握手；ready 缺 ``e2ee`` 而 /health 有，
+    等于让「先读 ready」的路径永远走明文。
+    """
+
+    def test_ready_capabilities_match_health(self) -> None:
+        from worker.observability.capabilities import capabilities_payload
+
+        server = e2ee_mod.E2eeServer(TOKEN)
+        version = (server.advertise() or {}).get("version")
+        self.assertEqual(version, "v1")
+        payload = capabilities_payload(
+            loaders=("sdxl",),
+            reference_loaders=(),
+            img2img_loaders=(),
+            control_loaders=(),
+            inpaint_loaders=(),
+            quantization=(),
+            worker_profile="runtime",
+            e2ee=version,
+        )
+        self.assertEqual(payload.get("e2ee"), "v1")
+        self.assertIs(payload.get("zero_disk"), True)
+
+    def test_disabled_worker_omits_e2ee(self) -> None:
+        from worker.observability.capabilities import capabilities_payload
+
+        off = e2ee_mod.E2eeServer(TOKEN, "off")
+        payload = capabilities_payload(
+            loaders=("sdxl",),
+            reference_loaders=(),
+            img2img_loaders=(),
+            control_loaders=(),
+            inpaint_loaders=(),
+            quantization=(),
+            worker_profile="runtime",
+            e2ee=(off.advertise() or {}).get("version"),
+        )
+        self.assertNotIn("e2ee", payload)
+
+
+@unittest.skipUnless(HAS_CRYPTO, "需要 cryptography")
 class SessionTableTest(unittest.TestCase):
     def test_session_table_is_bounded(self) -> None:
         server = e2ee_mod.E2eeServer(TOKEN)

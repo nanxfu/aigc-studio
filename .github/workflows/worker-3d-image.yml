@@ -187,7 +187,9 @@ jobs:
           assert doc['capabilities'].get('zero_disk') is True, doc
           assert doc['capabilities'].get('artifact_delete') is True, doc
           assert doc['capabilities'].get('e2ee') == 'v1', doc
-          assert (doc.get('e2ee') or {}).get('version') == 'v1', doc
+          advert = doc.get('e2ee') or {}
+          assert advert.get('version') == 'v1', doc
+          assert len(str(advert.get('pub') or '')) >= 32, doc
           PY
 
       - name: Cleanup smoke container
