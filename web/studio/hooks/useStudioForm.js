@@ -95,17 +95,17 @@ import {
   supportsReferenceOf,
 } from '../../logic/reference.js'
 import {
-  archiveBlankDraftList,
   clearDraftTransition,
   clearWorkDraftTransition,
-  discardPreviousDraftTransition,
-  discardSavedBlankDraftTransition,
+  discardBlankDraftTransition,
+  markBlankDraftSubmittedTransition,
   openDraftTransition,
-  openPreviousDraftTransition,
   parkDraftTransition,
+  reopenBlankDraftTransition,
   replaceBlankDraftState,
   restoreOriginalTransition,
   restoreStudioFormSession,
+  settleBlankDraftJobTransition,
 } from '../../logic/studioTransition.js'
 import {
   controlModesOf,
@@ -125,7 +125,6 @@ import {
   readSavedMesh3dForm,
   readSavedModePreset,
   readSavedPreset,
-  writeAutosavedDraft,
   writeSavedMesh3dForm,
   writeSavedModePreset,
   writeSavedPreset,
@@ -138,7 +137,6 @@ export {
   readAutosavedDraft,
   readSavedMesh3dForm,
   readSavedModePreset,
-  writeAutosavedDraft,
 }
 
 /** 只比较采样规则，Host 轮询、下载状态与模型列表变化不代表用户的参数已过期。 */
@@ -188,6 +186,8 @@ export function useStudioForm({
     const restored = restoreStudioFormSession({ saved, initialPrompt, emptyForm: INITIAL_FORM_VALUES })
     const mesh3d = readSavedMesh3dForm()
     const autosaved = !saved && !initialPrompt && !restored.form.prompt ? readAutosavedDraft() : null
+    // 旧自动保存草稿一次性迁入统一会话快照后即删除，避免重启后再次恢复出同一份旧内容。
+    if (autosaved) clearAutosavedDraft()
     const hydratedForm = {
       ...restored.form,
       ...(autosaved || {}),
@@ -209,7 +209,6 @@ export function useStudioForm({
   const origin = useFormStore((s) => s.origin)
   const workFormDrafts = useFormStore((s) => s.workFormDrafts)
   const blankDraft = useFormStore((s) => s.blankDraft)
-  const previousBlankDrafts = useFormStore((s) => s.previousBlankDrafts)
 
   // 向后兼容需要 ref 语义的子 hook（如 usePromptRefine）：直接实时委托给 store，零手工同步。
   const formRef = React.useMemo(
@@ -221,20 +220,6 @@ export function useStudioForm({
     [],
   )
 
-  // 300ms 防抖本地自动保存：仅保存「空白画布上已手动编辑的未提交草稿」，
-  // 查看/回填历史作品时绝不覆盖自动保存草稿，防止重启后污染空白画布。
-  React.useEffect(() => {
-    if (origin?.path) return undefined
-    const isEdited = formSnapshotOf(form) !== cleanBaseline
-    if (!isEdited) {
-      if (!form.prompt?.trim() && !form.negative?.trim()) clearAutosavedDraft()
-      return undefined
-    }
-    const timer = setTimeout(() => {
-      writeAutosavedDraft(useFormStore.getState().form)
-    }, 300)
-    return () => clearTimeout(timer)
-  }, [form, cleanBaseline, origin?.path])
   // 当前预设是负向词能力与提示词书写口径的唯一来源（L1 联想 / 质检也用它）；
   // 必须早于 usePromptRefine，不能挪到下面的派生段。
   const activePreset = presets.find((item) => item.id === form.presetId) || null
@@ -737,7 +722,6 @@ export function useStudioForm({
       blankDraft: parkedBlank,
     })
     clearRefineState()
-    clearAutosavedDraft()
     ui.showToast(t('studio.toast.newCreation'))
   }
 
@@ -785,8 +769,6 @@ export function useStudioForm({
    */
   function startNewDraftFromWork(options = {}) {
     parkDraft()
-    const state = useFormStore.getState()
-    archiveBlankDraft(state.blankDraft)
     const nextPreset = options && options.preset && options.preset.id ? options.preset : null
     const resolvedPreset = nextPreset || activePreset
     const targetProvider =
@@ -903,16 +885,6 @@ export function useStudioForm({
         changed = true
       }
     }
-    const cleanedDrafts = state.previousBlankDrafts.map(entry => {
-      const refs = referencePurgeOf(entry.form.references || [], [...removed])
-      return refs.length === (entry.form.references || []).length ? entry : {
-        ...entry, form: { ...entry.form, references: refs },
-      }
-    })
-    if (cleanedDrafts.some((entry, index) => entry !== state.previousBlankDrafts[index])) {
-      patch.previousBlankDrafts = cleanedDrafts
-      changed = true
-    }
     // 参考图槽里指向已删作品的路径也要摘掉：留着只会让生成请求以 invalid_path 失败。
     const currentRefs = state.form.references
     if (Array.isArray(currentRefs) && currentRefs.length > 0) {
@@ -946,7 +918,6 @@ export function useStudioForm({
       origin: null,
       workFormDrafts: {},
       blankDraft: null,
-      previousBlankDrafts: [],
     })
     // 润色结果来自旧工作区的提示词，随表单一起清空，避免露出上一轮的标签。
     clearRefineState()
@@ -966,7 +937,6 @@ export function useStudioForm({
       origin: null,
       workFormDrafts: {},
       blankDraft: null,
-      previousBlankDrafts: [],
     })
   }
 
@@ -984,13 +954,6 @@ export function useStudioForm({
 
   function commitFormState(next) {
     useFormStore.getState().commitSession(next)
-  }
-
-  function archiveBlankDraft(entry) {
-    const currentList = useFormStore.getState().previousBlankDrafts
-    const next = archiveBlankDraftList(currentList, entry)
-    if (next === currentList) return
-    useFormStore.getState().commitSession({ previousBlankDrafts: next })
   }
 
   function replaceBlankDraft(entry) {
@@ -1011,30 +974,65 @@ export function useStudioForm({
     return res.opened
   }
 
-  function openPreviousDraft(index) {
+  /** 回到已保存的新画布草稿（保留首帧、提示词与视频参数），供接力条卡片使用。 */
+  function reopenBlankDraft() {
     ui?.dismissHandoffReceipt?.()
-    const res = openPreviousDraftTransition(snapshotFormState(), index, { activePreset })
+    const res = reopenBlankDraftTransition(snapshotFormState())
+    if (!res.opened) return false
     const reconciledForm = reconcileForm(res.state.form, null, { applyVariant: false, alignSampling: false })
     commitFormState(reconciledForm === res.state.form ? res.state : { ...res.state, form: reconciledForm })
-    return res.opened
+    return true
   }
 
-  function discardSavedBlankDraft() {
-    const res = discardSavedBlankDraftTransition(snapshotFormState())
-    commitFormState(res.state)
-    return res.discarded
-  }
-
-  function discardPreviousDraft(index) {
-    const res = discardPreviousDraftTransition(snapshotFormState(), index)
-    commitFormState(res.state)
-    return res.discarded
+  /** 放弃当前未提交的新画布草稿：清空草稿槽并把表单退回干净的新画布。 */
+  function discardBlankDraft() {
+    const before = useFormStore.getState()
+    const slot = before.blankDraft
+    if (slot && slot.pendingJobId) return false
+    // 有内容就允许放弃；草稿还没落进槽位时（实时托管前的同一帧点击）同样算数。
+    const onCanvas = !slot && !before.origin && hasBlankDraftContent(before.form)
+    const editing = Boolean(slot && slot.editing === true) || onCanvas
+    const res = discardBlankDraftTransition(snapshotFormState())
+    if (!res.discarded && !onCanvas) return false
+    // 只有「正在编辑的那份草稿」才需要重置表单；放弃一张托管中的旧草稿时
+    // 不能顺手抹掉用户当前画布上还没提交的内容。
+    if (!editing) {
+      commitFormState(res.state)
+      return true
+    }
+    const state = useFormStore.getState()
+    const next = applyNegativePatch(state.form, newCreationPatch(state.form, activePreset))
+    commitFormState({
+      form: next,
+      cleanBaseline: formSnapshotOf(next),
+      origin: null,
+      blankDraft: null,
+    })
+    clearRefineState()
+    return true
   }
 
   function clearDraft() {
-    clearAutosavedDraft()
     const res = clearDraftTransition(snapshotFormState())
     commitFormState(res.state)
+  }
+
+  /** 新画布提交：保留提交内容与提交前基线，任务失败时据此恢复成未提交草稿。 */
+  function trackSubmittedDraft(jobId, submittedForm, priorBaseline) {
+    const res = markBlankDraftSubmittedTransition(snapshotFormState(), {
+      jobId,
+      submittedForm,
+      priorBaseline,
+    })
+    commitFormState(res.state)
+    return Boolean(res.entry)
+  }
+
+  /** 任务结束结算：done 清自己的槽；failed / cancelled 退回未提交草稿；不匹配的任务直接忽略。 */
+  function settleSubmittedDraft(jobId, status) {
+    const res = settleBlankDraftJobTransition(snapshotFormState(), { jobId, status })
+    if (res.settled) commitFormState(res.state)
+    return res.settled ? { resumed: res.resumed } : null
   }
 
   function clearWorkDraft(path) {
@@ -1444,17 +1442,17 @@ export function useStudioForm({
     draft,
     workFormDrafts,
     blankDraft,
-    previousBlankDrafts,
-    openPreviousDraft,
-    discardSavedBlankDraft,
-    discardPreviousDraft,
+    discardBlankDraft,
     hasWorkDraft,
     clearWorkDraft,
     draftView,
     draftEditing: Boolean(draftView && draftView.editing),
     parkDraft,
     openDraft,
+    reopenBlankDraft,
     clearDraft,
+    trackSubmittedDraft,
+    settleSubmittedDraft,
     restoreOriginal,
     // 排除项：是否可用 / 模型推荐词（供显隐、占位与配置抬升时自动补词）。
     negativeActive,

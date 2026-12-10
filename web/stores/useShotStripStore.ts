@@ -38,6 +38,10 @@ export interface ShotStripDraft {
   url: string
   framePath: string
   status: 'draft' | 'generating'
+  /** 关联的新画布任务 id：生成中点击卡片据此回到等待态，任务结束时据此回退草稿态。 */
+  jobId?: string
+  /** 任务失败 / 取消后钉住卡片：切去看别的作品也不静默销毁，等用户自己决定重试或收起。 */
+  pinned?: boolean
 }
 
 export interface ShotDraftCard {
@@ -119,6 +123,8 @@ export function normalizeShotDraft(value: unknown): ShotStripDraft | null {
     url,
     framePath,
     status: record.status === 'generating' ? 'generating' : 'draft',
+    ...(typeof record.jobId === 'string' && record.jobId ? { jobId: record.jobId } : {}),
+    ...(record.pinned === true ? { pinned: true } : {}),
   }
 }
 

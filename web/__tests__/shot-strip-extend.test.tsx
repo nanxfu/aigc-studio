@@ -1,10 +1,13 @@
-import { fireEvent } from '@testing-library/react'
+import { fireEvent, renderHook } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithQuery } from '../../test/render-with-query.tsx'
 import { useShotStripStore } from '../stores/useShotStripStore.ts'
 import { Stage } from '../studio/Stage.jsx'
 import { ShotStrip } from '../studio/stage/ShotStrip.tsx'
+import { DraftCard } from '../studio/filmstrip/DraftCard.jsx'
+import { Filmstrip } from '../studio/Filmstrip.jsx'
+import { useStudioDraftSync } from '../studio/hooks/useStudioDraftSync.ts'
 
 const t = (key: string, vars?: Record<string, unknown>) =>
   vars ? `${key} ${JSON.stringify(vars)}` : key
@@ -68,7 +71,19 @@ function stripProps(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function renderStage({ references, mode = 'new_draft' }: { references: any[]; mode?: string }) {
+function renderStage({
+  references,
+  mode = 'new_draft',
+  pendingJobs = [],
+  blankDraft = null,
+  selected = null,
+}: {
+  references: any[]
+  mode?: string
+  pendingJobs?: Array<Record<string, any>>
+  blankDraft?: Record<string, any> | null
+  selected?: Record<string, any> | null
+}) {
   const ui = {
     view: 'studio',
     panelMode: 'form',
@@ -86,12 +101,14 @@ function renderStage({ references, mode = 'new_draft' }: { references: any[]; mo
     draftView: null,
     useInspiration: vi.fn(),
     applyInspirationItem: vi.fn(),
+    blankDraft,
+    reopenBlankDraft: vi.fn(() => true),
   }
   const library = {
     workspaceMode: mode,
     newDraftJobId: '',
     newDraftCard: { explicit: true, pending: false },
-    selected: null,
+    selected,
     gallery: [
       {
         image: { path: 'outputs/source.png', url: '/api/file?path=outputs/source.png' },
@@ -101,6 +118,8 @@ function renderStage({ references, mode = 'new_draft' }: { references: any[]; mo
     items: [],
     isFavorite: () => false,
     toggleFavorite: vi.fn(),
+    markNewDraftSubmitted: vi.fn(),
+    focusDraft: vi.fn(),
   }
   const actions = {
     previewWork: vi.fn(),
@@ -109,13 +128,13 @@ function renderStage({ references, mode = 'new_draft' }: { references: any[]; mo
     openImageTool: vi.fn(),
   }
 
-  return renderWithQuery(
+  const utils = renderWithQuery(
     <Stage
       t={t}
       ui={ui}
       compute={{
         activeJob: null,
-        pendingJobs: [],
+        pendingJobs,
         presets: [],
         provider: 'local-gpu',
         status: { stopped: false },
@@ -126,6 +145,7 @@ function renderStage({ references, mode = 'new_draft' }: { references: any[]; mo
       actions={actions}
     />,
   )
+  return { ...utils, ui, form, library, actions }
 }
 
 describe('video draft stage with a locked opening frame', () => {
@@ -447,6 +467,26 @@ describe('useShotStripStore', () => {
     expect(useShotStripStore.getState().open).toBe(false)
   })
 
+  it('normalizes jobId on the strip draft so a generating card can find its job again', () => {
+    useShotStripStore.getState().setDraft({
+      number: 2,
+      url: '/frame.png',
+      framePath: 'outputs/frames/last.png',
+      status: 'generating',
+      jobId: 'job-123',
+    })
+    expect(useShotStripStore.getState().draft).toMatchObject({ status: 'generating', jobId: 'job-123' })
+
+    // 无 jobId 的草稿仍按普通草稿处理。
+    useShotStripStore.getState().setDraft({
+      number: 3,
+      url: '/frame-2.png',
+      framePath: 'outputs/frames/last-2.png',
+      status: 'draft',
+    })
+    expect(useShotStripStore.getState().draft?.jobId).toBeUndefined()
+  })
+
   it('moveShot reorders immutably and closeAndClear resets the whole workbench', () => {
     useShotStripStore.getState().openWithShot(entryOf('outputs/a/01.mp4'))
     useShotStripStore.getState().addShots([entryOf('outputs/b/01.mp4')])
@@ -464,5 +504,305 @@ describe('useShotStripStore', () => {
     expect(state.shots).toEqual([])
     expect(state.draft).toBeNull()
     expect(state.sequentialPlaying).toBe(false)
+  })
+})
+
+describe('ShotStrip draft card vs. the submitted job', () => {
+  const framePath = 'outputs/frames/last.png'
+  const frameRef = { path: framePath, url: `/api/file?path=${framePath}` }
+  const runningJob = { id: 'job-77', status: 'running', mediaType: 'video', params: { prompt: 'push in' } }
+
+  it('returns to the waiting monitor instead of clearing the first frame when the generating card is clicked', () => {
+    useShotStripStore.getState().openWithShot(entryOf('outputs/a/01.mp4'))
+    useShotStripStore.getState().setDraft({
+      number: 2,
+      url: frameRef.url,
+      framePath,
+      status: 'generating',
+      jobId: 'job-77',
+    })
+
+    const { container, form, library, actions } = renderStage({
+      references: [],
+      mode: 'work',
+      pendingJobs: [runningJob],
+      blankDraft: { form: { mediaType: 'video', references: [frameRef] }, editing: false },
+      selected: {
+        image: { path: 'outputs/old/01.mp4', url: '/api/file?path=outputs/old/01.mp4', mediaType: 'video' },
+        item: { prompt: 'older shot' },
+      },
+    })
+
+    const card = container.querySelector('.ofs-shot-card.is-draft .ofs-shot-thumb-btn') as Element
+    expect(card).not.toBeNull()
+    fireEvent.click(card)
+
+    // 生成中：回到等待态（任务聚焦），绝不清空首帧重开草稿。
+    expect(library.markNewDraftSubmitted).toHaveBeenCalledWith('job-77')
+    expect(form.reopenBlankDraft).toHaveBeenCalled()
+    expect(actions.focusNewDraft).not.toHaveBeenCalled()
+    // 卡片仍留在接力条上，没有被自动清理 effect 静默销毁。
+    expect(container.querySelector('.ofs-shot-card.is-draft')).not.toBeNull()
+    expect(useShotStripStore.getState().draft?.framePath).toBe(framePath)
+  })
+
+  it('keeps a generating strip draft alive while the user previews an older work', () => {
+    useShotStripStore.getState().openWithShot(entryOf('outputs/a/01.mp4'))
+    useShotStripStore.getState().setDraft({
+      number: 2,
+      url: frameRef.url,
+      framePath,
+      status: 'generating',
+      jobId: 'job-77',
+    })
+    const older = {
+      image: { path: 'outputs/old/01.mp4', url: '/api/file?path=outputs/old/01.mp4', mediaType: 'video' },
+      item: { prompt: 'older shot' },
+    }
+
+    renderStage({
+      references: [],
+      mode: 'work',
+      pendingJobs: [runningJob],
+      blankDraft: { form: { mediaType: 'video', references: [] }, editing: false },
+      selected: older,
+    })
+
+    expect(useShotStripStore.getState().draft?.jobId).toBe('job-77')
+    expect(useShotStripStore.getState().draft?.framePath).toBe(framePath)
+  })
+
+  it('keeps a failed job pinned to the strip so switching works does not drop it', () => {
+    useShotStripStore.getState().openWithShot(entryOf('outputs/a/01.mp4'))
+    useShotStripStore.getState().setDraft({
+      number: 2,
+      url: frameRef.url,
+      framePath,
+      status: 'draft',
+      pinned: true,
+    })
+    const older = {
+      image: { path: 'outputs/old/01.mp4', url: '/api/file?path=outputs/old/01.mp4', mediaType: 'video' },
+      item: { prompt: 'older shot' },
+    }
+
+    const { container } = renderStage({
+      references: [],
+      mode: 'work',
+      blankDraft: { form: { mediaType: 'video', references: [] }, editing: false },
+      selected: older,
+    })
+
+    expect(useShotStripStore.getState().draft?.pinned).toBe(true)
+    expect(useShotStripStore.getState().draft?.framePath).toBe(framePath)
+    expect(container.querySelector('.ofs-shot-card.is-draft')).not.toBeNull()
+  })
+
+  it('switches workspace back to new_draft when clicking a draft-state strip card from work mode', () => {
+    useShotStripStore.getState().openWithShot(entryOf('outputs/a/01.mp4'))
+    useShotStripStore.getState().setDraft({
+      number: 2,
+      url: frameRef.url,
+      framePath,
+      status: 'draft',
+      pinned: true,
+    })
+
+    const { container, form, library } = renderStage({
+      references: [],
+      mode: 'work',
+      blankDraft: { form: { mediaType: 'video', references: [frameRef] }, editing: false },
+      selected: {
+        image: { path: 'outputs/a/01.mp4', url: '/api/file?path=outputs/a/01.mp4', mediaType: 'video' },
+        item: { prompt: 'shot 1' },
+      },
+    })
+
+    const card = container.querySelector('.ofs-shot-card.is-draft .ofs-shot-thumb-btn') as Element
+    expect(card).not.toBeNull()
+    fireEvent.click(card)
+
+    expect(form.reopenBlankDraft).toHaveBeenCalled()
+    expect(library.focusDraft).toHaveBeenCalled()
+  })
+
+  it('releases the strip draft when its job finishes even if blankDraft was overwritten by another draft', () => {
+    useShotStripStore.getState().openWithShot(entryOf('outputs/a/01.mp4'))
+    useShotStripStore.getState().setDraft({
+      number: 2,
+      url: frameRef.url,
+      framePath,
+      status: 'generating',
+      jobId: 'job-77',
+    })
+
+    const settleSubmittedDraft = vi.fn(() => null)
+    renderHook(() =>
+      useStudioDraftSync({
+        t,
+        ui: { view: 'studio', panelMode: 'form', showToast: vi.fn() },
+        form: {
+          form: { prompt: 'unrelated new draft' },
+          cleanBaseline: '',
+          origin: null,
+          workFormDrafts: {},
+          blankDraft: { form: { prompt: 'unrelated new draft' }, editing: true },
+          dirty: false,
+          draftEditing: false,
+          settleSubmittedDraft,
+          clearWorkDraft: vi.fn(),
+        },
+        chat: { draft: '' },
+        library: {
+          workspaceMode: 'new_draft',
+          selectedPath: '',
+          newDraftExplicit: true,
+          newDraftJobId: '',
+          completedDraft: null,
+          selected: null,
+          items: [],
+        },
+        imageTool: { workDrafts: {}, clearWorkDraft: vi.fn(), workDraftSummary: vi.fn() },
+        presets: [],
+        jobs: [{ id: 'job-77', status: 'failed' }],
+        entryByPath: vi.fn(),
+      }),
+    )
+
+    expect(settleSubmittedDraft).toHaveBeenCalledWith('job-77', 'failed')
+    const settled = useShotStripStore.getState().draft
+    expect(settled?.status).toBe('draft')
+    expect(settled?.jobId).toBeUndefined()
+    expect(settled?.pinned).toBe(true)
+    expect(settled?.framePath).toBe(framePath)
+  })
+})
+
+describe('Filmstrip entry card', () => {
+  function renderFilmstrip(newDraftCard: Record<string, unknown>, actions: Record<string, any> = {}) {
+    const noop = vi.fn()
+    return renderWithQuery(
+      <Filmstrip
+        t={(key: string) => key}
+        ui={{ setView: vi.fn() }}
+        compute={{
+          pendingJobs: [],
+          sessionState: 'ready',
+          startSession: noop,
+          status: { stopped: false },
+          cancelJob: noop,
+          cancellingIds: [],
+          presets: [],
+        }}
+        library={{
+          workspaceMode: 'new_draft',
+          items: [],
+          lineage: { roots: [], byPath: {} },
+          workDrafts: {},
+          newDraftCard,
+          historyLoading: false,
+          hasMore: false,
+          selected: null,
+          selectImage: noop,
+        }}
+        actions={{ focusNewDraft: noop, discardBlankDraft: noop, ...actions }}
+        showPendingJobs={false}
+      />,
+    )
+  }
+
+  it('renders exactly one entry card and offers a discard button for an unsent draft', () => {
+    const discardBlankDraft = vi.fn()
+    const { container } = renderFilmstrip(
+      {
+        explicit: true,
+        pending: false,
+        mediaType: 'image',
+        width: 1024,
+        height: 1024,
+        prompt: 'neon alley',
+        discardable: true,
+      },
+      { discardBlankDraft },
+    )
+
+    expect(container.querySelectorAll('.ofs-draft-card')).toHaveLength(1)
+    const dismiss = container.querySelector('.ofs-draft-dismiss') as Element
+    expect(dismiss).not.toBeNull()
+    fireEvent.click(dismiss)
+    expect(discardBlankDraft).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides the discard button and the unsent-draft state while its job is in flight', () => {
+    const discardBlankDraft = vi.fn()
+    const { container } = renderFilmstrip({
+      explicit: true,
+      pending: false,
+      mediaType: 'video',
+      width: 1280,
+      height: 720,
+      prompt: '',
+      draft: false,
+      discardable: false,
+    }, { discardBlankDraft })
+
+    expect(container.querySelectorAll('.ofs-draft-card')).toHaveLength(1)
+    expect(container.querySelector('.ofs-draft-dismiss')).toBeNull()
+    expect(container.querySelector('.ofs-draft-card')?.textContent).not.toContain('studio.filmstrip.draftUnsaved')
+  })
+})
+
+describe('DraftCard entry card', () => {
+  const labels = {
+    title: '新建绘图',
+    hint: '新建绘图',
+    active: '正在填写新画布',
+    pending: '已提交，等待出图',
+    ratio: '{width} × {height}',
+    unsaved: '未提交草稿',
+    from: '源自此图',
+    fromPrompt: '源自：{prompt}',
+    video: '视频',
+  }
+
+  it('shows the first-frame thumbnail with a video badge and the video spec label', () => {
+    const { container } = renderWithQuery(
+      <DraftCard
+        labels={labels}
+        width={1280}
+        height={720}
+        mediaType="video"
+        thumbnailUrl="/api/file?path=outputs/frames/last.png"
+        thumbnailName="last.png"
+        specLabel="16:9 · 480p"
+        ratioHint="16:9"
+        prompt="camera slowly pushes in"
+        draft
+      />,
+    )
+
+    const thumb = container.querySelector('.ofs-draft-thumb img') as HTMLImageElement
+    expect(thumb).not.toBeNull()
+    expect(thumb.getAttribute('src')).toBe('/api/file?path=outputs/frames/last.png')
+    expect(container.querySelector('.ofs-draft-media')?.textContent).toBe('视频')
+    // 视频规格透传，不再退化成像素尺寸。
+    expect(container.querySelector('.ofs-draft-meta')?.textContent).toContain('16:9 · 480p')
+    expect(container.querySelector('.ofs-draft-meta')?.textContent).not.toContain('1280')
+  })
+
+  it('falls back to a single-line prompt summary when there is no thumbnail', () => {
+    const { container } = renderWithQuery(
+      <DraftCard
+        labels={labels}
+        width={1024}
+        height={1024}
+        prompt={'neon alley,\n  rain   and steam'}
+        draft
+      />,
+    )
+
+    expect(container.querySelector('.ofs-draft-thumb')).toBeNull()
+    const state = container.querySelector('.ofs-draft-state')
+    expect(state?.textContent).toBe('neon alley, rain and steam')
   })
 })

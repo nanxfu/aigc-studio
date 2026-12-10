@@ -8,9 +8,9 @@ import { renderWithQuery } from '../../test/render-with-query.tsx'
 import { QueuePopover } from '../studio/QueuePopover.jsx'
 import { Toast } from '../studio/Toast.jsx'
 import {
+  AUTOSAVE_DRAFT_KEY,
   clearAutosavedDraft,
   readAutosavedDraft,
-  writeAutosavedDraft,
 } from '../studio/hooks/useStudioForm.js'
 import { useStudioShortcuts } from '../studio/hooks/useStudioShortcuts.ts'
 import { clearPrefetchedUrls, prefetchImageUrl } from '../studio/prefetch.js'
@@ -119,8 +119,12 @@ describe('UX polish primitives', () => {
     }
   })
 
-  it('persists and clears autosaved draft cleanly', () => {
-    writeAutosavedDraft({ prompt: 'warm studio portrait', negative: 'blurry', seed: '42' })
+  it('reads the retired autosave key once for migration and clears it', () => {
+    // 旧版本 300ms 自动保存的 key 只剩一次性迁移读取：统一快照接管后不再写回。
+    localStorage.setItem(
+      AUTOSAVE_DRAFT_KEY,
+      JSON.stringify({ prompt: 'warm studio portrait', negative: 'blurry', seed: '42' }),
+    )
     expect(readAutosavedDraft()).toEqual({
       prompt: 'warm studio portrait',
       negative: 'blurry',
@@ -128,6 +132,7 @@ describe('UX polish primitives', () => {
     })
     clearAutosavedDraft()
     expect(readAutosavedDraft()).toBeNull()
+    expect(localStorage.getItem(AUTOSAVE_DRAFT_KEY)).toBeNull()
   })
 
   it('deduplicates image prefetches on hover/focus intent', () => {

@@ -672,10 +672,35 @@ export function Stage(props) {
     }
   }
 
-  /** 点击接力条末尾的「草稿中」卡片：一键切回续写草稿，左栏已填动作词保持不动。 */
+  /**
+   * 点击接力条末尾卡片：
+   *  - 生成中且任务仍在队列 / 运行 → 回到等待态并恢复该草稿表单（绝不 focusNewDraft 清空首帧）；
+   *  - 草稿态 → 回到 VideoDraftStage，首帧与续写上下文保持不动。
+   */
   function openDraftFromStrip() {
-    if (!actions || typeof actions.focusNewDraft !== 'function') return
-    actions.focusNewDraft()
+    if (!stripDraft) return
+    const job = stripDraft.jobId
+      ? pendingJobs.find((item) => item && item.id === stripDraft.jobId) || null
+      : null
+    // 草稿槽必须还是这张卡锁定的那份尾帧；用户已重写新草稿时不覆写它。
+    const slotFrame = referenceListOf(
+      (form.blankDraft && form.blankDraft.form && form.blankDraft.form.references) || [],
+    )[0]?.path || ''
+    // 生成中：恢复草稿表单后把焦点交回该任务，舞台回到 VideoWaitingMonitor。
+    // 槽里若已是用户改写的新内容，就不能拿它去替换正在生成的表单。
+    if (job && slotFrame === stripDraft.framePath && typeof library.markNewDraftSubmitted === 'function') {
+      imageTool?.closeTool?.()
+      form.reopenBlankDraft?.()
+      library.markNewDraftSubmitted(job.id)
+    } else if (slotFrame === stripDraft.framePath && form.reopenBlankDraft?.()) {
+      // 草稿态（或任务已离队但卡片尚未结算）：回到 VideoDraftStage，首帧与续写上下文不动。
+      imageTool?.closeTool?.()
+      library.focusDraft?.()
+    } else {
+      if (!actions || typeof actions.focusNewDraft !== 'function') return
+      actions.focusNewDraft()
+    }
+    if (typeof ui.setView === 'function') ui.setView('studio')
     requestPromptFocus()
   }
 
@@ -754,6 +779,10 @@ export function Stage(props) {
     if (!stripDraft) return
     // 只收编真正由当前草稿尾帧派生的新视频，避免点看无关旧视频时吞掉草稿。
     if (!isDerivedFromFrame(selected, stripDraft.framePath)) return
+    // 失败 / 取消后钉住的卡片不是「这份产物已完成提交」，等用户显式重试或收起。
+    if (stripDraft.pinned === true) return
+    // 生成中 / 刚解挂任务的卡片等结算层把它退回草稿态再收编，避免和任务终态抢同一个状态。
+    if (stripDraft.jobId || stripDraft.status === 'generating') return
     addShotStripEntries([selected])
     dismissShotStripDraft()
   }, [isVideo, selected, shotStrip, stripDraft, library.workspaceMode, addShotStripEntries, dismissShotStripDraft])
@@ -821,12 +850,45 @@ export function Stage(props) {
   // 草稿卡只在「当前表单首帧仍是它锁定的那张尾帧」时成立：普通「转视频」换了首帧、
   // 或草稿被放弃后，续写上下文必须一起作废，否则会把上一段的上下文带进新草稿。
   const activeDraftFrame = referenceListOf(formFields.references || [])[0]?.path || ''
+  // 等待态画面属于「这次任务」，不属于当前表单：首帧优先取任务参数 / 接力条草稿，
+  // 再回退到表单参考槽，避免用户切去看了别的作品后等待态换成别人的图。
+  const waitingFirstFrameUrl = (() => {
+    const params = (stageJob && stageJob.params) || {}
+    const sources = Array.isArray(params.referenceSources) ? params.referenceSources : []
+    const firstSource = typeof sources[0] === 'string' ? sources[0].trim() : ''
+    if (firstSource) return referenceUrlOf(firstSource)
+    const taskRefs = Array.isArray(params.references) ? params.references : []
+    const firstTaskRef = typeof taskRefs[0] === 'string' ? taskRefs[0].trim() : ''
+    if (firstTaskRef) return referenceUrlOf(firstTaskRef)
+    if (stripDraft && stripDraft.url && stripDraft.framePath && activeDraftFrame === stripDraft.framePath) {
+      return stripDraft.url
+    }
+    return referenceListOf(formFields.references)[0]?.url || ''
+  })()
+  // 生成中的接力条草稿属于在途任务：表单被别的作品回填、首帧被换掉都只是「换了视图」，
+  // 不能因此静默销毁这张卡片，否则用户再也回不到等待态。
+  const stripDraftJobInFlight = Boolean(
+    stripDraft
+    && stripDraft.status === 'generating'
+    && stripDraft.jobId
+    && pendingJobs.some((job) => job && job.id === stripDraft.jobId),
+  )
   React.useEffect(() => {
     if (!stripDraft) return
+    if (stripDraftJobInFlight) return
+    // 失败 / 取消后钉住的草稿：用户切去看别的作品不算放弃它，仍然保留可重试入口。
+    if (stripDraft.pinned === true) return
     if (showNewDraft && activeDraftFrame === stripDraft.framePath) return
     if (library.workspaceMode === 'work') return
     dismissShotStripDraft()
-  }, [stripDraft, showNewDraft, activeDraftFrame, library.workspaceMode, dismissShotStripDraft])
+  }, [
+    stripDraft,
+    stripDraftJobInFlight,
+    showNewDraft,
+    activeDraftFrame,
+    library.workspaceMode,
+    dismissShotStripDraft,
+  ])
   const formPreset = (compute.presets || []).find((option) => option && option.id === formFields.presetId) || null
   const forkIsVideo = Boolean((formPreset && formPreset.mediaType === 'video') || formFields.mediaType === 'video')
   const forkRatio = forkIsVideo
@@ -1200,7 +1262,9 @@ export function Stage(props) {
     const continuation = isVideoDraft ? continuationOf({ references: refs, draft: stripDraft }) : null
     const lockedFrames = isVideoDraft && refs.length > 0
     const draftExecuting = Boolean(draftCard.pending || stageJob)
-    const stripDraftStatus = draftCard.pending || stageJob ? 'generating' : stripDraft?.status
+    // 状态以草稿卡自己为准：只有它挂着自己的在途任务 id 才是「生成中」，
+    // 不能因为别的画布有排队任务就把仍在编辑的草稿标成生成中。
+    const stripDraftStatus = stripDraft?.jobId ? 'generating' : stripDraft?.status
     // 锁入首帧 / 尾帧后绝不落回灵感墙：灵感墙只在「没有锁帧、没有任务」的空草稿时出现。
     const showVisualInspiration = ui.panelMode !== 'chat'
       && !draftExecuting
@@ -1257,7 +1321,7 @@ export function Stage(props) {
                   t={t}
                   job={stageJob}
                   statusText={stageProgressText}
-                  firstFrameUrl={refs[0]?.url || ''}
+                  firstFrameUrl={waitingFirstFrameUrl}
                   onOpenLogs={typeof ui?.openLogs === 'function' ? ui.openLogs : undefined}
                   onCancel={typeof compute?.cancelJob === 'function' ? compute.cancelJob : undefined}
                   cancelling={isJobCancelling(stageJob, compute?.cancellingIds)}
@@ -1447,7 +1511,7 @@ export function Stage(props) {
                     t={t}
                     job={stageJob}
                     statusText={stageProgressText}
-                    firstFrameUrl={refs[0]?.url || ''}
+                    firstFrameUrl={waitingFirstFrameUrl}
                     onOpenLogs={typeof ui?.openLogs === 'function' ? ui.openLogs : undefined}
                     onCancel={typeof compute?.cancelJob === 'function' ? compute.cancelJob : undefined}
                     cancelling={isJobCancelling(stageJob, compute?.cancellingIds)}

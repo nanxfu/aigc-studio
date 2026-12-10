@@ -993,7 +993,8 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     // 确认卡提交成功后表单就是这次生成的内容：补记干净基准，并把该提案卡标记为已提交。
     if (ok) {
       if (typeof form.markClean === 'function' && form.markClean(submittedForm) !== false) {
-        form.clearDraft?.()
+        // 新画布提交要保留那份带 jobId 的草稿槽（失败 / 取消时退回未提交），不能在这里清掉。
+        if (!newDraft) form.clearDraft?.()
       }
       if (message && message.id !== undefined && message.id !== null) {
         setMessages((prev) => prev.map((item) => (

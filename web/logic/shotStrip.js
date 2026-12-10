@@ -123,6 +123,18 @@ export function continuationOf({ references, draft } = {}) {
 }
 
 /**
+ * 任务结束时解挂接力条草稿卡：只有 `jobId` 严格匹配才改它。
+ *
+ * 完成 / 失败 / 取消都退回 `draft` 态并保留首帧缩略图，交给舞台决定是收编成正式分镜
+ * （完成且产物派生自该尾帧）还是继续可编辑（失败 / 取消）。不匹配时返回原对象引用。
+ */
+export function releaseStripDraftOf(draft, jobId, { pin = false } = {}) {
+  const id = typeof jobId === 'string' ? jobId.trim() : ''
+  if (!draft || !id || draft.jobId !== id) return draft
+  return { ...draft, status: 'draft', jobId: undefined, ...(pin ? { pinned: true } : {}) }
+}
+
+/**
  * 判断视频条目是否由指定参考帧（如续写草稿锁定的尾帧）派生。
  * 避免编辑续写草稿期间点看作品栏里其他无关旧视频时，把旧视频误收进接力条并清掉草稿。
  */

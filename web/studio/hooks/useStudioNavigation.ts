@@ -102,13 +102,6 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
     return true
   }
 
-  function openPreviousDraft(index: number) {
-    imageTool.closeTool()
-    if (!form.openPreviousDraft(index)) return
-    library.focusDraft()
-    ui.setView('studio')
-  }
-
   function recallTarget(target: any, options: { notice?: boolean } = {}) {
     if (target?.image?.mediaType === 'mesh3d') return
     const notice = options.notice !== false
@@ -396,7 +389,6 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
     newDraft,
     newMesh3dCreation,
     prepareAssistantCreation,
-    openPreviousDraft,
     recallTarget,
     previewWork,
     openPath,

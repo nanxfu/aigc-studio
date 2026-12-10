@@ -328,6 +328,7 @@ export function Filmstrip(props) {
     unsaved: t('studio.filmstrip.draftUnsaved'),
     from: t('studio.filmstrip.draftFrom'),
     fromPrompt: t('studio.filmstrip.draftFromPrompt'),
+    video: t('unit.video'),
   }
   const panelLabels = {
     title: t('studio.filmstrip.versionPanelTitle'),
@@ -367,14 +368,14 @@ export function Filmstrip(props) {
     sourceDeleted: t('studio.filmstrip.sourceDeleted'),
   }
 
-  // 始终在最左端保留「+ 新建绘图」入口卡：任务生成期间它处于非激活态，焦点高亮落在任务卡上，
-  // 用户可随时点它开一张新画布；独立托管的 savedBlankDraft / previousBlankDrafts 紧随其后呈现。
+  // 最左端永远只有一张入口卡：它代表「新画布 / 当前未提交草稿」。
+  // 任务生成期间焦点高亮落在任务卡上，用户仍可随时点它写下一张新草稿。
   const showDraftCard = roots.length > 0
     || visiblePendingJobs.length > 0
     || newDraftCard.explicit === true
     || newDraftCard.draft === true
   const hasContent = roots.length > 0 || visiblePendingJobs.length > 0 || showDraftCard
-    || Boolean(library.savedBlankDraft) || (library.previousBlankDrafts || []).length > 0
+  const discardBlankDraft = typeof actions?.discardBlankDraft === 'function' ? actions.discardBlankDraft : null
 
   // 每次渲染后只重算滑块几何；事件监听单独挂一次，避免滚动时重渲染整条作品列表。
   React.useLayoutEffect(syncScrollbar)
@@ -487,93 +488,60 @@ export function Filmstrip(props) {
       <div className="ofs-roll-shell">
         <div className="ofs-roll" ref={rollRef}>
           {showDraftCard ? (
-            <DraftCard
-              labels={draftCardLabels}
-              width={newDraftCard.width}
-              height={newDraftCard.height}
-              specLabel={newDraftCard.mediaType === 'video'
-                ? [newDraftCard.ratio || '16:9', newDraftCard.resolution || ''].filter(Boolean).join(' · ')
-                : ''}
-              ratioHint={newDraftCard.mediaType === 'video' ? (newDraftCard.ratio || '16:9') : ''}
-              presetLabel={newDraftCard.presetLabel}
-              prompt={newDraftCard.prompt}
-              active={workspaceMode === 'new_draft' && newDraftCard.pending !== true}
-              draft={newDraftCard.draft === true}
-              draftFrom={newDraftCard.draftFrom}
-              draftFromSource={newDraftCard.draftFromSource === true}
-              onClick={() => {
-                if (newDraftCard.pending === true) {
-                  if (actions && typeof actions.newDraft === 'function') {
-                    actions.newDraft()
-                  } else if (actions && typeof actions.focusNewDraft === 'function') {
-                    actions.focusNewDraft()
-                  }
-                  return
-                }
-                if (workspaceMode === 'new_draft' && library.savedBlankDraft) return
-                if (actions && typeof actions.focusNewDraft === 'function') {
-                  actions.focusNewDraft()
-                } else if (typeof library.focusDraft === 'function') {
-                  library.focusDraft()
-                  if (ui && typeof ui.setPanelMode === 'function') ui.setPanelMode('form')
-                } else if (ui && typeof ui.setPanelMode === 'function') {
-                  ui.setPanelMode('form')
-                }
-              }}
-            />
-          ) : null}
-
-          {library.savedBlankDraft ? (
             <div className="ofs-draft-slot">
               <DraftCard
-                labels={{ ...draftCardLabels, title: t('studio.filmstrip.savedDraft'), unsaved: t('studio.filmstrip.savedDraft') }}
-                width={library.savedBlankDraft.form.width}
-                height={library.savedBlankDraft.form.height}
-                prompt={library.savedBlankDraft.form.prompt}
-                presetLabel={modelMetaOf(library.savedBlankDraft.form.presetId).full}
-                draft
-                onClick={() => actions?.focusNewDraft?.()}
-              />
-              <button
-                type="button"
-                className="ofs-draft-dismiss"
-                aria-label={t('studio.filmstrip.draftDismiss')}
-                title={t('studio.filmstrip.draftDismiss')}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  actions?.discardSavedDraft?.()
+                labels={draftCardLabels}
+                width={newDraftCard.width}
+                height={newDraftCard.height}
+                specLabel={newDraftCard.mediaType === 'video'
+                  ? [newDraftCard.ratio || '16:9', newDraftCard.resolution || ''].filter(Boolean).join(' · ')
+                  : ''}
+                ratioHint={newDraftCard.mediaType === 'video' ? (newDraftCard.ratio || '16:9') : ''}
+                mediaType={newDraftCard.mediaType}
+                thumbnailUrl={newDraftCard.thumbnailUrl}
+                thumbnailName={newDraftCard.thumbnailName}
+                presetLabel={newDraftCard.presetLabel}
+                prompt={newDraftCard.prompt}
+                active={workspaceMode === 'new_draft' && newDraftCard.pending !== true}
+                draft={newDraftCard.draft === true}
+                pending={newDraftCard.pending === true}
+                draftFrom={newDraftCard.draftFrom}
+                draftFromSource={newDraftCard.draftFromSource === true}
+                onClick={() => {
+                  if (newDraftCard.pending === true) {
+                    if (actions && typeof actions.newDraft === 'function') {
+                      actions.newDraft()
+                    } else if (actions && typeof actions.focusNewDraft === 'function') {
+                      actions.focusNewDraft()
+                    }
+                    return
+                  }
+                  if (actions && typeof actions.focusNewDraft === 'function') {
+                    actions.focusNewDraft()
+                  } else if (typeof library.focusDraft === 'function') {
+                    library.focusDraft()
+                    if (ui && typeof ui.setPanelMode === 'function') ui.setPanelMode('form')
+                  } else if (ui && typeof ui.setPanelMode === 'function') {
+                    ui.setPanelMode('form')
+                  }
                 }}
-              >
-                <Icon name="close" size={11} />
-              </button>
+              />
+              {newDraftCard.discardable === true && discardBlankDraft ? (
+                <button
+                  type="button"
+                  className="ofs-draft-dismiss"
+                  aria-label={t('studio.filmstrip.draftDismiss')}
+                  title={t('studio.filmstrip.draftDismiss')}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    discardBlankDraft()
+                  }}
+                >
+                  <Icon name="close" size={11} />
+                </button>
+              ) : null}
             </div>
           ) : null}
-
-          {(library.previousBlankDrafts || []).map((draft, index) => (
-            <div className="ofs-draft-slot" key={`saved-draft-${index}`}>
-              <DraftCard
-                labels={{ ...draftCardLabels, title: t('studio.filmstrip.savedDraft'), unsaved: t('studio.filmstrip.savedDraft') }}
-                width={draft.form.width}
-                height={draft.form.height}
-                prompt={draft.form.prompt}
-                presetLabel={modelMetaOf(draft.form.presetId).full}
-                draft
-                onClick={() => actions?.openPreviousDraft?.(index)}
-              />
-              <button
-                type="button"
-                className="ofs-draft-dismiss"
-                aria-label={t('studio.filmstrip.draftDismiss')}
-                title={t('studio.filmstrip.draftDismiss')}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  actions?.discardPreviousDraft?.(index)
-                }}
-              >
-                <Icon name="close" size={11} />
-              </button>
-            </div>
-          ))}
 
           {visiblePendingJobs.map((job, index) => {
             const queued = job.status === 'queued'

@@ -4,7 +4,7 @@
  * 集中收口工作台的所有本地存储通道，替代分散在各 hook 里的零散 `window.localStorage` 读写：
  *  1. `STUDIO_SESSION_KEY`（sessionStorage）：跨侧栏切换保留当前焦点、多作品草稿、工具草稿与视图态；
  *  2. `STUDIO_DRAFTS_KEY`（localStorage）：跨应用重启保留未提交创作草稿（30 天过期）；
- *  3. `AUTOSAVE_DRAFT_KEY`（localStorage）：空白画布输入 300ms 防抖兜底保存；
+ *  3. `AUTOSAVE_DRAFT_KEY`（localStorage）：已退役的旧自动保存通道，只保留一次性迁移读取；
  *  4. `SAVED_PRESET_PREFIX` / `SAVED_MODE_PRESET_PREFIX` / `SAVED_MESH3D_KEY`（localStorage）：
  *     按算力来源与创作模式记住上次选中的预设与 3D 参数。
  */
@@ -193,23 +193,6 @@ export function readAutosavedDraft() {
     negative,
     ...(typeof parsed.seed === 'string' ? { seed: parsed.seed } : {}),
   }
-}
-
-export function writeAutosavedDraft(form) {
-  const payload = safeObject(form)
-  if (!payload) return false
-  const prompt = typeof payload.prompt === 'string' ? payload.prompt : ''
-  const negative = typeof payload.negative === 'string' ? payload.negative : ''
-  if (!prompt.trim() && !negative.trim()) {
-    removeKey('localStorage', AUTOSAVE_DRAFT_KEY)
-    return true
-  }
-  return writeJson('localStorage', AUTOSAVE_DRAFT_KEY, {
-    prompt,
-    negative,
-    seed: typeof payload.seed === 'string' ? payload.seed : '',
-    savedAt: Date.now(),
-  })
 }
 
 export function clearAutosavedDraft() {

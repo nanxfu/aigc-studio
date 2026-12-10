@@ -49,9 +49,6 @@ const SNAPSHOT_FIELDS = ['prompt', 'negative', 'presetId', 'variantId', 'seed']
  */
 const RUN_CONFIG_FIELDS = ['variantId', 'seed', 'steps', 'cfg']
 
-/** 历史空白草稿上限：只保留最近若干份不同内容的草稿，避免跨会话无限累积。 */
-export const MAX_PREVIOUS_BLANK_DRAFTS = 8
-
 function textOf(value) {
   return typeof value === 'string' ? value : String(value ?? '')
 }
@@ -179,22 +176,22 @@ export function isExecutionOnlyChange(form, baseline) {
 }
 
 /**
- * 草稿身份：同一段提示词（或同一组参考图）只对应一张草稿卡。
+ * 草稿身份：模态 / 提示词 / 参考图指纹共同决定「是不是同一份草稿」。
  *
- * 卡片本身以提示词作为标题，参数只显示画幅；若把精度 / 种子 / 画幅也纳入身份，
- * 同一段提示词会分裂出多张看起来几乎一样的「保留的草稿」，这正是用户无法理解
- * 草稿来源的根因。参数微调仍在草稿表单里保留，只是不再另起一张卡。
+ * 只看提示词会让「同一段动作词但换了一组首帧 / 参考图」或图片与视频的同词草稿
+ * 互相误清；身份必须覆盖 `mediaType` 与有序参考图路径。参数级差异（精度 / 种子 /
+ * 画幅）仍不参与身份，避免同内容分裂出多张卡。
  */
 export function draftIdentityOf(form) {
   const input = form && typeof form === 'object' ? form : {}
+  const mediaType = textOf(input.mediaType).trim() || 'image'
   const prompt = textOf(input.prompt).trim().replace(/\s+/g, ' ')
-  if (prompt) return `prompt:${prompt}`
   const refs = referenceFingerprintOf(input.references)
-  if (refs) return `refs:${refs}`
   const control = controlFingerprintOf(input.control)
-  if (control) return `control:${control}`
   const userNegative = textOf(input.negativeLayers ? input.negativeLayers.user : input.negative).trim()
-  if (userNegative) return `negative:${userNegative}`
+  if (prompt || refs || control || userNegative) {
+    return `draft:${JSON.stringify({ mediaType, prompt, refs, control, negative: userNegative })}`
+  }
   return `form:${formSnapshotOf(input)}`
 }
 

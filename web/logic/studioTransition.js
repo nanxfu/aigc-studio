@@ -1,22 +1,21 @@
 /**
  * 创作主循环的纯逻辑状态机（PR 3C Phase 1）。
  *
- * 将 `useStudioForm` 中最易出现语义漂移的持久化恢复与多草稿状态流转收口为无 React /
+ * 将 `useStudioForm` 中最易出现语义漂移的持久化恢复与草稿状态流转收口为无 React /
  * DOM / storage 依赖的纯函数，所有状态转换均接收不可变快照：
- *   `{ form, cleanBaseline, origin, workFormDrafts, blankDraft, previousBlankDrafts }`
+ *   `{ form, cleanBaseline, origin, workFormDrafts, blankDraft }`
  * 并返回 `{ state, ... }`，由 hook 层 `commitFormState()` 一次性同步 state 与 ref。
  */
 
 import { controlFeatureEnabled, controlStateOf } from './control.js'
 import {
-  draftIdentityOf,
+  creativeSnapshotOf,
   formDraftChangesOf,
   formSnapshotOf,
   hasBlankDraftContent,
   isExecutionOnlyChange,
   isFormDirty,
   lruWorkFormDrafts,
-  MAX_PREVIOUS_BLANK_DRAFTS,
   newCreationPatch,
   originalPatchOf,
   parkDraftOf,
@@ -72,74 +71,50 @@ export function restoreStudioFormSession({ saved = null, initialPrompt = '', emp
     && formSnapshotOf(persisted.blankDraft.form) !== persisted.blankDraft.baseline
     && !isExecutionOnlyChange(persisted.blankDraft.form, persisted.blankDraft.baseline)
     && !(!persisted.origin && savedFormClean
-      && draftIdentityOf(persisted.blankDraft.form) === draftIdentityOf(persisted.form))
+      && creativeSnapshotOf(persisted.blankDraft.form) === creativeSnapshotOf(persisted.form))
     && !(!persisted.origin && persisted.blankDraft.editing === true
       && formSnapshotOf(persisted.blankDraft.form) === persisted.cleanBaseline
       && formSnapshotOf(persisted.blankDraft.form) === formSnapshotOf(persisted.form))
     ? sanitizeBlankDraft(persisted.blankDraft)
     : null
 
-  let previousBlankDrafts = []
-  if (persisted && Array.isArray(persisted.previousBlankDrafts)) {
-    const seen = new Set(blankDraft ? [draftIdentityOf(blankDraft.form)] : [])
-    if (!persisted.origin && savedFormClean) {
-      seen.add(draftIdentityOf(persisted.form))
-    }
-    previousBlankDrafts = persisted.previousBlankDrafts
-      .map(sanitizeBlankDraft)
-      .filter((entry) => {
-        if (!hasBlankDraftContent(entry?.form)) return false
-        if (formSnapshotOf(entry.form) === entry.baseline) return false
-        if (isExecutionOnlyChange(entry.form, entry.baseline)) return false
-        const identity = draftIdentityOf(entry.form)
-        if (seen.has(identity)) return false
-        seen.add(identity)
-        return true
-      })
-      .slice(0, MAX_PREVIOUS_BLANK_DRAFTS)
+  // 会话快照里的在途任务不跨进程延续：恢复时解挂 jobId，草稿回到可编辑态；
+  // 同时按恢复的表单重算内容指纹，任务失败时「内容是否被改写」的判断才有依据。
+  if (blankDraft?.pendingJobId) {
+    blankDraft.pendingJobId = undefined
+    blankDraft.pendingSnapshot = undefined
   }
 
+  // 旧快照里的 `previousBlankDrafts` 历史栈已退役：读取时直接忽略，不再恢复。
   return {
     form,
     cleanBaseline,
     origin,
     workFormDrafts,
     blankDraft,
-    previousBlankDrafts,
   }
 }
 
-/** 将一份空白草稿归档到历史列表顶部，按 `draftIdentityOf` 去重并按上限截断。 */
-export function archiveBlankDraftList(previousBlankDrafts, entry) {
-  const list = Array.isArray(previousBlankDrafts) ? previousBlankDrafts : []
-  if (!hasBlankDraftContent(entry?.form)) return list
-  const identity = draftIdentityOf(entry.form)
-  return [
-    { ...entry, editing: false },
-    ...list.filter((item) => draftIdentityOf(item.form) !== identity),
-  ].slice(0, MAX_PREVIOUS_BLANK_DRAFTS)
-}
-
-/** 替换当前空白草稿槽；同一份内容只属于一个槽位，若历史列表有同身份副本一并移除。 */
+/** 替换当前空白草稿槽；单槽覆盖，不再保留历史副本。 */
 export function replaceBlankDraftState(state, entry) {
-  const nextBlank = hasBlankDraftContent(entry?.form) ? entry : null
-  if (!nextBlank) {
-    return state.blankDraft === null ? state : { ...state, blankDraft: null }
+  let nextBlank = hasBlankDraftContent(entry?.form) ? entry : null
+  // 内容已被改写（用户另起新草稿）就解挂旧任务：在途 job 的结算不能落到这份新草稿上。
+  if (
+    nextBlank
+    && nextBlank.pendingJobId
+    && nextBlank.pendingSnapshot
+    && creativeSnapshotOf(nextBlank.form) !== nextBlank.pendingSnapshot
+  ) {
+    nextBlank = { ...nextBlank, pendingJobId: undefined, pendingSnapshot: undefined }
   }
-  const identity = draftIdentityOf(nextBlank.form)
-  const previous = Array.isArray(state.previousBlankDrafts) ? state.previousBlankDrafts : []
-  const remaining = previous.filter((item) => draftIdentityOf(item.form) !== identity)
-  return {
-    ...state,
-    blankDraft: nextBlank,
-    previousBlankDrafts: remaining.length === previous.length ? previous : remaining,
-  }
+  if (state.blankDraft === nextBlank) return state
+  return { ...state, blankDraft: nextBlank }
 }
 
 /**
  * 托管当前未提交修改：
  *  - 来自作品时写入 `workFormDrafts[origin.path]`（LRU）；
- *  - 空白新建画布时写入 `blankDraft`（必要时归档旧空白草稿）。
+ *  - 空白新建画布时写入唯一的 `blankDraft`：新内容直接覆盖旧内容，不堆历史草稿。
  */
 export function parkDraftTransition(state, { now = Date.now() } = {}) {
   const currentOrigin = state.origin
@@ -174,19 +149,22 @@ export function parkDraftTransition(state, { now = Date.now() } = {}) {
     return { state, parked: prevBlank }
   }
   if (!isDirty && !editing) return { state, parked: prevBlank }
+  // 提交中的草稿只有在「仍在编辑同一份内容」时才保留任务标记；用户已经离开去写
+  // 新草稿时必须解挂，否则旧任务结束会按 pendingJobId 结算到这份新草稿上。
+  const keepPending = Boolean(
+    prevBlank
+    && prevBlank.pendingJobId
+    && prevBlank.editing === true
+    && creativeSnapshotOf(prevBlank.form) === creativeSnapshotOf(state.form),
+  )
   const nextBlank = {
     ...parkDraftOf(prevBlank, null, state.form),
     baseline: baseline || (prevBlank && prevBlank.baseline) || '',
+    ...(keepPending
+      ? { pendingJobId: prevBlank.pendingJobId, pendingSnapshot: prevBlank.pendingSnapshot }
+      : { pendingJobId: undefined, pendingSnapshot: undefined }),
   }
-  let nextState = state
-  if (prevBlank && !editing && formSnapshotOf(prevBlank.form) !== formSnapshotOf(nextBlank.form)) {
-    nextState = {
-      ...nextState,
-      previousBlankDrafts: archiveBlankDraftList(nextState.previousBlankDrafts, prevBlank),
-    }
-  }
-  nextState = replaceBlankDraftState(nextState, nextBlank)
-  return { state: nextState, parked: nextBlank }
+  return { state: replaceBlankDraftState(state, nextBlank), parked: nextBlank }
 }
 
 /** 点最左端新建画布卡：托管当前作品草稿，恢复空白草稿或升格当前脏空白画布为编辑态。 */
@@ -197,21 +175,6 @@ export function openDraftTransition(state, { activePreset = null, now = Date.now
   }
   const prevBlank = nextState.blankDraft
   if (prevBlank && prevBlank.form) {
-    if (
-      !nextState.origin
-      && !prevBlank.editing
-      && isFormDirty(nextState.form, nextState.cleanBaseline)
-      && formSnapshotOf(nextState.form) !== formSnapshotOf(prevBlank.form)
-    ) {
-      nextState = {
-        ...nextState,
-        previousBlankDrafts: archiveBlankDraftList(nextState.previousBlankDrafts, {
-          form: nextState.form,
-          baseline: nextState.cleanBaseline,
-          editing: false,
-        }),
-      }
-    }
     const fallbackBaseline = formSnapshotOf(
       applyNegativePatch(prevBlank.form, newCreationPatch(prevBlank.form, activePreset)),
     )
@@ -238,50 +201,46 @@ export function openDraftTransition(state, { activePreset = null, now = Date.now
   return { state: nextState, opened: false }
 }
 
-/** 从历史空白草稿列表打开指定条目。 */
-export function openPreviousDraftTransition(state, index, { activePreset = null, now = Date.now() } = {}) {
-  const list = Array.isArray(state.previousBlankDrafts) ? state.previousBlankDrafts : []
-  const target = list[index]
-  if (!target?.form) return { state, opened: false }
-  let nextState = parkDraftTransition(state, { now }).state
-  nextState = {
-    ...nextState,
-    previousBlankDrafts: archiveBlankDraftList(nextState.previousBlankDrafts, nextState.blankDraft),
-  }
-  const signature = formSnapshotOf(target.form)
-  nextState = {
-    ...nextState,
-    previousBlankDrafts: nextState.previousBlankDrafts.filter((entry) => formSnapshotOf(entry.form) !== signature),
-  }
-  nextState = replaceBlankDraftState(nextState, { ...target, editing: true })
-  return openDraftTransition(nextState, { activePreset, now })
-}
-
-/** 放弃当前保存槽里的空白草稿（正在编辑的草稿不走此路径）。 */
-export function discardSavedBlankDraftTransition(state) {
+/** 放弃当前保存槽里的空白草稿（提交中的草稿不接受静默丢弃）。 */
+export function discardBlankDraftTransition(state) {
   const current = state.blankDraft
-  if (!current || current.editing === true) return { state, discarded: false }
+  if (!current || current.pendingJobId || !hasBlankDraftContent(current.form)) {
+    return { state, discarded: false }
+  }
   return { state: { ...state, blankDraft: null }, discarded: true }
 }
 
-/** 放弃历史列表中的一份空白草稿。 */
-export function discardPreviousDraftTransition(state, index) {
-  const list = Array.isArray(state.previousBlankDrafts) ? state.previousBlankDrafts : []
-  if (!list[index]) return { state, discarded: false }
+/**
+ * 回到已保存的新画布草稿（接力条卡片 / 入口卡）：把草稿内容装回表单并进入编辑态。
+ *
+ * 保留 `pendingJobId`：生成中的草稿仍然属于那份在途任务，结算逻辑继续按它对齐。
+ */
+export function reopenBlankDraftTransition(state) {
+  const current = state.blankDraft
+  if (!current || !current.form) return { state, opened: false }
+  // 在途草稿属于已经提交的那次生成：重开时表单应与提交内容一致（干净），
+  // 而不是带着「提交前基线」重新变成未提交修改。
+  const baseline = current.pendingJobId
+    ? formSnapshotOf(current.form)
+    : (typeof current.baseline === 'string' && current.baseline
+        ? current.baseline
+        : formSnapshotOf(current.form))
   return {
     state: {
       ...state,
-      previousBlankDrafts: list.filter((_, position) => position !== index),
+      form: current.form,
+      cleanBaseline: baseline,
+      origin: null,
+      blankDraft: { ...current, editing: true },
     },
-    discarded: true,
+    opened: true,
   }
 }
 
-/** 提交成功后清空当前焦点的草稿槽与同身份历史空白草稿副本。 */
+/** 提交成功后清空当前焦点的草稿槽。 */
 export function clearDraftTransition(state) {
   let nextWorkDrafts = state.workFormDrafts
   let nextBlank = state.blankDraft
-  let nextPrevious = state.previousBlankDrafts
   let changed = false
 
   const currentOrigin = state.origin
@@ -291,17 +250,15 @@ export function clearDraftTransition(state) {
     changed = true
   }
 
-  const identity = draftIdentityOf(state.form)
-  const hasIdentity = (entry) => Boolean(entry?.form) && draftIdentityOf(entry.form) === identity
-  if (nextBlank && (nextBlank.editing || hasIdentity(nextBlank))) {
+  // 只清「这次提交自己那一份」：从作品提交时，画布上另一份新草稿必须原样保留。
+  const sameAsSubmitted = Boolean(
+    nextBlank
+    && nextBlank.form
+    && !state.origin
+    && creativeSnapshotOf(nextBlank.form) === creativeSnapshotOf(state.form),
+  )
+  if (nextBlank && !nextBlank.pendingJobId && ((nextBlank.editing === true && !state.origin) || sameAsSubmitted)) {
     nextBlank = null
-    changed = true
-  }
-
-  const previous = Array.isArray(nextPrevious) ? nextPrevious : []
-  const remaining = previous.filter((entry) => !hasIdentity(entry))
-  if (remaining.length !== previous.length) {
-    nextPrevious = remaining
     changed = true
   }
 
@@ -311,10 +268,89 @@ export function clearDraftTransition(state) {
       ...state,
       workFormDrafts: nextWorkDrafts,
       blankDraft: nextBlank,
-      previousBlankDrafts: nextPrevious,
     },
     changed: true,
   }
+}
+
+/**
+ * 新画布提交：把这次提交的内容记成带 `pendingJobId` 的草稿槽。
+ *
+ * 保留提交前的基线（`baseline`）与提交内容指纹（`pendingSnapshot`）：
+ * 任务失败时据此把表单重新标成未提交修改；任务完成时据此只清自己那一份草稿。
+ */
+export function markBlankDraftSubmittedTransition(state, { jobId, submittedForm, priorBaseline = '' } = {}) {
+  const id = typeof jobId === 'string' ? jobId.trim() : ''
+  const shape = submittedForm && typeof submittedForm === 'object' ? submittedForm : state.form
+  if (!id || !shape) return { state, changed: false }
+  const entry = {
+    source: null,
+    form: shape,
+    baseline: typeof priorBaseline === 'string' ? priorBaseline : '',
+    editing: true,
+    pendingJobId: id,
+    pendingSnapshot: creativeSnapshotOf(shape),
+  }
+  return { state: { ...state, blankDraft: entry }, entry }
+}
+
+/**
+ * 结算一份新画布提交草稿。
+ *
+ * 必须严格匹配 `blankDraft.pendingJobId === jobId`：用户在生成期间覆盖写了新草稿时，
+ * 旧任务结束绝不能清掉或覆写新草稿。
+ */
+export function settleBlankDraftJobTransition(state, { jobId, status } = {}) {
+  const id = typeof jobId === 'string' ? jobId.trim() : ''
+  const current = state.blankDraft
+  if (!id || !current || current.pendingJobId !== id) return { state, settled: false, resumed: false }
+  if (status === 'done') {
+    // 只有表单仍是这次提交的内容时才把干净基准推进到提交内容；用户已改写的新草稿
+    // 保留自己的脏状态，不被旧任务的成功结算洗白。
+    const unchanged = !current.pendingSnapshot
+      || creativeSnapshotOf(state.form) === current.pendingSnapshot
+    if (!unchanged) {
+      return {
+        state: {
+          ...state,
+          blankDraft: {
+            ...current,
+            pendingJobId: undefined,
+            pendingSnapshot: undefined,
+          },
+        },
+        settled: true,
+        resumed: false,
+      }
+    }
+    return {
+      state: {
+        ...state,
+        blankDraft: null,
+        cleanBaseline: formSnapshotOf(state.form),
+      },
+      settled: true,
+      resumed: false,
+    }
+  }
+  if (status !== 'failed' && status !== 'cancelled') return { state, settled: false, resumed: false }
+  const unchanged = !current.pendingSnapshot
+    || creativeSnapshotOf(state.form) === current.pendingSnapshot
+  const nextBlank = unchanged
+    ? { ...current, editing: true, pendingJobId: undefined, pendingSnapshot: undefined }
+    : { ...current, pendingJobId: undefined, pendingSnapshot: undefined }
+  // 提交前基线缺失时按「同一份内容的新画布」重算，保证表单真的变回未提交状态。
+  const fallbackBaseline = formSnapshotOf(
+    applyNegativePatch(current.form, newCreationPatch(current.form, null)),
+  )
+  const nextState = {
+    ...state,
+    blankDraft: nextBlank,
+    ...(unchanged
+      ? { cleanBaseline: current.baseline || fallbackBaseline }
+      : {}),
+  }
+  return { state: nextState, settled: true, resumed: unchanged }
 }
 
 /**

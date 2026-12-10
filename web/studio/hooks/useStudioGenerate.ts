@@ -24,6 +24,7 @@ import { providerNameKeyOf } from '../../logic/preset.js'
 import { referencePathsOf } from '../../logic/reference.js'
 import { readSaladSkipPreflight } from '../SaladPreflightModal.jsx'
 import { readVastSkipPreflight } from '../VastPreflightModal.jsx'
+import { useShotStripStore } from '../../stores/useShotStripStore.ts'
 import type { DomRectLike } from './useStudioFlyEffects.ts'
 
 export interface UseStudioGenerateDeps {
@@ -257,6 +258,7 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
       if (capability.notice) ui.showToast(formatText(t(capability.notice.key), capability.notice.params))
     }
     const submittedForm = form.form
+    const submittedBaseline = form.cleanBaseline
     const flyOriginRect = captureGenerateOriginRect()
     const clientRequestId =
       typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -294,10 +296,30 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
       }
       entries.push({ role: 'assistant', kind: 'job', jobId, stage: 'pending', text: t('studio.chat.pending') })
       chat.pushMessages(entries)
-      if (options.pushUser !== false && form.markClean(submittedForm)) {
+      const isNewDraft = library.workspaceMode === 'new_draft' || options.newDraft === true
+      const clean = form.markClean(submittedForm)
+      if (isNewDraft) {
+        // 新画布：提交内容先记为干净基准，同时把「提交前基线 + 内容指纹」留在草稿槽里；
+        // 任务失败 / 取消时再按指纹把基线退回去，表单重新变成未提交草稿。
+        form.trackSubmittedDraft?.(jobId, submittedForm, submittedBaseline)
+        library.markNewDraftSubmitted(jobId)
+        // 接力条草稿卡同步挂上任务 id：生成中点击它要回到等待态，而不是清空首帧重开草稿。
+        const stripDraft = useShotStripStore.getState().draft
+        const submittedFrame = Array.isArray(submittedForm?.references) && submittedForm.references[0]
+          ? submittedForm.references[0].path || ''
+          : ''
+        if (stripDraft && submittedFrame && stripDraft.framePath === submittedFrame) {
+          // 重试同一条续写时清掉上一轮的钉住标记，让这次任务重新走正常的完成 / 失败结算。
+          useShotStripStore.getState().setDraft({
+            ...stripDraft,
+            status: 'generating',
+            jobId,
+            pinned: false,
+          })
+        }
+      } else if (options.pushUser !== false && clean) {
         form.clearDraft()
       }
-      if (library.workspaceMode === 'new_draft' || options.newDraft === true) library.markNewDraftSubmitted(jobId)
       triggerQueueFly(flyOriginRect)
       host.refresh()
       const queuePaused = Boolean(control?.queue?.paused && !(control?.queue?.recoverableCount > 0))

@@ -12,6 +12,7 @@ import React from 'react'
 import { resolveWorkshopCloudProvider } from '../../shared/workshop-compute.js'
 import { getLanguage, translator } from '../i18n.js'
 import { formatText } from '../logic/format.js'
+import { hasBlankDraftContent } from '../logic/form.js'
 import { isBareImportOf, isImportLockedOf, presetLabelOf } from '../logic/generate.js'
 import { stateJobs } from '../logic/jobs.js'
 import { modePresetCandidateOf, providerNameKeyOf } from '../logic/preset.js'
@@ -366,6 +367,9 @@ export function useStudio(props?: Record<string, any>) {
     triggerReferenceFly: fly.triggerReferenceFly,
   })
 
+  // `stateJobs()` 每次都是新数组：放进 memo，避免草稿结算 effect 每帧空跑。
+  const jobList = React.useMemo(() => stateJobs(state), [state])
+
   const draftSync = useStudioDraftSync({
     t,
     ui,
@@ -374,6 +378,7 @@ export function useStudio(props?: Record<string, any>) {
     library,
     imageTool,
     presets,
+    jobs: jobList,
     entryByPath: nav.entryByPath,
   })
 
@@ -481,10 +486,33 @@ export function useStudio(props?: Record<string, any>) {
     [library.selectImage, ui.setCompareOpen],
   )
 
-  const parkedDraftForm = library.workspaceMode !== 'new_draft' ? form.blankDraft?.form : null
-  const draftCardForm = parkedDraftForm || form.form
+  // 入口卡永远描述「新画布 / 当前未提交草稿」：看作品时只显示未提交的新画布草稿；
+  // 已提交在途的任务由旁边的队列暗房卡承担，入口卡回到空画布，避免与队列卡重复展示。
+  const blankDraft = form.blankDraft
+  const parkedDraftForm = library.workspaceMode !== 'new_draft' && !blankDraft?.pendingJobId
+    ? blankDraft?.form
+    : null
+  // 看作品又没有新草稿时，入口卡是「一张空的新画布」：沿用当前模型 / 画幅 /
+  // 视频规格，但不带任何上一张作品的内容，避免卡片看起来像在描述当前作品。
+  const draftCardForm = parkedDraftForm
+    || (library.workspaceMode !== 'new_draft'
+      ? { ...form.form, prompt: '', negative: '', references: [] }
+      : form.form)
   const draftCardPreset = presets.find((item) => item.id === draftCardForm.presetId)
   const draftView = form.draftView
+  const firstReference = Array.isArray(draftCardForm.references) ? draftCardForm.references[0] : null
+  // 提交中（草稿槽挂着在途任务，或新画布已有排队任务）不标「未提交草稿」，也不给放弃入口。
+  const blankJobInFlight = Boolean(
+    (typeof blankDraft?.pendingJobId === 'string' && blankDraft.pendingJobId)
+    || library.newDraftPending === true,
+  )
+  const blankHasContent = Boolean(blankDraft?.form && hasBlankDraftContent(blankDraft.form))
+  const unsentOnCanvas = library.workspaceMode === 'new_draft'
+    && !form.origin
+    && (form.dirty || blankDraft?.editing === true)
+  const unsentDraftVisible = !blankJobInFlight && (
+    unsentOnCanvas ? hasBlankDraftContent(draftCardForm) : blankHasContent
+  )
 
   const libraryView = React.useMemo(
     () => ({
@@ -503,14 +531,14 @@ export function useStudio(props?: Record<string, any>) {
         height: draftCardForm.height,
         presetLabel: draftCardPreset ? presetLabelOf(draftCardPreset) : '',
         prompt: draftCardForm.prompt,
-        draft: Boolean(form.blankDraft && (library.workspaceMode !== 'new_draft' || form.blankDraft.editing)),
+        thumbnailUrl: typeof firstReference?.url === 'string' ? firstReference.url : '',
+        thumbnailName: typeof firstReference?.name === 'string' ? firstReference.name : '',
+        draft: unsentDraftVisible,
+        discardable: unsentDraftVisible,
         draftFrom: '',
         draftFromSource: false,
         draftEditing: Boolean(draftView && draftView.editing && !form.origin),
       },
-      previousBlankDrafts: form.previousBlankDrafts,
-      savedBlankDraft:
-        library.workspaceMode === 'new_draft' && form.blankDraft && !form.blankDraft.editing ? form.blankDraft : null,
       workDrafts: draftSync.mergedWorkDrafts,
       clearWorkDraft: draftSync.clearAnyWorkDraft,
       workDraftSummary: draftSync.combinedWorkDraftSummary,
@@ -523,8 +551,8 @@ export function useStudio(props?: Record<string, any>) {
       nav.openPath,
       draftCardForm,
       draftCardPreset,
-      form.blankDraft,
-      form.previousBlankDrafts,
+      unsentDraftVisible,
+      firstReference,
       draftView,
       draftSync.mergedWorkDrafts,
       draftSync.clearAnyWorkDraft,
@@ -620,9 +648,15 @@ export function useStudio(props?: Record<string, any>) {
     generate: gen.generate,
     newDraft: nav.newDraft,
     focusNewDraft: nav.focusNewDraft,
-    openPreviousDraft: nav.openPreviousDraft,
-    discardSavedDraft: form.discardSavedBlankDraft,
-    discardPreviousDraft: form.discardPreviousDraft,
+    discardBlankDraft: () => {
+      const stripDraft = useShotStripStore.getState().draft
+      const discarded = form.discardBlankDraft()
+      // 放弃新画布草稿时，接力条里同一份草稿（非生成中）已经没有意义，顺手收起。
+      if (discarded && stripDraft && stripDraft.status === 'draft' && !stripDraft.jobId) {
+        useShotStripStore.getState().dismissDraft()
+      }
+      return discarded
+    },
     previewWork: nav.previewWork,
     dropWorkToStage: nav.dropWorkToStage,
     zoomWork: nav.zoomWork,
@@ -690,9 +724,7 @@ export function useStudio(props?: Record<string, any>) {
       generate: fn('generate'),
       newDraft: fn('newDraft'),
       focusNewDraft: fn('focusNewDraft'),
-      openPreviousDraft: fn('openPreviousDraft'),
-      discardSavedDraft: fn('discardSavedDraft'),
-      discardPreviousDraft: fn('discardPreviousDraft'),
+      discardBlankDraft: fn('discardBlankDraft'),
       previewWork: fn('previewWork'),
       dropWorkToStage: fn('dropWorkToStage'),
       zoomWork: fn('zoomWork'),
