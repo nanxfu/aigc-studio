@@ -121,12 +121,13 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
     [],
   )
 
+  const sourcePath = source?.path
   // 换源图时重新读取 RGBA，用于 Alpha 判定与提交前的自动去背判断。
   React.useEffect(() => {
     let cancelled = false
     setSourcePixels(null)
     // 换源图即作废上一次的去背预览：预览必须永远对应槽位里那张图。
-    if (useFormStore.getState().mesh3dCutoutPreview?.sourcePath !== source?.path) {
+    if (useFormStore.getState().mesh3dCutoutPreview?.sourcePath !== sourcePath) {
       setCutoutPreview(null)
     }
     setCutoutError('')
@@ -154,7 +155,7 @@ export function Mesh3DForm({ t, ui, form, actions, library, compute, locked = fa
     return () => {
       cancelled = true
     }
-  }, [source?.url])
+  }, [source?.url, sourcePath, setCutoutPreview])
 
   React.useEffect(() => {
     if (!source?.path) return

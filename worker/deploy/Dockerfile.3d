@@ -26,6 +26,7 @@ ENV PYTHONUNBUFFERED=1 \
     HF_HUB_CACHE=/models/hf/hub \
     HF_XET_HIGH_PERFORMANCE=1 \
     AIGC_WORKER_PROFILE=3d-devel \
+    AIGC_WORKER_ZERO_DISK=1 \
     AIGC_WORKER_ARTIFACT_DIR=/tmp/aigc-artifacts
 
 RUN python3 -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version"
@@ -74,7 +75,7 @@ RUN if [ "$BUILD_3D_OPS" = "1" ]; then \
       echo '3D ops precompile hook disabled (geometry-only profile)'; \
     fi
 
-RUN mkdir -p /models/hf/hub /tmp/aigc-artifacts
+RUN mkdir -p /models/hf/hub
 COPY worker/deploy/docker-entrypoint.sh /usr/local/bin/aigc-worker-entrypoint
 RUN chmod 755 /usr/local/bin/aigc-worker-entrypoint
 

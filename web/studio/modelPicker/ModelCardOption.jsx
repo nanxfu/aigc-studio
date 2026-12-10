@@ -5,7 +5,6 @@
  * 极速/质量双档与本机 Q4/Q8 精度切换芯片，以及右侧耗时与下载操作。
  */
 
-import React from 'react'
 
 import { evaluatePresetLocalFit } from '../../../shared/gpu-benchmark.js'
 import { supportsStyleLora } from '../../../shared/game-styles.js'

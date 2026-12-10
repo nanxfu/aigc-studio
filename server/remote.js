@@ -13,6 +13,8 @@
 import { rm } from 'node:fs/promises'
 
 import { TIMEOUTS } from '../shared/contract.js'
+import { alignCipherFile, decryptArtifactFile } from './e2ee-client.js'
+import { CHUNK_PLAIN, E2EE_PROTOCOL, HEADER_KID, HEADER_PROTOCOL, TAG_BYTES } from './e2ee.js'
 import { createLogger } from './log.js'
 import { httpText } from './net.js'
 import { httpStream } from './net-stream.js'
@@ -40,6 +42,45 @@ function authHeaders(token) {
   return {
     authorization: `Bearer ${token}`,
     accept: 'application/json',
+  }
+}
+
+/**
+ * E2EE 会话解析：调用方（任务队列 / 会话管理器）可以传一个 `e2ee` 客户端，
+ * 也可以用 `options.e2eeSession` 直接给一个已建立的会话。
+ *
+ * 返回 `null` 表示走明文：老 Worker、`off` 模式、缺 `cryptography` 的降级场景。
+ */
+async function resolveE2ee(options = {}) {
+  const client = options.e2ee
+  if (client && typeof client.session === 'function') {
+    try {
+      return await client.session()
+    } catch (error) {
+      // 握手失败不能阻断出图：Worker 在 auto 模式缺库时会优雅降级，Host 侧同理。
+      log.debug('e2ee 握手不可用，保持明文协议', String(error?.message ?? error).slice(0, 200))
+      return null
+    }
+  }
+  return options.e2eeSession ?? null
+}
+
+/**
+ * 一次带 E2EE 的业务调用：会话过期（Worker 淘汰了 kid）时丢弃缓存并重试一次。
+ *
+ * 为什么只在 Host 侧重试：Worker 的会话表是 LRU，8 个会话被多台 Host 挤掉属于正常
+ * 事件，不是协议错误；重放一次请求比让整次出图失败便宜得多。
+ */
+async function withE2eeRetry(options, run) {
+  const client = options?.e2ee ?? null
+  let session = await resolveE2ee(options)
+  try {
+    return await run(session)
+  } catch (error) {
+    if (!client || error?.code !== 'e2ee_rehandshake') throw error
+    client.invalidate()
+    session = await resolveE2ee(options)
+    return run(session)
   }
 }
 
@@ -188,20 +229,28 @@ export async function submitGenerate(
   timeoutMs = TIMEOUTS.remoteSubmitMs,
   ctx = null,
   signal = undefined,
+  e2eeOptions = undefined,
 ) {
-  const result = await httpText(ctx, remoteEndpointUrl(endpoint, '/generate'), {
-    method: 'POST',
-    headers: { ...authHeaders(token), 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-    timeoutMs,
-    maxBytes: TIMEOUTS.bodyMaxBytes,
-    signal,
+  return withE2eeRetry(e2eeOptions, async (session) => {
+    const envelope = session ? session.sealJson('POST', '/generate', body) : null
+    const result = await httpText(ctx, remoteEndpointUrl(endpoint, '/generate'), {
+      method: 'POST',
+      headers: {
+        ...authHeaders(token),
+        'content-type': 'application/json',
+        ...(envelope ? { [HEADER_PROTOCOL]: E2EE_PROTOCOL, [HEADER_KID]: session.kid } : {}),
+      },
+      body: JSON.stringify(envelope ?? body),
+      timeoutMs,
+      maxBytes: TIMEOUTS.bodyMaxBytes,
+      signal,
+    })
+    const payload = decodeEnvelope(parseJson(result.text, result.ok), session, 'POST', '/generate')
+    if (!result.ok) throw remoteFailure(result, payload)
+    if (!payload || typeof payload !== 'object') throw new Error('远端返回了非 JSON 响应')
+    if (typeof payload.job_id !== 'string' || !payload.job_id) throw new Error('远端没有返回 job_id')
+    return payload
   })
-  const payload = parseJson(result.text, result.ok)
-  if (!result.ok) throw remoteFailure(result, payload)
-  if (!payload || typeof payload !== 'object') throw new Error('远端返回了非 JSON 响应')
-  if (typeof payload.job_id !== 'string' || !payload.job_id) throw new Error('远端没有返回 job_id')
-  return payload
 }
 
 /**
@@ -216,20 +265,37 @@ async function fetchJob(
   timeoutMs = TIMEOUTS.remoteJobRequestMs,
   ctx = null,
   signal = undefined,
+  e2eeSession = null,
 ) {
   const jobUrl = remoteEndpointUrl(endpoint, '/job')
   jobUrl.searchParams.set('id', jobId)
   const result = await httpText(ctx, jobUrl, {
-    headers: authHeaders(token),
+    headers: {
+      ...authHeaders(token),
+      ...(e2eeSession ? { [HEADER_PROTOCOL]: E2EE_PROTOCOL, [HEADER_KID]: e2eeSession.kid } : {}),
+    },
     timeoutMs,
     // 任务完成时 results 里带 base64 PNG，与旧 /generate 的响应体同量级。
     maxBytes: TIMEOUTS.remoteGenerateMaxBytes,
     signal,
   })
-  const payload = parseJson(result.text, result.ok)
+  const payload = decodeEnvelope(parseJson(result.text, result.ok), e2eeSession, 'GET', '/job', jobId)
   if (!result.ok) throw remoteFailure(result, payload)
   if (!payload || typeof payload !== 'object') throw new Error('远端返回了非 JSON 响应')
   return payload
+}
+
+/**
+ * 响应体是加密信封就解开，否则原样返回。
+ *
+ * 错误响应同样要解密：Worker 的 404 / 409 也是信封，不解就会丢掉 ``error.code``，
+ * Host 只能看到「HTTP 404」，重握手与降级判断全部失效。
+ */
+function decodeEnvelope(payload, session, method, route, resource = '') {
+  if (!session || !payload || typeof payload !== 'object' || payload.e2ee !== E2EE_PROTOCOL) {
+    return payload
+  }
+  return session.openJson(payload, method, route, resource)
 }
 
 /**
@@ -260,6 +326,9 @@ async function fetchJob(
  *   连续失败超过容忍窗口时调用；调用方用同一 jobId 幂等重投，返回 job id 或提交响应。
  */
 export async function waitForJob(endpoint, token, jobId, options = {}) {
+  // 会话在循环外解析一次：轮询是热路径，每个 250ms~2s 都重新握手没有意义。
+  // 409 由 fetchJob 内部的 openJson 抛出，这里按「丢弃缓存、重握手一次」处理。
+  let session = await resolveE2ee(options).catch(() => null)
   const timeoutMs = Number(options.timeoutMs) || TIMEOUTS.remoteJobMs
   const pollMs = Number(options.pollMs) || TIMEOUTS.remoteJobPollMs
   const requestMs = Number(options.requestMs) || TIMEOUTS.remoteJobRequestMs
@@ -296,7 +365,34 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
     }
     let delay = pollMs
     try {
-      last = await fetchJob(resolveEndpoint(), token, currentJobId, requestMs, ctx, signal)
+      try {
+        last = await fetchJob(
+          resolveEndpoint(),
+          token,
+          currentJobId,
+          requestMs,
+          ctx,
+          signal,
+          session,
+        )
+      } catch (jobError) {
+        if ((jobError?.code === 'e2ee_rehandshake' || jobError?.status === 426) && session) {
+          // 426 = Worker 切到 require 后 Host 还在用明文；重握手一次就能接上。
+          options.e2ee?.invalidate?.()
+          session = await resolveE2ee(options).catch(() => null)
+          last = await fetchJob(
+            resolveEndpoint(),
+            token,
+            currentJobId,
+            requestMs,
+            ctx,
+            signal,
+            session,
+          )
+        } else {
+          throw jobError
+        }
+      }
       failures = 0
       failureStartedAt = 0
     } catch (error) {
@@ -494,6 +590,16 @@ export async function downloadArtifact(endpoint, token, jobId, index, options = 
   const destPath = String(options.destPath ?? '')
   if (!destPath) throw Object.assign(new Error('下载产物缺少目标路径'), { code: 'artifact_failed' })
   const expected = typeof options.sha256 === 'string' ? options.sha256.toLowerCase() : ''
+  const e2eeSession = options.e2eeSession ?? null
+  const plainLen = Number(options.plainBytes)
+  const encrypted = Boolean(e2eeSession) && Number.isFinite(plainLen) && plainLen > 0
+  if (e2eeSession && !encrypted) {
+    // 没有明文长度就没法算密文长度与分块边界：宁可走明文，也不猜。
+    log.debug(`artifact 缺少明文长度，跳过 E2EE 通道 jobId=${jobId} index=${index}`)
+  }
+  // 密文先落盘再就地解密：分块 GCM 必须按块边界校验，做不到逐字节流式；
+  // 临时文件与目标同目录，留在本机盘上，与阶段 2 的「远端零落盘」不冲突。
+  const cipherPath = encrypted ? `${destPath}.e2ee` : destPath
   const retries = Number.isFinite(Number(options.retries))
     ? Math.max(0, Math.round(Number(options.retries)))
     : TIMEOUTS.remoteArtifactRetries
@@ -503,21 +609,51 @@ export async function downloadArtifact(endpoint, token, jobId, index, options = 
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     try {
+      if (encrypted) {
+        // 每轮都先对齐：上一次尝试可能停在块中间，服务端会把起点向下对齐再发，
+        // 不对齐就会把补发的整块和半个旧块拼在一起，文件从此永久损坏。
+        await alignCipherFile(cipherPath)
+      }
       const url = remoteEndpointUrl(resolveEndpoint(), '/artifact')
       url.searchParams.set('id', jobId)
       url.searchParams.set('index', String(index))
+      const headers = { ...authHeaders(token), accept: 'application/octet-stream' }
+      if (encrypted) {
+        headers[HEADER_PROTOCOL] = E2EE_PROTOCOL
+        headers[HEADER_KID] = e2eeSession.kid
+      }
       const result = await httpStream(options.ctx ?? null, url, {
-        headers: { ...authHeaders(token), accept: 'application/octet-stream' },
-        destPath,
+        headers,
+        destPath: cipherPath,
         timeoutMs,
         signal: options.signal,
         // 第一次也允许续传：上次进程留下的半截文件可以接着用。
         resume: true,
-        maxBytes: TIMEOUTS.remoteArtifactMaxBytes,
+        // 密文比明文多 16B/块：不放宽上限的话，正好卡在上限的产物会被服务端接受、
+        // 客户端却判「超过体积」后无限重试。
+        maxBytes: encrypted
+          ? TIMEOUTS.remoteArtifactMaxBytes + Math.ceil(plainLen / CHUNK_PLAIN) * TAG_BYTES + 1024
+          : TIMEOUTS.remoteArtifactMaxBytes,
         onProgress: options.onProgress,
       })
+      if (encrypted) {
+        const decoded = await decryptArtifactFile({
+          session: e2eeSession,
+          jobId,
+          index,
+          cipherPath,
+          destPath,
+          plainLen,
+        })
+        await rm(cipherPath, { force: true }).catch(() => {})
+        if (expected && decoded.sha256 !== expected) {
+          await rm(destPath, { force: true }).catch(() => {})
+          throw Object.assign(new Error('产物 sha256 校验失败'), { code: 'artifact_failed' })
+        }
+        return { ...result, bytes: decoded.bytes, sha256: decoded.sha256, encrypted: true }
+      }
       if (expected && result.sha256 !== expected) {
-        await rm(destPath, { force: true }).catch(() => {})
+        await rm(cipherPath, { force: true }).catch(() => {})
         throw Object.assign(new Error('产物 sha256 校验失败'), { code: 'artifact_failed' })
       }
       return result
@@ -525,6 +661,16 @@ export async function downloadArtifact(endpoint, token, jobId, index, options = 
       lastError = error
       if (options.signal?.aborted) throw error
       if (error?.status === 404 || error?.retryable === false) throw error
+      if (error?.code === 'e2ee_rehandshake' || error?.code === 'e2ee_decrypt_failed') {
+        // 会话被 Worker 淘汰或密钥不匹配：丢弃密文从头下，并让下一次调用重新握手。
+        await rm(cipherPath, { force: true }).catch(() => {})
+        options.e2ee?.invalidate?.()
+        throw Object.assign(new Error(`产物加密会话失效：${error.message}`), {
+          code: 'artifact_failed',
+          retryable: false,
+          cause: error,
+        })
+      }
       if (attempt < attempts) {
         log.warn(
           `artifact_retry jobId=${jobId} index=${index} attempt=${attempt}/${attempts} ` +
@@ -535,10 +681,53 @@ export async function downloadArtifact(endpoint, token, jobId, index, options = 
     }
   }
 
+  if (encrypted) await rm(cipherPath, { force: true }).catch(() => {})
+
   throw Object.assign(
     new Error(`产物下载失败（第 ${index + 1} 张）：${lastError?.message ?? '未知错误'}`),
     { code: 'artifact_failed', cause: lastError },
   )
+}
+
+/**
+ * 通知 Worker 释放已下载完成的产物内存（协议 v2 `DELETE /artifact`）。
+ *
+ * 阅后即焚：Host 校验 sha256 之后立刻调用，让远端在任务记录过期前就把内存还回去。
+ * 这是 best-effort——老 Worker 没有该路由，`BaseHTTPRequestHandler` 会回 501（不是 404），
+ * 中间的代理也可能改写状态码；任何失败都只留一行 debug，绝不能把已经成功的出图判成失败。
+ *
+ * @param {string} endpoint
+ * @param {string} token
+ * @param {string} jobId 远端 job id
+ * @param {number|null} [index] 传 null 释放整个任务的全部产物
+ * @param {object} [options]
+ * @param {number} [options.timeoutMs]
+ * @param {object} [options.ctx]
+ * @param {() => string} [options.getEndpoint] 隧道重建后按需重取地址
+ */
+export async function deleteArtifact(endpoint, token, jobId, index = null, options = {}) {
+  if (!endpoint || !token || !jobId) return false
+  const timeoutMs = Number(options.timeoutMs) || 5000
+  const resolveEndpoint =
+    typeof options.getEndpoint === 'function' ? () => options.getEndpoint() || endpoint : () => endpoint
+  try {
+    const url = remoteEndpointUrl(resolveEndpoint(), '/artifact')
+    url.searchParams.set('id', jobId)
+    if (index !== null && index !== undefined) url.searchParams.set('index', String(index))
+    const result = await httpText(options.ctx ?? null, url, {
+      method: 'DELETE',
+      headers: authHeaders(token),
+      timeoutMs,
+    })
+    if (!result.ok) {
+      log.debug(`artifact_delete 未生效（忽略）job=${jobId} status=${result.status ?? 'none'}`)
+      return false
+    }
+    return true
+  } catch (error) {
+    log.debug('远端产物释放失败（忽略）', error?.message ?? error)
+    return false
+  }
 }
 
 /**
@@ -564,6 +753,11 @@ export function openEvents(endpoint, token, options = {}) {
     authorization: `Bearer ${token}`,
     accept: 'text/event-stream',
   }
+  const e2eeSession = options.e2eeSession ?? null
+  if (e2eeSession) {
+    headers[HEADER_PROTOCOL] = E2EE_PROTOCOL
+    headers[HEADER_KID] = e2eeSession.kid
+  }
   if (options.lastEventId !== undefined && options.lastEventId !== null) {
     headers['last-event-id'] = String(options.lastEventId)
   }
@@ -586,7 +780,7 @@ export function openEvents(endpoint, token, options = {}) {
           while (boundary !== -1) {
             const block = buffer.slice(0, boundary)
             buffer = buffer.slice(boundary + (buffer[boundary] === '\r' ? 4 : 2))
-            const event = parseSseBlock(block)
+            const event = parseSseBlock(block, e2eeSession)
             if (event) options.onEvent?.(event)
             boundary = buffer.search(/\r?\n\r?\n/)
           }
@@ -603,7 +797,7 @@ export function openEvents(endpoint, token, options = {}) {
 }
 
 /** 解析一个 SSE 事件块；只有 data 或 event 的块才算事件（纯注释/心跳返回 null）。 */
-function parseSseBlock(block) {
+function parseSseBlock(block, e2eeSession = null) {
   const lines = String(block ?? '').split(/\r?\n/)
   let id = null
   let event = 'message'
@@ -631,5 +825,14 @@ function parseSseBlock(block) {
     payload = null
   }
   if (!payload || typeof payload !== 'object') return null
+  if (e2eeSession && payload.e2ee === E2EE_PROTOCOL) {
+    try {
+      payload = e2eeSession.openJson(payload, 'GET', '/events')
+    } catch (error) {
+      // 单帧解密失败不能拖垮整条流：丢掉这一帧，任务终态仍以 /job 为准。
+      log.debug('SSE 帧解密失败（丢弃）', String(error?.message ?? error).slice(0, 120))
+      return null
+    }
+  }
   return { id, event, data: payload }
 }

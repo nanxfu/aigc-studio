@@ -18,11 +18,14 @@ const KIND_LABELS = {
 export function PipelineProposalCard({ pipeline, disabled = false, locale = 'zh', onConfirm = null }) {
   const steps = Array.isArray(pipeline?.steps) ? pipeline.steps : []
   const stepsKey = steps.map((step) => `${step.id}:${step.enabled !== false ? '1' : '0'}`).join('|')
+  const stepsRef = React.useRef(steps)
+  stepsRef.current = steps
   const [checkedMap, setCheckedMap] = React.useState(() =>
     Object.fromEntries(steps.map((step) => [step.id, step.enabled !== false])),
   )
   React.useEffect(() => {
-    setCheckedMap(Object.fromEntries(steps.map((step) => [step.id, step.enabled !== false])))
+    void stepsKey
+    setCheckedMap(Object.fromEntries(stepsRef.current.map((step) => [step.id, step.enabled !== false])))
   }, [stepsKey])
   const en = locale === 'en'
   const confirmed = Boolean(pipeline?.confirmed)

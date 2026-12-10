@@ -11,7 +11,6 @@
  * 无 WebGPU 或着色器不可用时返回 `null`，调用方无缝回退 `depthFxWebGL.js` / `depthFx.js`。
  */
 
-import { normalPixelsFromDepth } from './depthFx.js'
 import { renderBufferKey } from './renderBufferKey.js'
 import { colorTuple, createWebGpuContext, writeRgbaTexture } from './webgpuContext.js'
 

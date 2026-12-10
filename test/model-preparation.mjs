@@ -15,7 +15,6 @@ import { createCheckRunner } from './helpers/check.mjs'
 
 const { check, summary } = createCheckRunner()
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
-const tick = () => new Promise(done => setImmediate(done))
 async function until(predicate) {
   for (let n = 0; n < 300; n++) { if (await predicate()) return; await new Promise(done => setTimeout(done, 5)) }
   throw new Error('test condition did not settle')

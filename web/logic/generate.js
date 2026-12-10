@@ -100,7 +100,7 @@ export function buildGenerateBody(form, options = {}) {
   }
   const presetId = input.presetId || options.defaultPreset || ''
   if (presetId) body.presetId = presetId
-  const variantInput = overrides && Object.prototype.hasOwnProperty.call(overrides, 'variantId')
+  const variantInput = overrides && Object.hasOwn(overrides, 'variantId')
     ? overrides.variantId
     : input.variantId
   const variantId = typeof variantInput === 'string' ? variantInput.trim() : ''
@@ -177,7 +177,7 @@ export function buildGenerateBody(form, options = {}) {
   // 模型原生参考图（Phase C2）：槽位非空时只提交路径数组，与单图 `reference` 互斥。
   // 覆盖项（重试 / 变体）里的 references 优先，其次才是表单槽位；空槽不写字段，
   // 请求体与纯文生图逐字一致。
-  const hasOverride = (key) => overrides !== null && Object.prototype.hasOwnProperty.call(overrides, key)
+  const hasOverride = (key) => overrides !== null && Object.hasOwn(overrides, key)
   const control = controlBodyOf(hasOverride('control') ? overrides.control : input.control)
   if (control) body.control = control
   const references = control ? [] : referencePathsOf(hasOverride('references') ? overrides.references : input.references)
@@ -211,7 +211,7 @@ export function buildGenerateBody(form, options = {}) {
     hasOverride('hiresFix') ? overrides.hiresFix : input.hiresFix,
   )
   if (hiresFix && input.mediaType !== 'video') body.hiresFix = hiresFix
-  const hasLoraOverride = overrides !== null && Object.prototype.hasOwnProperty.call(overrides, 'lora')
+  const hasLoraOverride = overrides !== null && Object.hasOwn(overrides, 'lora')
   if (options.loraActive !== false) {
     const loraSource = hasLoraOverride ? overrides.lora : input.styleLora
     const loraNorm = normalizeLoraSpec(loraSource)
@@ -979,7 +979,7 @@ export function iteratePatch(entry, form, presets, items) {
     patch.references = []
   }
   if (Object.keys(patch).length > 0) {
-    if (!Object.prototype.hasOwnProperty.call(patch, 'seed')) patch.seed = ''
+    if (!Object.hasOwn(patch, 'seed')) patch.seed = ''
   }
   return patch
 }

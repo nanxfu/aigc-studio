@@ -77,12 +77,18 @@ def capabilities_payload(
     worker_profile="runtime",
     mesh3d=None,
     video=None,
+    zero_disk: bool | None = None,
+    artifact_max_mb: int | None = None,
+    e2ee: str | None = None,
 ) -> dict:
     """按实际注册的 loader 生成能力位；未注册的能力不虚标。"""
     payload = {
         "result_modes": list(result_modes),
         "events": True,
         "artifact_range": True,
+        # 阅后即焚：真实实现是内存池，DELETE 一定能释放；磁盘后端也能删文件，
+        # 所以两者都是 True，这个位表达的是「协议支持」而不是「当前用的哪条路径」。
+        "artifact_delete": True,
         "tools": list(tools),
         "loaders": list(loaders),
         "reference": bool(reference_loaders),
@@ -94,6 +100,18 @@ def capabilities_payload(
         "style_lora": True,
         "maintained_plans": True,
     }
+    if zero_disk is None or artifact_max_mb is None:
+        from worker.jobs.artifacts import artifact_backend, artifact_max_bytes
+
+        if zero_disk is None:
+            zero_disk = artifact_backend() == "memory"
+        if artifact_max_mb is None:
+            artifact_max_mb = artifact_max_bytes() // MIB
+    payload["zero_disk"] = bool(zero_disk)
+    payload["artifact_max_mb"] = int(artifact_max_mb)
+    # 只有真正启用了密码学后端才声明；Host 据此决定是否走握手。缺失 = 明文协议。
+    if e2ee:
+        payload["e2ee"] = str(e2ee)
     payload["worker_profile"] = str(worker_profile or "runtime")
     payload["mesh3d"] = (
         mesh3d

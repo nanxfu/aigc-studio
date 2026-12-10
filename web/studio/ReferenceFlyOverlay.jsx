@@ -89,15 +89,22 @@ function buildParabolicKeyframes(fromRect, toRect) {
 
 export function ReferenceFlyOverlay({ fly, onDone }) {
   const ghostRef = React.useRef(null)
+  const flyRef = React.useRef(fly)
+  flyRef.current = fly
+  const onDoneRef = React.useRef(onDone)
+  onDoneRef.current = onDone
+  const flyId = fly?.id
 
   React.useLayoutEffect(() => {
-    if (!fly || !fly.path || !fly.fromRect) return undefined
-    const finish = typeof onDone === 'function' ? onDone : () => {}
+    void flyId
+    const currentFly = flyRef.current
+    if (!currentFly || !currentFly.path || !currentFly.fromRect) return undefined
+    const finish = typeof onDoneRef.current === 'function' ? onDoneRef.current : () => {}
     if (!canAnimatePresence() || typeof document === 'undefined') {
       finish()
       return undefined
     }
-    const target = findReferenceCell(fly.path)
+    const target = findReferenceCell(currentFly.path)
     const ghost = ghostRef.current
     if (!target || !ghost || typeof target.getBoundingClientRect !== 'function') {
       finish()
@@ -109,7 +116,7 @@ export function ReferenceFlyOverlay({ fly, onDone }) {
       } catch {}
     }
     const toRect = target.getBoundingClientRect()
-    const fromRect = fly.fromRect
+    const fromRect = currentFly.fromRect
     if (!toRect || toRect.width <= 0 || toRect.height <= 0 || fromRect.width <= 0 || fromRect.height <= 0) {
       finish()
       return undefined
@@ -149,7 +156,7 @@ export function ReferenceFlyOverlay({ fly, onDone }) {
         anim.cancel()
       } catch {}
     }
-  }, [fly && fly.id])
+  }, [flyId])
 
   if (!fly || !fly.url || !fly.fromRect || !canAnimatePresence()) return null
 

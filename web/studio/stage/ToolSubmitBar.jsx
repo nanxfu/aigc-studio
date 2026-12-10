@@ -16,7 +16,6 @@
  *     └─ .ofs-tool-actions   → 主按钮 .ofs-tool-submit / 退出 .ofs-tool-exit
  */
 
-import React from 'react'
 
 import { LIMITS } from '../../../shared/contract.js'
 

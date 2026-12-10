@@ -59,6 +59,9 @@ export function LogsDrawer(props) {
 
   // 切换视图或新日志到达后滚到底部（只操作真实 DOM，测试替身里 ref 为空）。
   React.useEffect(() => {
+    void view
+    void remoteLines.length
+    void hostLines.length
     const node = bodyRef.current
     if (!node) return
     node.scrollTop = node.scrollHeight

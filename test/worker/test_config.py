@@ -34,6 +34,16 @@ class BuildConfigTest(DaemonUnitTest):
         self.assertEqual(d._build_config({"worker_profile": "video-runtime"}).worker_profile, "video-runtime")
         self.assertEqual(d._build_config({"worker_profile": "unknown"}).worker_profile, "runtime")
 
+    def test_tunnel_mode_is_allowlisted_and_defaults_to_cloudflare(self) -> None:
+        """tunnel_mode 只认 none/cloudflare；非法值回退 cloudflare（改动前的行为）。"""
+        self.assertEqual(d.DaemonConfig().tunnel_mode, "cloudflare")
+        self.assertEqual(d._build_config({"tunnel_mode": "none"}).tunnel_mode, "none")
+        self.assertEqual(d._build_config({"tunnel_mode": "NONE"}).tunnel_mode, "none")
+        self.assertEqual(d._build_config({"tunnel_mode": "cloudflare"}).tunnel_mode, "cloudflare")
+        self.assertEqual(d._build_config({"tunnel_mode": "tunnel"}).tunnel_mode, "cloudflare")
+        self.assertEqual(d._build_config({"tunnel_mode": 42}).tunnel_mode, "cloudflare")
+        self.assertIn("tunnel_mode", d._KNOWN_CONFIG_KEYS)
+
     def test_set_embedded_config_is_the_injection_hook(self) -> None:
         """启动器通过函数注入配置：搬家后仍指向真正的实现，不能变成只改模块属性。"""
         with mock.patch.object(d, "EMBEDDED_CONFIG_B64", ""):

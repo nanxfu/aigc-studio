@@ -887,7 +887,6 @@ async function main() {
     const rgbaInspections = {}
     let alphaPngs = 0
     for (const step of [b1, b2, b3]) {
-      const inspector = report.steps[step.step]
       rgbaInspections[step.step] = {
         path: step.png.path,
         mode: step.pngMode,
@@ -1070,7 +1069,7 @@ async function runOfflineCheck({ zPreset, qPreset, creds }) {
   let credMeta = null
   try {
     credMeta = JSON.parse(await readFile(creds.path, 'utf8'))
-  } catch (error) {
+  } catch {
     credMeta = null
   }
   check(

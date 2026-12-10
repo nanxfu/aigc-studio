@@ -118,6 +118,6 @@ export function shellText(lang, key, vars = null) {
   const template = SHELL_DICT[resolved]?.[key] ?? SHELL_DICT.zh[key] ?? key
   if (!vars || typeof vars !== 'object') return template
   return template.replace(/\{([a-zA-Z0-9_]+)\}/g, (_match, name) =>
-    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : '',
+    Object.hasOwn(vars, name) ? String(vars[name]) : '',
   )
 }

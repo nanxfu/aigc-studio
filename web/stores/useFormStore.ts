@@ -112,6 +112,10 @@ export interface FormDraftEntry {
   editing?: boolean
   changed?: { prompt: boolean; params: boolean }
   lastTouchedAt?: number
+  /** 新画布提交中的任务 id：只有与在途任务严格一致时才允许结算该草稿槽。 */
+  pendingJobId?: string
+  /** 提交时的创作内容快照，用于判断用户是否已在生成期间改写新草稿。 */
+  pendingSnapshot?: string
 }
 
 export interface FormSessionSlice {
@@ -120,7 +124,6 @@ export interface FormSessionSlice {
   origin: FormOrigin | null
   workFormDrafts: Record<string, FormDraftEntry>
   blankDraft: FormDraftEntry | null
-  previousBlankDrafts: FormDraftEntry[]
 }
 
 export interface FormStoreState extends FormSessionSlice {
@@ -200,7 +203,6 @@ export const useFormStore = create<FormStoreState>((set, get) => ({
   origin: null,
   workFormDrafts: {},
   blankDraft: null,
-  previousBlankDrafts: [],
   ratioId: '1:1',
   mesh3dCutoutPreview: null,
   setMesh3dCutoutPreview: (mesh3dCutoutPreview) => set({ mesh3dCutoutPreview }),
@@ -212,9 +214,6 @@ export const useFormStore = create<FormStoreState>((set, get) => ({
       origin: slice.origin ?? null,
       workFormDrafts: slice.workFormDrafts ?? {},
       blankDraft: slice.blankDraft ?? null,
-      previousBlankDrafts: Array.isArray(slice.previousBlankDrafts)
-        ? slice.previousBlankDrafts
-        : [],
     }),
 
   commitSession: (patch) =>
@@ -241,13 +240,6 @@ export const useFormStore = create<FormStoreState>((set, get) => ({
         next.blankDraft = patch.blankDraft
         changed = true
       }
-      if (
-        patch.previousBlankDrafts !== undefined &&
-        patch.previousBlankDrafts !== state.previousBlankDrafts
-      ) {
-        next.previousBlankDrafts = patch.previousBlankDrafts
-        changed = true
-      }
       return changed ? next : state
     }),
 
@@ -269,7 +261,6 @@ export const useFormStore = create<FormStoreState>((set, get) => ({
       origin: state.origin,
       workFormDrafts: state.workFormDrafts,
       blankDraft: state.blankDraft,
-      previousBlankDrafts: state.previousBlankDrafts,
     }
   },
 
@@ -356,7 +347,6 @@ export const useFormStore = create<FormStoreState>((set, get) => ({
       origin: null,
       workFormDrafts: {},
       blankDraft: null,
-      previousBlankDrafts: [],
       ratioId: '1:1',
       mesh3dCutoutPreview: null,
     }),

@@ -9,7 +9,7 @@ import { accessToken, readCredentials, writeCredentials, readAuthSummary, exchan
   isColabAuthError, KernelSocket, credentialAccount } from '../server/colab/client.js'
 import { colabRequest } from '../server/colab/client.js'
 import { createColabLogin } from '../server/colab/oauth.js'
-import { ColabProvider } from '../server/colab/provider.js'
+import { ColabProvider, colabTunnelMode } from '../server/colab/provider.js'
 import { rememberAssignment, recordedAssignments, forgetAssignment } from '../server/colab/assignments.js'
 import { SessionManager } from '../server/session.js'
 import { readSessionRecord } from '../server/session/persistence.js'
@@ -360,6 +360,87 @@ try {
     assert.equal((await provider.keepAlive({}, handle)).ok, true)
     assert.equal(handle.kernelId, 'restored-kernel')
     provider.sessions.get(handle.assignmentEndpoint).socket.close()
+  })
+
+  await check('colab_local 开关：只有显式 cloudflare 才回退', async () => {
+    assert.equal(colabTunnelMode({}), 'none')
+    assert.equal(colabTunnelMode({ AIGC_STUDIO_COLAB_TUNNEL: '' }), 'none')
+    assert.equal(colabTunnelMode({ AIGC_STUDIO_COLAB_TUNNEL: 'cloudflare' }), 'cloudflare')
+    assert.equal(colabTunnelMode({ AIGC_STUDIO_COLAB_TUNNEL: ' CLOUDFLARE ' }), 'cloudflare')
+    // 非法值不回退：一次笔误不能把 cloudflared 下载放回冷启动路径。
+    assert.equal(colabTunnelMode({ AIGC_STUDIO_COLAB_TUNNEL: 'none' }), 'none')
+    assert.equal(colabTunnelMode({ AIGC_STUDIO_COLAB_TUNNEL: 'colab_local' }), 'none')
+    assert.equal(colabTunnelMode({ AIGC_STUDIO_COLAB_TUNNEL: 'cloudflar' }), 'none')
+  })
+
+  await check('pollEndpoint：colab_local 建桥幂等且把 endpointUrl 指向本机回环', async () => {
+    await writeCredentials(freshCredentials())
+    // 桥会真开一条 Kernel WS：注入一个立即 open、能回 bridge_ready 的假实现。
+    class BridgeSocket extends EventTarget {
+      constructor() {
+        super()
+        this.readyState = 0
+        queueMicrotask(() => {
+          this.readyState = 1
+          this.dispatchEvent(new Event('open'))
+        })
+      }
+      send(raw) {
+        const message = JSON.parse(raw)
+        const emit = (payload) => {
+          const event = new Event('message')
+          event.data = JSON.stringify(payload)
+          queueMicrotask(() => this.dispatchEvent(event))
+        }
+        if (message.header?.msg_type === 'comm_open') {
+          emit({
+            header: { msg_type: 'comm_msg' },
+            content: { comm_id: message.content.comm_id, data: { op: 'bridge_ready' } },
+          })
+          return
+        }
+        if (message.header?.msg_type === 'execute_request') {
+          emit({
+            header: { msg_type: 'status' },
+            parent_header: { msg_id: message.header.msg_id },
+            content: { execution_state: 'idle' },
+          })
+        }
+      }
+      close() { this.readyState = 3; this.dispatchEvent(new Event('close')) }
+    }
+    globalThis.WebSocket = BridgeSocket
+    const provider = new ColabProvider({ ctx, log })
+    const handle = {
+      assignmentEndpoint: 'bridge-vm',
+      proxyUrl: 'https://8080-bridge-vm.prod.r.colab.dev',
+      proxyToken: 'proxy',
+      proxyTokenExpiresAt: Date.now() + 3600000,
+      // teardown 的 #assertAccount 会核对创建实例时的账号。
+      accountId: credentialAccount(await readCredentials()),
+    }
+    provider.lastBeatAt = Date.now()
+    globalThis.fetch = async (url) => {
+      const address = String(url)
+      // Contents 读取 ready 文件
+      if (address.includes('/api/contents/')) {
+        return json({ format: 'text', content: JSON.stringify({ type: 'ready', endpoint: 'http://127.0.0.1:41234', provider: 'colab_local', port: 41234 }) })
+      }
+      // 桥的独立 Kernel：建一次、连一次
+      if (address.includes('/api/kernels')) return json({ id: 'bridge-kernel' })
+      // unassign 是 GET(取 XSRF) + POST(执行) 两步，两步都返回 token 即可
+      if (address.includes('/tun/m/unassign')) return json({ token: 'xsrf' })
+      throw new Error(`unexpected call: ${address}`)
+    }
+    const first = await provider.pollEndpoint({}, handle)
+    assert.equal(first.channel, 'colab_local')
+    assert.match(first.endpointUrl, /^http:\/\/127\.0\.0\.1:\d+$/)
+    // 第二拍必须复用同一个桥（不再建 Kernel / 不再监听新端口）
+    const again = await provider.pollEndpoint({}, handle)
+    assert.equal(again.endpointUrl, first.endpointUrl)
+    const result = await provider.teardown(null, handle)
+    assert.equal(result.ok, true)
+    assert.equal(provider.sessions.has('bridge-vm'), false)
   })
   summary()
 } finally {

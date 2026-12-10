@@ -7,7 +7,6 @@
  * - 点击一律只填入对话草稿并聚焦输入框，不越过用户直接改表单。
  */
 
-import React from 'react'
 
 import { INSPIRE_KEYS } from '../../constants.js'
 import { Icon } from '../icons.jsx'

@@ -343,7 +343,7 @@ await check('private-worker provider：provision / checkAlive / readLogs / teard
     assert.equal(handle.protocolVersion, PROTOCOL_VERSION)
     assert.equal(handle.workerId, `127.0.0.1:${new URL(worker.endpoint).port}`)
     assert.equal(token, TOKEN)
-    assert.equal(Object.prototype.hasOwnProperty.call(handle, 'token'), false, 'handle 不能带 Token')
+    assert.equal(Object.hasOwn(handle, 'token'), false, 'handle 不能带 Token')
 
     assert.deepEqual(await provider.checkAlive(run, handle), { alive: true, status: 'ready' })
     assert.equal(await provider.readLogs(run, handle), '[boot] ready\n[job] done')

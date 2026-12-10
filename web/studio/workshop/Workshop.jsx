@@ -36,7 +36,6 @@ import { rootOfItem } from '../../logic/lineage.js'
 import { runLocalCutout } from '../../logic/localCutout.js'
 import { runLocalDepth } from '../../logic/localDepth.js'
 import { applyPhysicalRelight } from '../../logic/relight.js'
-import { renderPhysicalRelightWebGL } from '../../logic/relightWebGL.js'
 import { renderPhysicalRelightWebGPU } from '../../logic/relightWebGPU.js'
 import { jobCountText, jobStatusText } from '../../logic/status.js'
 import {
@@ -48,7 +47,6 @@ import { Icon } from '../icons.jsx'
 import { useSlidingThumb } from '../hooks/useSlidingThumb.js'
 import { parallaxPose, spatialPreviewIsActive } from './spatialPreview.js'
 import { WorkshopParams, readGuideOpen, writeGuideOpen } from './WorkshopParams.jsx'
-import { WorkshopStage } from './WorkshopStage.jsx'
 import { WorkshopSpatialPreview } from './WorkshopSpatialPreview.jsx'
 import { WorkshopWorksCard } from './WorkshopWorksCard.jsx'
 import {
@@ -75,7 +73,6 @@ import {
   sliceSpriteFramesSafe,
   snapPixelArtSafe,
   svgToDataUrl,
-  workshopVisionPixels,
 } from './pixels.js'
 import { useWorkshopPixels } from './useWorkshopPixels.js'
 import { useWorkshopPerception, resolveInitialTool } from './useWorkshopPerception.js'
@@ -118,6 +115,7 @@ function ToolCluster(props) {
   const clusterRef = React.useRef(null)
   useSlidingThumb(clusterRef, activeTool)
   React.useLayoutEffect(() => {
+    void activeTool
     const clusterElement = clusterRef.current
     const strip = clusterElement?.parentElement
     const active = clusterElement?.querySelector?.('[aria-pressed="true"]')
@@ -258,10 +256,11 @@ export function Workshop(props) {
     : ''
 
   // 最近作品：作品库里的图片作品（视频不进工坊）优先，本地上传/新保存追加在最前。
+  const libraryGallery = library?.gallery
   const galleryWorks = React.useMemo(() => {
-    const gallery = Array.isArray(library && library.gallery) ? library.gallery : []
+    const gallery = Array.isArray(libraryGallery) ? libraryGallery : []
     return gallery.filter((entry) => entry && entry.image && !['video', 'mesh3d'].includes(entry.image.mediaType))
-  }, [library && library.gallery])
+  }, [libraryGallery])
   const [uploadedWorks, setUploadedWorks] = React.useState([])
   const [savedWorks, setSavedWorks] = React.useState([])
   const works = React.useMemo(() => {
@@ -442,13 +441,15 @@ export function Workshop(props) {
   // Settings can send a new tool request while this workshop is already mounted.
   // Keep the current work and parameters, applying only the requested tool/path.
   const lastLaunchRequestRef = React.useRef(props.launchRequest)
+  const setDepthPreferenceRef = React.useRef(setDepthPreference)
+  setDepthPreferenceRef.current = setDepthPreference
   React.useEffect(() => {
     if (lastLaunchRequestRef.current === props.launchRequest) return
     lastLaunchRequestRef.current = props.launchRequest
     if (!props.launchRequest || !pinnedInitialTool) return
     dispatch({ type: 'SELECT_TOOL', tool: pinnedInitialTool })
     if (['speed', 'quality'].includes(props.initialCutoutTier)) setCutoutTierState(props.initialCutoutTier)
-    if (['edge', 'local', 'cloud'].includes(props.initialDepthExecution)) setDepthPreference(props.initialDepthExecution)
+    if (['edge', 'local', 'cloud'].includes(props.initialDepthExecution)) setDepthPreferenceRef.current(props.initialDepthExecution)
   }, [props.launchRequest, pinnedInitialTool, props.initialCutoutTier, props.initialDepthExecution])
 
   const [guideOpen, setGuideOpen] = React.useState(readGuideOpen)
@@ -471,7 +472,9 @@ export function Workshop(props) {
   const selectedUrl = selected && selected.image ? (selected.image.url || '') : ''
   const sourceUrl = activeWork && activeWork.image ? (activeWork.image.url || '') : ''
   const sourcePath = activeWork && activeWork.image ? (activeWork.image.path || '') : ''
-  React.useEffect(() => { actions?.setWorkshopFocus?.(sourcePath) }, [sourcePath])
+  const setWorkshopFocusRef = React.useRef(actions?.setWorkshopFocus)
+  setWorkshopFocusRef.current = actions?.setWorkshopFocus
+  React.useEffect(() => { setWorkshopFocusRef.current?.(sourcePath) }, [sourcePath])
   const selectedKey = selectionKeyOf(activeWork, workspaceKey)
 
   const lastInitialPathRef = React.useRef(initialPath)
@@ -530,18 +533,23 @@ export function Workshop(props) {
   }, [initialPath, initialEntry, pinnedInitialTool])
 
   React.useEffect(() => {
+    void sourceUrl
+    void selectedKey
     setFetchedSvg('')
   }, [sourceUrl, selectedKey])
 
   // ── 深度 / PBR 通道读取（M4.2e）────────────────────────────────
 
-  const lastDepthFxPosePathRef = React.useRef(selected?.image?.path || '')
+  const selectedImagePath = selected?.image?.path || ''
+  const selectedWorkshopTool = selected?.item?.workshopTool
+  const selectedWorkshopParams = selected?.item?.workshopParams
+  const lastDepthFxPosePathRef = React.useRef(selectedImagePath)
   React.useEffect(() => {
-    const saved = selected?.item?.workshopParams
-    const path = selected?.image?.path || ''
+    const saved = selectedWorkshopParams
+    const path = selectedImagePath
     const selectionChanged = lastDepthFxPosePathRef.current !== path
     lastDepthFxPosePathRef.current = path
-    const hasFixedParallax = selected?.item?.workshopTool === 'depth-fx'
+    const hasFixedParallax = selectedWorkshopTool === 'depth-fx'
       && saved?.mode === 'parallax'
       && saved?.cameraState === 'fixed'
     if (hasFixedParallax) {
@@ -552,9 +560,10 @@ export function Workshop(props) {
         depthFx: { ...previous.depthFx, shiftX: 0, shiftY: 0, cameraState: 'orbit' },
       }))
     }
-  }, [selected?.image?.path, selected?.item?.workshopTool, selected?.item?.workshopParams])
+  }, [selectedImagePath, selectedWorkshopTool, selectedWorkshopParams])
 
   React.useEffect(() => {
+    void selected?.image?.path
     if (selected?.item?.workshopTool !== 'relight' || !selected?.item?.workshopParams) return
     const saved = selected.item.workshopParams
     setParams((previous) => ({ ...previous, relight: {
@@ -635,10 +644,10 @@ export function Workshop(props) {
   const opSubmittedRef = React.useRef(false)
   const pendingOutputJobIdRef = React.useRef('')
   const pendingDepthJobIdRef = React.useRef('')
-  const depthDragRef = React.useRef(null)
   const spatialDragRef = React.useRef(null)
 
   React.useEffect(() => {
+    void runningJobKey
     const job = focusedJob
     if (!job || !opSubmittedRef.current) return
     if (!['remove-bg', 'pbr', 'depth', 'relight'].includes(job.tool)) return
@@ -675,7 +684,7 @@ export function Workshop(props) {
       dispatch({ type: 'SET_OP_DONE', opDone: false })
       dispatch({ type: 'SET_STATUS', status: job.tool === 'depth' ? t('studio.workshop.depth.canceled') : '' })
     }
-  }, [runningJobKey, focusedJob, t, ui])
+  }, [runningJobKey, focusedJob, t, ui, depthJobContextRef, setDepthJobId, setDepthBusy])
 
   React.useEffect(() => {
     const jobId = pendingOutputJobIdRef.current
@@ -732,19 +741,21 @@ export function Workshop(props) {
     return { type: 'empty' }
   }, [channel, channelList, resultSvg, result, savedResult, activeWork, tool, livePixelPreview, liveTilePreview, params.tile.blend, sourceUrl, selectedUrl, sourcePixels, showDepthPreview, depthPreviewUrl])
 
+  const previewType = preview?.type
+  const previewUrl = preview?.url
   React.useEffect(() => {
     if (resultSvg) {
       setFetchedSvg('')
       return undefined
     }
-    if (!preview || preview.type !== 'svg' || !preview.url) {
+    if (previewType !== 'svg' || !previewUrl) {
       setFetchedSvg('')
       return undefined
     }
-    if (preview.url.startsWith('data:image/svg+xml')) {
-      const comma = preview.url.indexOf(',')
+    if (previewUrl.startsWith('data:image/svg+xml')) {
+      const comma = previewUrl.indexOf(',')
       try {
-        setFetchedSvg(comma >= 0 ? decodeURIComponent(preview.url.slice(comma + 1)) : '')
+        setFetchedSvg(comma >= 0 ? decodeURIComponent(previewUrl.slice(comma + 1)) : '')
       } catch {
         setFetchedSvg('')
       }
@@ -752,7 +763,7 @@ export function Workshop(props) {
     }
     if (typeof fetch !== 'function') return undefined
     let alive = true
-    resourceFetch(preview.url)
+    resourceFetch(previewUrl)
       .then((res) => (res.ok ? res.text() : ''))
       .then((raw) => {
         if (alive && raw) setFetchedSvg(raw)
@@ -761,7 +772,7 @@ export function Workshop(props) {
     return () => {
       alive = false
     }
-  }, [resultSvg, preview && preview.type, preview && preview.url])
+  }, [resultSvg, previewType, previewUrl])
 
   const previewRatio = selected && selected.image && selected.image.width > 0 && selected.image.height > 0
     ? selected.image.width / selected.image.height
@@ -1649,6 +1660,7 @@ export function Workshop(props) {
       return
     }
     if (!actions || typeof actions.useDepthAsControl !== 'function') return
+    // biome-ignore lint/correctness/useHookAtTopLevel: action handler, not a React hook
     actions.useDepthAsControl({
       depth: depthState.depth,
       name: workNameOf(activeWork && activeWork.image),

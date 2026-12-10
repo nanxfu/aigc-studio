@@ -15,8 +15,9 @@ import { redactLogText } from '../server/redact.js'
 const MAX_RECENT_TRACE_LINES = 120
 const MAX_LOG_FILE_BYTES = 5 * 1024 * 1024
 
-/** 无害的高频渲染噪声（Chrome ResizeObserver 规范副产物，避免刷爆 electron.log）。 */
-const RENDERER_NOISE_RE = /ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/i
+/** 无害的高频/底层渲染噪声（ResizeObserver 规范副产物、ORT WebGPU 常规 EP 分配提示，避免刷爆或误报为 ERROR）。 */
+const RENDERER_NOISE_RE =
+  /ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)|\[W:onnxruntime:[^\]]*VerifyEachNodeIsAssignedToAnEp\]/i
 
 /** 掩掉日志或路径里的本机用户名目录，避免诊断包暴露系统账号名。 */
 const WIN_USER_HOME_RE = /[A-Za-z]:\\Users\\[^\\\s"'<>:]+/g

@@ -24,8 +24,6 @@ import { createCheckRunner } from './helpers/check.mjs'
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const SERVER = join(ROOT, 'mcp', 'server.mjs')
 const TOKEN = 'mcp-test-token'
-const PNG_B64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 
 const { check, results } = createCheckRunner()
 

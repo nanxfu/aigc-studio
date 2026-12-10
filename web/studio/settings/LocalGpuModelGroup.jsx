@@ -47,8 +47,9 @@ export function LocalGpuModelGroup({
       : ''
   const needsAttention = Boolean(attentionKey)
   React.useEffect(() => {
+    void attentionKey
     if (needsAttention) setOpen(true)
-  }, [attentionKey])
+  }, [attentionKey, needsAttention])
 
   const ready = items.filter(isDownloaded)
   const minNeeded = Math.min(...items.map((item) => localGpuNeededBytesOf(item, localGpu)))

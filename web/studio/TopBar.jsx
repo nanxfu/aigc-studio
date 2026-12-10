@@ -37,12 +37,17 @@ export function TopBar(props) {
   const creationMode = formDomain?.creationMode || (fields.mediaType === 'video' ? 'video' : 'image')
   // 顶栏跨创作/作品库常驻，保持下载轮询与队列入口不随模型卡卸载而消失。
   const gpuSetup = useLocalGpuSetup({ onReady: compute.refreshState })
-  React.useEffect(() => { void gpuSetup.refresh() }, [])
+  const refreshGpuSetup = gpuSetup.refresh
+  React.useEffect(() => { void refreshGpuSetup() }, [refreshGpuSetup])
   const preparingJob = (compute.queueJobs || []).find(job => job.stageCode === 'preparing-model')
   const preparingKey = preparingJob ? `${preparingJob.presetId}::${preparingJob.variantId || ''}` : ''
+  const preparingPhase = preparingJob?.modelPreparation?.phase
+  const gpuSetupPhase = gpuSetup.setup?.phase
   React.useEffect(() => {
-    if (preparingKey) void gpuSetup.refresh()
-  }, [preparingKey, preparingJob?.modelPreparation?.phase, gpuSetup.setup?.phase])
+    void preparingPhase
+    void gpuSetupPhase
+    if (preparingKey) void refreshGpuSetup()
+  }, [preparingKey, preparingPhase, gpuSetupPhase, refreshGpuSetup])
   const hasDownload = Boolean(gpuSetup.setup && (gpuSetup.cancelling || ['probing', 'checking', 'downloading', 'saving', 'error'].includes(gpuSetup.setup.phase)))
   const taskOwnsDownload = preparingJob && gpuSetup.setup?.presetId === localGpuModelKeyOf(preparingJob.presetId, preparingJob.variantId || '')
   const downloadActiveCount = hasDownload && !taskOwnsDownload && gpuSetup.setup.phase !== 'error' ? 1 : 0
@@ -147,7 +152,7 @@ export function TopBar(props) {
     setModelOpen(true)
     setOpen(false)
     setQueueOpen(false)
-  }, [ui?.modelPickerRequest])
+  }, [ui?.modelPickerRequest, setQueueOpen])
   const pendingJobs = Array.isArray(compute.pendingJobs) ? compute.pendingJobs : []
   const retainedJobs = Array.isArray(compute.retainedJobs) ? compute.retainedJobs : []
   const queueJobs = Array.isArray(compute.queueJobs) ? compute.queueJobs : pendingJobs
@@ -201,7 +206,7 @@ export function TopBar(props) {
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('pointerdown', onDown)
     }
-  }, [open, queueOpen])
+  }, [open, queueOpen, setQueueOpen])
 
   // ── 当前工作区（独立客户端 Phase 1 新增）────────────────────────────
   // 首选 /state 下发的 workspace:{current,recent,switchable}；字段未就绪（旧服务端 /

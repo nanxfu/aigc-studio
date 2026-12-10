@@ -18,6 +18,7 @@ export function SpritePlayer({ t, frames, sourceUrl, sourceWidth, sourceHeight, 
   const frameKey = frames.map(item => `${item.x},${item.y},${item.w},${item.h}`).join('|')
 
   React.useEffect(() => {
+    void frameKey
     indexRef.current = 0
     setIndex(0)
   }, [frameKey])
@@ -50,6 +51,7 @@ export function SpritePlayer({ t, frames, sourceUrl, sourceWidth, sourceHeight, 
 
   // Reveal only inside the frame strip; playback must never scroll the whole page.
   React.useEffect(() => {
+    void current
     const strip = stripRef.current
     const active = strip?.querySelector('[aria-pressed="true"]')
     if (!active || hidden) return

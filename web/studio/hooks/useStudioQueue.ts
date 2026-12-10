@@ -182,6 +182,7 @@ export function useStudioQueue({ state, control, imageTool, library, ui }: UseSt
     library.selected?.image && typeof library.selected.image.path === 'string' ? library.selected.image.path : ''
 
   React.useEffect(() => {
+    void retainedQueueSignature
     if (ui.view !== 'studio' || ui.queueOpen) return
     const selected = {
       item: selectedQueueJobId ? { jobId: selectedQueueJobId } : null,

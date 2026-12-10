@@ -284,7 +284,7 @@ export function workDraftSummary(draft) {
     }
   }
   const changed = source.changed && typeof source.changed === 'object' ? source.changed : {}
-  const hasFlag = (key) => Object.prototype.hasOwnProperty.call(changed, key)
+  const hasFlag = (key) => Object.hasOwn(changed, key)
   const flags = {
     mask: hasFlag('mask') ? changed.mask === true : Boolean(mask && textOf(mask.data)),
     prompt: hasFlag('prompt') ? changed.prompt === true : false,

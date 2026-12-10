@@ -20,7 +20,7 @@ const KNOWN_FIELDS = ['advancedOpen']
 
 /** 请求体出现过的字段名（只记名字，不记值）。 */
 function fieldNamesOf(body) {
-  return KNOWN_FIELDS.filter((name) => Object.prototype.hasOwnProperty.call(body, name)).join(',')
+  return KNOWN_FIELDS.filter((name) => Object.hasOwn(body, name)).join(',')
 }
 
 /**

@@ -19,7 +19,14 @@ from support import DaemonUnitTest, ROOT, d, worker_app
 class AppLifecycleBoundaryTest(DaemonUnitTest):
     """切片⑥：启动顺序 / 信号 / 看门狗搬进 worker/app.py，daemon 只做装配。"""
 
-    def _make_app(self, *, auth_missing: bool = False, http_error: Exception | None = None):
+    def _make_app(
+        self,
+        *,
+        auth_missing: bool = False,
+        http_error: Exception | None = None,
+        tunnel_mode: str = "cloudflare",
+        bound_port: int | None = None,
+    ):
         events: list[str] = []
         boot = types.SimpleNamespace(
             stop_event=threading.Event(),
@@ -30,18 +37,32 @@ class AppLifecycleBoundaryTest(DaemonUnitTest):
             tunnel_state="",
             http_server=None,
         )
-        # 预置停止信号：启动步骤照跑，主循环第一轮就退出（不真起隧道与运行时线程）。
-        boot.stop_event.set()
+        # 主循环用 wait() 的返回值控制轮数：默认第一轮就退出（不真起隧道与运行时线程）；
+        # 需要观察 ready 发布的用例让第一轮正常跑完，第二轮退出。
+        rounds = {"left": 1 if bound_port is not None else 0}
+
+        def wait(timeout=None):
+            if rounds["left"] <= 0:
+                boot.stop_event.set()
+                return True
+            rounds["left"] -= 1
+            return False
+
+        boot.stop_event.wait = wait
         state = types.SimpleNamespace(started_at=0.0, last_active=0.0, phase="booting", jobs_done=0)
 
-        def fake_http(port: int) -> None:
+        def fake_http(port: int):
             events.append(f"http:{port}")
             if http_error is not None:
                 raise http_error
+            if bound_port is None:
+                return None
+            return types.SimpleNamespace(server_address=("127.0.0.1", bound_port))
 
         app = worker_app.DaemonApp(
             config=types.SimpleNamespace(
-                port=7860, idle_timeout_sec=1800, claim_timeout_sec=600, preload=None
+                port=7860, idle_timeout_sec=1800, claim_timeout_sec=600, preload=None,
+                tunnel_mode=tunnel_mode,
             ),
             state=state,
             boot=boot,
@@ -109,6 +130,28 @@ class AppLifecycleBoundaryTest(DaemonUnitTest):
         self.assertEqual(events[-1], "exit:3")
         self.assertNotIn("worker", events)
         self.assertLogContains("监听失败")
+
+    def test_tunnel_mode_none_skips_tunnel_monitor_and_publishes_local_port(self) -> None:
+        """tunnel_mode=none：不起隧道线程、不下载 cloudflared，ready 指向本机回环。"""
+        app, events = self._make_app(tunnel_mode="none", bound_port=41234)
+        app.run()
+        self.assertNotIn("thread:tunnel-monitor", events, "tunnel_mode=none 不得拉起隧道监管")
+        self.assertIn("http:7860", events)
+        # 第一拍主循环就该发布 ready（tunnel_url 已就位）。
+        self.assertIn("ready", events)
+        self.assertEqual(app._boot.tunnel_url, "http://127.0.0.1:41234")
+        self.assertEqual(app._boot.tunnel_provider, "colab_local")
+        self.assertEqual(app._boot.tunnel_state, "up")
+        self.assertEqual(app._boot.tunnel_port, 41234)
+        self.assertIsNone(app._boot.tunnel_error if hasattr(app._boot, "tunnel_error") else None)
+
+    def test_tunnel_mode_cloudflare_keeps_legacy_behavior(self) -> None:
+        """默认（cloudflare）与改动前一致：仍起隧道监管线程。"""
+        app, events = self._make_app(tunnel_mode="cloudflare", bound_port=7861)
+        app.run()
+        self.assertIn("thread:tunnel-monitor", events)
+        self.assertEqual(app._boot.tunnel_port, 7861)
+        self.assertIsNone(app._boot.tunnel_url, "cloudflare 模式下 ready 地址由隧道给出，不该预填")
 
     def test_daemon_exposes_the_composed_app(self) -> None:
         self.assertIsInstance(d.APP, worker_app.DaemonApp)

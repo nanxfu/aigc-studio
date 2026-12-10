@@ -97,5 +97,5 @@ export class ProviderError extends Error {
  */
 export function providerIdOf(record) {
   const id = record?.provider
-  return typeof id === 'string' && Object.prototype.hasOwnProperty.call(PROVIDERS, id) ? id : 'kaggle'
+  return typeof id === 'string' && Object.hasOwn(PROVIDERS, id) ? id : 'kaggle'
 }

@@ -28,6 +28,13 @@ const REFRESH_STALE_MS = 120_000
 
 const cloudVendorName = (t, id) => t(`studio.settings.cloudApi.vendorName.${id}`)
 
+/** 通道标识 → 文案键。新增通道只改这里与两本字典，不再堆嵌套三元。 */
+const TUNNEL_LABEL_KEYS = {
+  cloudflare: 'studio.compute.tunnel.cloudflare',
+  custom: 'studio.compute.tunnel.custom',
+  colab_local: 'studio.compute.tunnel.colab_local',
+}
+
 export function ComputePopover(props) {
   const {
     t,
@@ -191,11 +198,7 @@ export function ComputePopover(props) {
   const idlePercent = idleRatio !== null ? Math.round(idleRatio * 100) : null
   const idleTone = idleRatio !== null ? (idleRatio >= 0.9 ? 'error' : idleRatio >= 0.7 ? 'warn' : 'normal') : 'normal'
   const tunnelProvider = session && session.tunnelProvider ? session.tunnelProvider : ''
-  const tunnelLabel = tunnelProvider === 'cloudflare'
-    ? t('studio.compute.tunnel.cloudflare')
-    : tunnelProvider === 'custom'
-      ? t('studio.compute.tunnel.custom')
-      : ''
+  const tunnelLabel = TUNNEL_LABEL_KEYS[tunnelProvider] ? t(TUNNEL_LABEL_KEYS[tunnelProvider]) : ''
   // 设备与速度只出现一次；本机性能不使用云端实测值。
   const metaParts = []
   if (!isCloudApi) {
@@ -207,6 +210,18 @@ export function ComputePopover(props) {
 
   // 打开即静默刷一次额度（2 分钟节流，失败不弹错）。
   const refreshedRef = React.useRef(false)
+  const probeCtxRef = React.useRef(null)
+  probeCtxRef.current = {
+    isWorkerLike,
+    isCloudApi,
+    probing,
+    compute,
+    isColab,
+    colabAuth,
+    snapshot,
+    hasColabUsage,
+    hasKaggleQuota,
+  }
   React.useEffect(() => {
     if (!open) {
       refreshedRef.current = false
@@ -214,16 +229,25 @@ export function ComputePopover(props) {
     }
     if (refreshedRef.current) return
     refreshedRef.current = true
-    if (isWorkerLike || isCloudApi || probing || !compute || typeof compute.silentProbe !== 'function') return
-    const currentNow = Date.now()
-    if (isColab) {
-      if (!colabAuth || colabAuth.authorized !== true) return
-      const lastAt = Number(compute.colabUsageAt || (snapshot && snapshot.colabUsageAt) || 0)
-      if (!hasColabUsage || currentNow - lastAt > REFRESH_STALE_MS) compute.silentProbe()
+    const ctxNow = probeCtxRef.current
+    if (
+      ctxNow.isWorkerLike ||
+      ctxNow.isCloudApi ||
+      ctxNow.probing ||
+      !ctxNow.compute ||
+      typeof ctxNow.compute.silentProbe !== 'function'
+    ) {
       return
     }
-    const lastAt = Number(compute.probeAt || (snapshot && snapshot.probeAt) || 0)
-    if (!hasKaggleQuota || currentNow - lastAt > REFRESH_STALE_MS) compute.silentProbe()
+    const currentNow = Date.now()
+    if (ctxNow.isColab) {
+      if (!ctxNow.colabAuth || ctxNow.colabAuth.authorized !== true) return
+      const lastAt = Number(ctxNow.compute.colabUsageAt || (ctxNow.snapshot && ctxNow.snapshot.colabUsageAt) || 0)
+      if (!ctxNow.hasColabUsage || currentNow - lastAt > REFRESH_STALE_MS) ctxNow.compute.silentProbe()
+      return
+    }
+    const lastAt = Number(ctxNow.compute.probeAt || (ctxNow.snapshot && ctxNow.snapshot.probeAt) || 0)
+    if (!ctxNow.hasKaggleQuota || currentNow - lastAt > REFRESH_STALE_MS) ctxNow.compute.silentProbe()
   }, [open])
 
   const configuredProviderSet = React.useMemo(() => {

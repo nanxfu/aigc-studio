@@ -19,7 +19,7 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -94,21 +94,25 @@ async function closeServer(server) {
 }
 
 /** 每个场景用独立工作区，避免记录文件互相干扰。 */
+async function removeDirWithRetry(dir) {
+  // dispose 的收尾是异步的：Windows 下并发删除会 ENOTEMPTY，重试即可。
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      await rm(dir, { recursive: true, force: true })
+      break
+    } catch (error) {
+      if (attempt === 9) throw error
+      await sleep(20)
+    }
+  }
+}
+
 async function withWorkspace(fn) {
   const workspace = await mkdtemp(join(tmpdir(), 'imagen-pending-cleanup-'))
   try {
     return await fn(workspace)
   } finally {
-    // dispose 的收尾是异步的：Windows 下并发删除会 ENOTEMPTY，重试即可。
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      try {
-        await rm(workspace, { recursive: true, force: true })
-        break
-      } catch (error) {
-        if (attempt === 9) throw error
-        await sleep(20)
-      }
-    }
+    await removeDirWithRetry(workspace)
   }
 }
 

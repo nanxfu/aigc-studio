@@ -61,9 +61,11 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
     try { const url = new URL(mirror.trim()); return url.protocol === 'https:' && !url.username && !url.password }
     catch { return false }
   })()
+  const saveUpdatePatchRef = React.useRef(saveUpdatePatch)
+  saveUpdatePatchRef.current = saveUpdatePatch
   React.useEffect(() => {
     onStateChange?.({ dirty: mirrorDirty, busy: saving, canSave: sourceDraft === 'github' || validMirror,
-      save: () => saveUpdatePatch(sourceDraft === 'custom' ? { updateSource: 'custom', updateMirrorUrl: mirror.trim() } : { updateSource: 'github' }) })
+      save: () => saveUpdatePatchRef.current(sourceDraft === 'custom' ? { updateSource: 'custom', updateMirrorUrl: mirror.trim() } : { updateSource: 'github' }) })
   }, [mirrorDirty, saving, sourceDraft, mirror, validMirror, onStateChange])
 
   React.useEffect(() => {

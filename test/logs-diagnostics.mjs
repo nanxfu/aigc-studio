@@ -89,8 +89,8 @@ await check('env 白名单透传与非法字段剔除', () => {
     hasHfToken: true,
     timings: { sessionStartMs: 268000, sessionUptimeMs: 540000, readyUptimeMs: 272000 },
   })
-  assert.equal(Object.prototype.hasOwnProperty.call(payload.env, 'token'), false)
-  assert.equal(Object.prototype.hasOwnProperty.call(payload.env, 'timings'), true)
+  assert.equal(Object.hasOwn(payload.env, 'token'), false)
+  assert.equal(Object.hasOwn(payload.env, 'timings'), true)
   // 非字符串行仍被过滤，env 不影响既有字段语义。
   assert.deepEqual(payload.lines, ['remote-1'])
 

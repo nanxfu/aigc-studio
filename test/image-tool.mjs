@@ -411,13 +411,13 @@ async function main() {
     assert.equal(body.autoStart, true)
     assert.deepEqual(body.reference, { path: target.path })
     for (const key of ['presetId', 'steps', 'cfg', 'seed']) {
-      assert.equal(Object.prototype.hasOwnProperty.call(body, key), false, `upscale 请求体不应带 ${key}`)
+      assert.equal(Object.hasOwn(body, key), false, `upscale 请求体不应带 ${key}`)
     }
     // 目标作品没有提示词时 prompt 是空串（远端不读扩散参数）；宽高未知时省略字段交给远端兜底。
     const minimal = buildUpscaleToolBody({ target: { path: 'imagen-output/a/01.png' } })
     assert.equal(minimal.prompt, '')
-    assert.equal(Object.prototype.hasOwnProperty.call(minimal, 'width'), false)
-    assert.equal(Object.prototype.hasOwnProperty.call(minimal, 'height'), false)
+    assert.equal(Object.hasOwn(minimal, 'width'), false)
+    assert.equal(Object.hasOwn(minimal, 'height'), false)
     // 也接受显式 targetPath / targetPrompt。
     const explicit = buildUpscaleToolBody({ targetPath: ' imagen-output/a/01.png ', targetPrompt: '  荷花  ', targetWidth: 512, targetHeight: 512 })
     assert.equal(explicit.reference.path, 'imagen-output/a/01.png')
@@ -718,7 +718,7 @@ async function main() {
     assert.equal(summary.hasMask, true)
     assert.equal(summary.coverage, 0.2)
     assert.equal(summary.negative, true)
-    assert.equal(Object.prototype.hasOwnProperty.call(summary, 'data'), false)
+    assert.equal(Object.hasOwn(summary, 'data'), false)
     assert.equal(JSON.stringify(summary).includes(MASK_DATA), false)
   })
 

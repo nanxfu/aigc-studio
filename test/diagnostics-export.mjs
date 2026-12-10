@@ -39,6 +39,24 @@ test('shouldLogRendererConsole 在生产态只保留 warning/error 并过滤 Res
     }),
     false,
   )
+  assert.equal(
+    shouldLogRendererConsole({
+      isDev: true,
+      level: 'error',
+      message:
+        '2026-12-10 05:42:26.636899 [W:onnxruntime:, session_state.cc:1280 VerifyEachNodeIsAssignedToAnEp] Some nodes were not assigned to the preferred execution providers',
+    }),
+    false,
+  )
+  assert.equal(
+    shouldLogRendererConsole({
+      isDev: false,
+      level: 'error',
+      message:
+        '2026-12-10 05:42:26.640299 [W:onnxruntime:, session_state.cc:1282 VerifyEachNodeIsAssignedToAnEp] Rerunning with verbose output on a non-minimal build will show node assignments.',
+    }),
+    false,
+  )
   assert.equal(shouldLogRendererConsole({ isDev: false, level: 'info', message: 'normal log' }), false)
   assert.equal(shouldLogRendererConsole({ isDev: false, level: 1, message: 'normal log' }), false)
   assert.equal(shouldLogRendererConsole({ isDev: false, level: 'warning', message: 'something warned' }), true)

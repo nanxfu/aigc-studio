@@ -23,7 +23,7 @@ import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 
 import { kagglePaths, probeKaggle } from '../server/kaggle/direct.js'
-import { browserCommand, createDefaultBrowserOpener, createKaggleLogin } from '../server/kaggle/oauth.js'
+import { createDefaultBrowserOpener, createKaggleLogin } from '../server/kaggle/oauth.js'
 import { KAGGLE_LOGIN } from '../shared/contract.js'
 
 const args = process.argv.slice(2)

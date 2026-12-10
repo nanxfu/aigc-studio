@@ -28,6 +28,7 @@ ENV PYTHONUNBUFFERED=1 \
     HF_HOME=/models/hf \
     HF_HUB_CACHE=/models/hf/hub \
     HF_XET_HIGH_PERFORMANCE=1 \
+    AIGC_WORKER_ZERO_DISK=1 \
     AIGC_WORKER_ARTIFACT_DIR=/tmp/aigc-artifacts
 
 RUN python3 -c "import sys; assert sys.version_info[:2] == (3, 11), 'need Python 3.11, got %s' % sys.version" \
@@ -85,7 +86,7 @@ print('video worker deps ok:', torch.__version__, diffusers.__version__, 'ffmpeg
 
 COPY worker /app/worker
 
-RUN mkdir -p /models/hf/hub /tmp/aigc-artifacts
+RUN mkdir -p /models/hf/hub
 
 COPY worker/deploy/docker-entrypoint.sh /usr/local/bin/aigc-worker-entrypoint
 RUN chmod 755 /usr/local/bin/aigc-worker-entrypoint

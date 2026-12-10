@@ -535,15 +535,37 @@ export function MaskEditor(props) {
   // 依赖里带底图路径：重新绑定另一张作品时即使画布尺寸相同也要重建。
   const targetKey = target ? `${target.path}|${target.width || ''}x${target.height || ''}` : ''
   const maskLayoutKey = `${targetKey}|${canvasSize.width}x${canvasSize.height}`
+  const maskHandlersRef = React.useRef({
+    restoreStoredMask,
+    stepBrush,
+    applyZoomAt,
+    hideMaskCursor,
+    undoMask,
+    handleStash,
+    resetView,
+    canvasSize,
+  })
+  maskHandlersRef.current = {
+    restoreStoredMask,
+    stepBrush,
+    applyZoomAt,
+    hideMaskCursor,
+    undoMask,
+    handleStash,
+    resetView,
+    canvasSize,
+  }
   React.useEffect(() => {
+    void maskLayoutKey
+    const { canvasSize: size, restoreStoredMask: restoreMask } = maskHandlersRef.current
     setView({ zoom: MASK_ZOOM.default, pan: { x: 0, y: 0 } })
     undoStackRef.current = []
     setUndoDepth(0)
     setInkCoverage(maskStateOf({ coverage: restoreRef.current ? restoreRef.current.coverage : 0 }).coverage)
     const canvas = canvasRef.current
     if (!canvas || typeof canvas.getContext !== 'function') return undefined
-    canvas.width = canvasSize.width
-    canvas.height = canvasSize.height
+    canvas.width = size.width
+    canvas.height = size.height
     const ctx = canvas.getContext('2d')
     if (!ctx) return undefined
     ctx.clearRect(0, 0, canvas.width, canvas.height)
@@ -553,7 +575,7 @@ export function MaskEditor(props) {
     const maskImage = new Image()
     maskImage.onload = () => {
       if (cancelled) return
-      restoreStoredMask(ctx, canvas, maskImage)
+      restoreMask(ctx, canvas, maskImage)
       setInkCoverage(maskStateOf({ coverage: stored.coverage }).coverage)
     }
     maskImage.onerror = () => {
@@ -569,6 +591,7 @@ export function MaskEditor(props) {
 
   // 非被动滚轮事件：画布区域直接滚轮 / 捏合缩放，Shift + 滚轮调整画笔大小。
   React.useEffect(() => {
+    void canPaint
     const viewport = viewportRef.current
     if (!viewport || typeof viewport.addEventListener !== 'function') return undefined
     const onWheel = (event) => {
@@ -576,14 +599,15 @@ export function MaskEditor(props) {
       if (typeof event.preventDefault === 'function') event.preventDefault()
       const deltaY = Number(event.deltaY) || 0
       if (deltaY === 0) return
+      const { stepBrush: adjustBrush, applyZoomAt: zoomAt } = maskHandlersRef.current
       if (event.shiftKey && !event.ctrlKey && !event.metaKey) {
-        stepBrush(deltaY < 0 ? 1 : -1)
+        adjustBrush(deltaY < 0 ? 1 : -1)
         return
       }
       const step = event.ctrlKey
         ? -deltaY * 0.01
         : (deltaY < 0 ? MASK_ZOOM.step : -MASK_ZOOM.step)
-      applyZoomAt(viewRef.current.zoom + step, Number(event.clientX), Number(event.clientY))
+      zoomAt(viewRef.current.zoom + step, Number(event.clientX), Number(event.clientY))
     }
     viewport.addEventListener('wheel', onWheel, { passive: false })
     return () => {
@@ -601,27 +625,35 @@ export function MaskEditor(props) {
 
     const onKeyDown = (event) => {
       if (!event) return
+      const {
+        stepBrush: adjustBrush,
+        applyZoomAt: zoomAt,
+        hideMaskCursor: hideCursor,
+        undoMask: undo,
+        handleStash: stash,
+        resetView: reset,
+      } = maskHandlersRef.current
       const key = event.key
       if (key === 'Escape') {
-        if (typeof handleStash === 'function') handleStash()
+        if (typeof stash === 'function') stash()
         return
       }
       if (isTextInputTarget(event.target)) return
       const hasMod = Boolean(event.ctrlKey || event.metaKey)
       if (hasMod && String(key).toLowerCase() === 'z' && !event.shiftKey) {
         if (typeof event.preventDefault === 'function') event.preventDefault()
-        undoMask()
+        undo()
         return
       }
       if (hasMod && (key === '=' || key === '+' || key === '-')) {
         if (typeof event.preventDefault === 'function') event.preventDefault()
         const delta = key === '-' ? -MASK_ZOOM.step : MASK_ZOOM.step
-        applyZoomAt(clampZoom(viewRef.current.zoom + delta))
+        zoomAt(clampZoom(viewRef.current.zoom + delta))
         return
       }
       if (key === '0') {
         if (typeof event.preventDefault === 'function') event.preventDefault()
-        resetView()
+        reset()
         return
       }
       if (hasMod || event.altKey) return
@@ -630,7 +662,7 @@ export function MaskEditor(props) {
         if (!spaceHeldRef.current) {
           spaceHeldRef.current = true
           setSpaceHeld(true)
-          hideMaskCursor()
+          hideCursor()
         }
         return
       }
@@ -643,10 +675,10 @@ export function MaskEditor(props) {
         setBrush((prev) => (prev.eraser ? { ...prev, eraser: false } : prev))
       } else if (key === '[') {
         if (typeof event.preventDefault === 'function') event.preventDefault()
-        stepBrush(-1)
+        adjustBrush(-1)
       } else if (key === ']') {
         if (typeof event.preventDefault === 'function') event.preventDefault()
-        stepBrush(1)
+        adjustBrush(1)
       }
     }
 

@@ -66,7 +66,7 @@ const OVERRIDE_FIELDS = [
 // ---- 基础判断 -----------------------------------------------------------
 
 function hasOwn(value, key) {
-  return Object.prototype.hasOwnProperty.call(value, key)
+  return  Object.hasOwn(value, key)
 }
 
 function hasNonEmptyString(value) {

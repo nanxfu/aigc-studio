@@ -64,11 +64,13 @@ function ProviderCombobox({ t, view, value, onSelect }) {
   const flat = groups.flatMap((group) => group.providers)
 
   React.useEffect(() => {
+    void query
     if (!open) return
     setActive(0)
   }, [open, query])
 
   React.useEffect(() => {
+    void active
     if (open) listRef.current?.querySelector('.is-active')?.scrollIntoView({ block: 'nearest' })
   }, [open, active])
 
@@ -226,9 +228,12 @@ function ModelCombobox({
   const visible = matched.slice(0, 60)
 
   React.useEffect(() => {
+    void needle
+    void open
     setActive(0)
   }, [needle, open])
   React.useEffect(() => {
+    void active
     if (open) listRef.current?.querySelector('.is-active')?.scrollIntoView({ block: 'nearest' })
   }, [open, active])
 

@@ -35,7 +35,7 @@ function envValue(env, name) {
 }
 
 function hasOwn(obj, key) {
-  return Boolean(obj) && Object.prototype.hasOwnProperty.call(obj, key)
+  return Boolean(obj) && Object.hasOwn(obj, key)
 }
 
 /**

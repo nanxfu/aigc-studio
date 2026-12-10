@@ -118,6 +118,9 @@ class BootState:
     tunnel_provider: str | None = None
     tunnel_state: str = "starting"
     tunnel_restarts: int = 0
+    # 实际监听端口（tunnel_mode="none" 时 port=0 由内核分配）。Host 用它核对
+    # endpoint_file 里的端口与 /health 是否一致，避免连错端口后只看得到 502。
+    tunnel_port: int | None = None
     # 隧道失败把 phase 打成 error 时记下原阶段；隧道恢复后还原，避免 Host 一直看到 error。
     phase_before_error: str | None = None
     http_server: object | None = None

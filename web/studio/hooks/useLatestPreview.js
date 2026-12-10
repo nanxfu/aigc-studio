@@ -35,11 +35,23 @@ export function useLatestPreview(render, dependencies, context) {
       if (typeof document !== 'undefined') document.removeEventListener?.('visibilitychange', resume)
     }
   }, [schedule])
+  const prevDepsRef = React.useRef(null)
+  const depVersionRef = React.useRef(0)
+  const depsChanged = !prevDepsRef.current
+    || prevDepsRef.current.length !== dependencies.length
+    || dependencies.some((dep, index) => !Object.is(dep, prevDepsRef.current[index]))
+  if (depsChanged) {
+    prevDepsRef.current = dependencies
+    depVersionRef.current += 1
+  }
+  const depVersion = depVersionRef.current
+  stateRef.current.render = render
+  stateRef.current.context = context
+
   React.useEffect(() => {
+    void depVersion
     const state = stateRef.current
-    state.render = render
-    state.context = context
     state.queued = true
     schedule()
-  }, dependencies)
+  }, [depVersion, schedule])
 }

@@ -113,6 +113,10 @@ export function StatsWideModal({
 
   // 切换筛选后回到第一页，避免停留在越界 offset。
   React.useEffect(() => {
+    void range
+    void type
+    void provider
+    void statusFilter
     setOffset(0)
   }, [range, type, provider, statusFilter])
 

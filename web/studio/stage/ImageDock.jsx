@@ -57,10 +57,15 @@ export function ImageDock(props) {
   const requiredWidthRef = React.useRef(0)
   const [compact, setCompact] = React.useState(false)
   React.useLayoutEffect(() => {
+    void t.lang
     requiredWidthRef.current = 0
     setCompact(false)
   }, [t.lang])
   React.useLayoutEffect(() => {
+    void t.lang
+    void editing
+    void resumeLabel
+    void targetAvailable
     const dock = dockRef.current
     if (!dock || typeof ResizeObserver !== 'function') return undefined
     // Read the full row once; keep that requirement when the disclosure replaces it.

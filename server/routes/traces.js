@@ -6,7 +6,7 @@
  */
 
 import { ROUTES } from '../../shared/contract.js'
-import { sendError, sendJson } from '../http.js'
+import { sendJson } from '../http.js'
 import { parseQuery, toInt } from '../route-kit.js'
 
 const RANGE_VALUES = new Set(['7d', '30d', '90d', 'all'])

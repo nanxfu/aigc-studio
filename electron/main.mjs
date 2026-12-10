@@ -1336,9 +1336,9 @@ async function finishQuitFlow() {
       const launched = updater?.quitAndInstall?.() === true
       logger.info(`quitAndInstall 已触发 launched=${launched}`)
       if (!launched) app.quit()
-      return
+    } else {
+      app.quit()
     }
-    app.quit()
   }
 }
 

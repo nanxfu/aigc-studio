@@ -60,6 +60,8 @@ export function PosePickerModal({
   const searchInputRef = React.useRef(null)
 
   React.useEffect(() => {
+    void selectedSystem
+    void selectedCategory
     if (!open || inspectGroup) return
     const activeEl = sidebarRef.current?.querySelector('[aria-current="true"]')
     activeEl?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
@@ -96,9 +98,11 @@ export function PosePickerModal({
   }, [open, inspectGroup, onClose])
 
   // 重试按钮只要求绕过缓存，因此用 reloadTick 触发一次 refetch，不再自己判断缓存命中。
+  const refetchCatalogRef = React.useRef(catalogQuery.refetch)
+  refetchCatalogRef.current = catalogQuery.refetch
   React.useEffect(() => {
     if (reloadTick === 0) return
-    void catalogQuery.refetch()
+    void refetchCatalogRef.current()
   }, [reloadTick])
 
   const needle = query.trim().toLowerCase()

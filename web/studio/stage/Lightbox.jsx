@@ -90,30 +90,40 @@ export function Lightbox({ t, image, alt, exiting, onClose, onReference, returnF
     }
   }
 
+  const lightboxHandlersRef = React.useRef({ morphImage, update, zoomTo, pointOf, constrain })
+  lightboxHandlersRef.current = { morphImage, update, zoomTo, pointOf, constrain }
+
   React.useEffect(() => {
-    morphImage(exiting)
+    void image.url
+    lightboxHandlersRef.current.morphImage(exiting)
   }, [exiting, image.url])
   React.useEffect(() => () => motionRef.current?.cancel(), [])
   // 退场结束、dialog 移除后再归还焦点；退场中背景仍处于 inert 状态。
   useFocusTrap({ panelRef, initialFocusRef: closeRef, returnFocusRef, onClose: () => { if (!exiting) onClose() } })
 
   React.useEffect(() => {
-    update(FIT)
+    void image.url
+    lightboxHandlersRef.current.update(FIT)
     dragRef.current = null
     setDragging(false)
   }, [image.url])
 
   React.useEffect(() => {
+    void image.url
     const viewport = viewportRef.current
     if (!viewport || isVideo || exiting) return undefined
     function onWheel(event) {
       if (!event.deltaY) return
       event.preventDefault()
-      zoomTo(viewRef.current.scale * (event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP), pointOf(event))
+      const { zoomTo: zoomAt, pointOf: getPoint } = lightboxHandlersRef.current
+      zoomAt(viewRef.current.scale * (event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP), getPoint(event))
     }
     viewport.addEventListener('wheel', onWheel, { passive: false })
     const observer = typeof ResizeObserver === 'function'
-      ? new ResizeObserver(() => update(constrain(viewRef.current)))
+      ? new ResizeObserver(() => {
+          const { update: updateView, constrain: constrainView } = lightboxHandlersRef.current
+          updateView(constrainView(viewRef.current))
+        })
       : null
     if (observer) observer.observe(viewport)
     return () => {

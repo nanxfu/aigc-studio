@@ -5,7 +5,6 @@
  *     带快捷操作与关闭按钮，不挤占顶部横幅与工作区高度。
  */
 
-import React from 'react'
 
 import { guidanceToneOf } from '../logic/guidance.js'
 import { GuidanceCard } from './GuidanceCard.jsx'

@@ -19,3 +19,6 @@
 numpy==2.3.4
 packaging==26.4
 pillow==13.0.0
+# 阶段 3 E2EE 单测（test/worker/test_e2ee.py）需要真实密码学后端；缺它时整组 SKIP，
+# 而 SKIP 不是验证。CI 必须装上才能证明跨端线缆契约没漂移。
+cryptography==46.0.3

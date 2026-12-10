@@ -9,7 +9,6 @@
  * 的按钮（带 aria-expanded），读数在折叠态说明里面装的是什么。
  */
 
-import React from 'react'
 
 import { Icon } from '../icons.jsx'
 

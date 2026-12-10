@@ -79,10 +79,17 @@ function buildFlyKeyframes(fromRect, toRect) {
 
 export function JobFlyOverlay({ fly, onDone }) {
   const ghostRef = React.useRef(null)
+  const flyRef = React.useRef(fly)
+  flyRef.current = fly
+  const onDoneRef = React.useRef(onDone)
+  onDoneRef.current = onDone
+  const flyId = fly?.id
 
   React.useLayoutEffect(() => {
-    if (!fly || !fly.fromRect) return undefined
-    const finish = typeof onDone === 'function' ? onDone : () => {}
+    void flyId
+    const currentFly = flyRef.current
+    if (!currentFly || !currentFly.fromRect) return undefined
+    const finish = typeof onDoneRef.current === 'function' ? onDoneRef.current : () => {}
     if (!canAnimatePresence() || typeof document === 'undefined') {
       finish()
       return undefined
@@ -105,7 +112,7 @@ export function JobFlyOverlay({ fly, onDone }) {
       settled = true
       finish()
     }
-    const animation = ghost.animate(buildFlyKeyframes(fly.fromRect, toRect), {
+    const animation = ghost.animate(buildFlyKeyframes(currentFly.fromRect, toRect), {
       duration: FLY_DURATION_MS,
       easing: 'linear',
       fill: 'forwards',
@@ -117,7 +124,7 @@ export function JobFlyOverlay({ fly, onDone }) {
       clearTimeout(fallbackTimer)
       animation.cancel()
     }
-  }, [fly && fly.id])
+  }, [flyId])
 
   if (!fly || !fly.fromRect || !canAnimatePresence()) return null
   const size = Math.min(46, Math.max(32, fly.fromRect.height || 36))

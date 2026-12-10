@@ -240,7 +240,7 @@ try {
     await freshPage()
     const samples = cpu.samples.filter(sample => sample.id === fixture.id && ['da3', 'zip-fp32'].includes(sample.model))
     const result = await page.evaluate(async ({ fixture, samples, motion }) => {
-      const { cpu, gpu, encode, readImage } = window.research
+      const { cpu, encode, readImage } = window.research
       const source = cpu.resizePixels(await readImage(`/root/${fixture.file}`), motion.renderMaxEdge)
       const images = {}, timings = []
       for (const sample of samples) {

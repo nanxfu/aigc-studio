@@ -26,6 +26,9 @@ huggingface_hub==1.33.0
 gguf==0.19.0
 safetensors==0.8.0
 pillow==13.0.0
+# 阶段 3 应用层 E2EE：X25519 + HKDF + AES-256-GCM。纯 Rust 扩展，带 manylinux
+# wheel，不需要编译链；Colab / Kaggle 的干净 VM 默认没有它，镜像必须自带。
+cryptography==46.0.3
 # Tokenizer / 模型管线的硬依赖：干净的 CUDA 镜像经常不带这几个包。
 # 这三个不锁死：它们是 transformers / diffusers 的传递依赖，锁太紧会把解析器卡在旧组合上，
 # 真正需要锁的是上面的 torch 与推理栈主版本。

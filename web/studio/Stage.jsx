@@ -15,19 +15,12 @@ import { normalizeOutpaintContent } from '../logic/outpaint.js'
 import { deviceShortOf, formatDownloadDetail, jobCountText, jobDownloadOf, jobProgressText, providerLabelOf } from '../logic/status.js'
 import { isJobCancelling } from '../logic/jobs.js'
 import { canCaptureFrameOf, frameCanvasSize, frameNameOf, frameSeekOf } from '../logic/video.js'
-import {
-  addShotToStrip,
-  continuationOf,
-  isDerivedFromFrame,
-  removeShotFromStrip,
-  reorderShots,
-  totalShotDuration,
-} from '../logic/shotStrip.js'
+import { continuationOf, isDerivedFromFrame, totalShotDuration } from '../logic/shotStrip.js'
 import { Icon } from './icons.jsx'
 import { desktop } from '../runtime.js'
 import { usePresence } from './hooks/usePresence.js'
 import { useStageTransition } from './hooks/useStageTransition.js'
-import { stagePrintRef } from './studioDomRefs.js'
+import { requestPromptFocus, stagePrintRef } from './studioDomRefs.js'
 import { formatLocalUpscaleStage } from './hooks/useImageTool.js'
 import { loraMetaTextOf } from '../logic/loraDisplay.js'
 import { imageRect, takeWorkMotion } from './workMotion.js'
@@ -56,10 +49,12 @@ import { Mesh3DViewer } from './stage/Mesh3DViewer.jsx'
 import { useEvaluatePromptAttributionMutation } from '../query/useStageQueries.ts'
 import { useAttributionStore } from './editor/attributionStore.ts'
 import { AttributionOverlay } from './stage/AttributionOverlay.jsx'
-import { ShotStrip } from './stage/ShotStrip.jsx'
+import { ShotStrip } from './stage/ShotStrip.tsx'
 import { VideoDraftStage } from './stage/VideoDraftStage.jsx'
 import { VideoWaitingMonitor } from './stage/VideoWaitingMonitor.jsx'
 import { useOptionalStudioContext } from './StudioContext.tsx'
+import { shotItemOfEntry, useShotStripStore } from '../stores/useShotStripStore.ts'
+import { WorkPickerModal } from './WorkPickerModal.tsx'
 
 /** 出图后一分钟内才算「刚落定」，超过就当历史作品直接陈列。 */
 const FRESH_MS = 60_000
@@ -140,6 +135,87 @@ function seekVideoFrame(node, time) {
   })
 }
 
+/** 把当前解码帧画进画布；尺寸非法或画布不可用时返回空串。 */
+function drawFrameToDataUrl(node, size) {
+  if (!node || !size || !size.width || !size.height) return ''
+  const canvas = document.createElement('canvas')
+  canvas.width = size.width
+  canvas.height = size.height
+  const context = canvas.getContext('2d')
+  if (!context) return ''
+  context.drawImage(node, 0, 0, size.width, size.height)
+  return canvas.toDataURL('image/png')
+}
+
+/**
+ * 用离屏 `<video>` 抽尾帧：只在「当前舞台不是这段视频」时走这条路。
+ *
+ * 不做 CORS 处理（同源 `/api/file`）；元数据 / 数据都就绪后再 seek，抽完立即
+ * 清空 `src` 并移除节点，`.load()` 让浏览器释放解码器。
+ */
+function captureFrameFromVideoUrl(url, fallbackDuration) {
+  return new Promise((resolve) => {
+    if (typeof document === 'undefined' || typeof url !== 'string' || !url) {
+      resolve(null)
+      return
+    }
+    const video = document.createElement('video')
+    video.preload = 'metadata'
+    video.muted = true
+    video.playsInline = true
+    video.crossOrigin = 'anonymous'
+    const cleanup = () => {
+      try { video.pause() } catch {}
+      try { video.removeAttribute('src') } catch {}
+      try { video.load() } catch {}
+      video.remove()
+    }
+    let settled = false
+    const finish = (result) => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timeout)
+      video.removeEventListener('loadeddata', onReady)
+      video.removeEventListener('seeked', onSeeked)
+      video.removeEventListener('error', onError)
+      cleanup()
+      resolve(result)
+    }
+    const draw = () => {
+      const size = frameCanvasSize(video.videoWidth, video.videoHeight)
+      if (!size.width || !size.height) {
+        finish(null)
+        return
+      }
+      const dataUrl = drawFrameToDataUrl(video, size)
+      finish(dataUrl ? { dataUrl } : null)
+    }
+    const onSeeked = () => draw()
+    const onReady = () => {
+      const duration = Number.isFinite(Number(video.duration))
+        ? Number(video.duration)
+        : (Number(fallbackDuration) || 0)
+      try {
+        video.currentTime = frameSeekOf('last', duration)
+      } catch {
+        finish(null)
+        return
+      }
+      // seeked 可能在「本来就在尾帧」时不触发：超时后直接读当前帧。
+      window.setTimeout(() => {
+        if (!settled) draw()
+      }, 600)
+    }
+    const onError = () => finish(null)
+    const timeout = window.setTimeout(() => finish(null), 12_000)
+    video.addEventListener('loadeddata', onReady, { once: true })
+    video.addEventListener('seeked', onSeeked, { once: true })
+    video.addEventListener('error', onError, { once: true })
+    video.src = url
+    try { video.load() } catch {}
+  })
+}
+
 function isFreshItem(item, now) {
   const finishedAt = Date.parse(String((item && item.finishedAt) || ''))
   if (!Number.isFinite(finishedAt)) return false
@@ -217,11 +293,23 @@ export function Stage(props) {
   const [extendBusy, setExtendBusy] = React.useState(false)
   const [concatBusy, setConcatBusy] = React.useState(false)
   const [colorizeBusy, setColorizeBusy] = React.useState(false)
-  const [shotStrip, setShotStrip] = React.useState([])
+  // 接力工作台状态归 `useShotStripStore`：跨画廊 / 设置切换不丢失，工作区切换时级联清空。
+  const shotStripOpen = useShotStripStore((state) => state.open)
+  const shotStrip = useShotStripStore((state) => state.shots)
   // 接力条在「原视频预览 ↔ 续写草稿」之间来回切换时要保持可见：草稿卡片的段号与缩略图
-  // 记在这里，而不是从当前表单推导（切回原视频后表单已回填原视频参数）。
-  const [stripDraft, setStripDraft] = React.useState(null)
-  const [sequentialPlaying, setSequentialPlaying] = React.useState(false)
+  // 记在 store 里，而不是从当前表单推导（切回原视频后表单已回填原视频参数）。
+  const stripDraft = useShotStripStore((state) => state.draft)
+  const sequentialPlaying = useShotStripStore((state) => state.sequentialPlaying)
+  const openShotStripWithShot = useShotStripStore((state) => state.openWithShot)
+  const addShotStripEntries = useShotStripStore((state) => state.addShots)
+  const replaceShotStripWithShot = useShotStripStore((state) => state.replaceWithShot)
+  const moveShotStrip = useShotStripStore((state) => state.moveShot)
+  const removeShotStrip = useShotStripStore((state) => state.removeShot)
+  const setShotStripDraft = useShotStripStore((state) => state.setDraft)
+  const dismissShotStripDraft = useShotStripStore((state) => state.dismissDraft)
+  const setSequentialPlaying = useShotStripStore((state) => state.setSequentialPlaying)
+  const closeShotStrip = useShotStripStore((state) => state.closeAndClear)
+  const [shotPickerOpen, setShotPickerOpen] = React.useState(false)
   const aliveRef = React.useRef(true)
   React.useEffect(() => () => {
     aliveRef.current = false
@@ -323,7 +411,7 @@ export function Stage(props) {
     } else if (evaluatingAttribution) {
       setEvaluatingAttribution(false)
     }
-  }, [attributionImagePath, currentImageRelPath, resetAttribution, setEvaluatingAttribution])
+  }, [attributionImagePath, currentImageRelPath, evaluatingAttribution, resetAttribution, setEvaluatingAttribution])
 
   async function togglePromptAttribution() {
     if (!currentImageRelPath || evaluatingAttribution) return
@@ -470,50 +558,80 @@ export function Stage(props) {
   }
 
   /**
-   * 从当前视频尾帧一键续写下一段（Phase 2 Shot Strip Extend）：
-   * 先将当前视频加入接力条，再静默抽取尾帧落盘并锁入新视频草稿首帧槽。
+   * 抽取指定分镜的尾帧：当前主舞台 `<video>` 正好是这段视频且已就绪时直接复用，
+   * 否则用离屏 `<video>` 静默加载、seek 到尾帧、画进画布后立刻释放。
+   *
+   * 为什么不能只看当前 `<video>`：从末端槽「从 #N 尾帧续写」时，用户可能正预览
+   * #1 或链外视频；错用当前节点就会把别人的尾帧接进链里。
    */
-  async function extendFromLastFrame() {
+  async function captureLastFrameOfShot(shot) {
+    if (!shot || !shot.url) return null
     const node = videoRef.current
-    if (!node || extendBusy || captureBusy) return
-    if (!image || !canCaptureFrameOf(image)) return
-    if (!actions || typeof actions.extendVideoFrame !== 'function') return
-    setExtendBusy(true)
-    try {
-      // 先锁定来源分镜：进入草稿后当前 image 会切走，接力条按加入后的段数排「第 N 段」。
-      const nextStrip = addShotToStrip(shotStrip, selected)
-      setShotStrip(nextStrip)
+    const sameSource = Boolean(node && image && image.path === shot.path && node.readyState >= 1)
+    if (sameSource) {
       const duration = Number.isFinite(Number(node.duration))
         ? Number(node.duration)
-        : (Number(image.duration) || 0)
+        : (Number(shot.duration) || 0)
       await seekVideoFrame(node, frameSeekOf('last', duration))
-      const sourceWidth = Number(node.videoWidth) || Number(image.width) || 0
-      const sourceHeight = Number(node.videoHeight) || Number(image.height) || 0
-      const size = frameCanvasSize(sourceWidth, sourceHeight)
-      if (!size.width || !size.height) return
-      const canvas = document.createElement('canvas')
-      canvas.width = size.width
-      canvas.height = size.height
-      const context = canvas.getContext('2d')
-      if (!context) return
-      context.drawImage(node, 0, 0, size.width, size.height)
-      const dataUrl = canvas.toDataURL('image/png')
-      if (!aliveRef.current) return
+      const size = frameCanvasSize(
+        Number(node.videoWidth) || shot.width,
+        Number(node.videoHeight) || shot.height,
+      )
+      const dataUrl = drawFrameToDataUrl(node, size)
+      if (dataUrl) return { dataUrl, sourceName: image.file || image.path || shot.path }
+    }
+    const captured = await captureFrameFromVideoUrl(shot.url, shot.duration)
+    if (!captured) return null
+    return { dataUrl: captured.dataUrl, sourceName: shot.path }
+  }
+
+  /**
+   * 从链条末端续写下一段（Shot Strip Workbench）：
+   * 锁定来源分镜 → 静默抽取它的尾帧（`purpose: 'frame_ref'`，不入历史 / 胶片条 / 画廊）
+   * → 落盘并锁入新视频草稿首帧槽 → 自动聚焦左侧提示词。
+   *
+   * `shot` 由末端槽传入时永远就是 `shots[shots.length - 1]`；收起入口条不传参时
+   * 以当前预览视频为准（必要时先把它置为 #1）。
+   */
+  async function extendFromLastFrame(shot) {
+    if (extendBusy || captureBusy) return
+    if (!actions || typeof actions.extendVideoFrame !== 'function') return
+    const explicit = shot && shot.path ? shot : null
+    const lastShot = shotStrip[shotStrip.length - 1] || null
+    let source = explicit
+    if (!source) {
+      if (lastShot) {
+        source = lastShot
+      } else if (isVideo && canCaptureFrameOf(image)) {
+        const currentShot = shotItemOfEntry(selected)
+        if (!currentShot) return
+        source = currentShot
+        openShotStripWithShot(selected)
+      }
+    }
+    if (!source) return
+    setExtendBusy(true)
+    try {
+      const captured = await captureLastFrameOfShot(source)
+      if (!captured || !aliveRef.current) return
       const entry = await actions.extendVideoFrame({
-        dataUrl,
+        dataUrl: captured.dataUrl,
         phase: 'last',
         purpose: 'frame_ref',
-        name: frameNameOf(image.file || image.path || '', 'last', { zh: getLanguage() === 'zh' }),
+        name: frameNameOf(captured.sourceName, 'last', { zh: getLanguage() === 'zh' }),
       })
+      if (!aliveRef.current || !entry || !entry.image || !entry.image.url) return
       // 草稿卡只保留在接力条里：切回原视频时仍在，点击可一键回到续写草稿。
-      if (aliveRef.current && entry && entry.image && entry.image.url) {
-        setStripDraft({
-          number: nextStrip.length + 1,
-          url: entry.image.url,
-          framePath: entry.image.path || '',
-          status: 'draft',
-        })
-      }
+      openShotStripWithShot(source.entry)
+      const nextNumber = useShotStripStore.getState().shots.length + 1
+      setShotStripDraft({
+        number: nextNumber,
+        url: entry.image.url,
+        framePath: entry.image.path || '',
+        status: 'draft',
+      })
+      // 舞台已切到 VideoDraftStage：把焦点交给左侧提示词，消除焦点断层。
+      requestPromptFocus()
     } finally {
       if (aliveRef.current) setExtendBusy(false)
     }
@@ -554,15 +672,79 @@ export function Stage(props) {
     }
   }
 
-  /** 点击接力条末尾的「草稿中」卡片：一键切回续写草稿，左栏已填动作词保持不动。 */
+  /**
+   * 点击接力条末尾卡片：
+   *  - 生成中且任务仍在队列 / 运行 → 回到等待态并恢复该草稿表单（绝不 focusNewDraft 清空首帧）；
+   *  - 草稿态 → 回到 VideoDraftStage，首帧与续写上下文保持不动。
+   */
   function openDraftFromStrip() {
-    if (!actions || typeof actions.focusNewDraft !== 'function') return
-    actions.focusNewDraft()
+    if (!stripDraft) return
+    const job = stripDraft.jobId
+      ? pendingJobs.find((item) => item && item.id === stripDraft.jobId) || null
+      : null
+    // 草稿槽必须还是这张卡锁定的那份尾帧；用户已重写新草稿时不覆写它。
+    const slotFrame = referenceListOf(
+      (form.blankDraft && form.blankDraft.form && form.blankDraft.form.references) || [],
+    )[0]?.path || ''
+    // 生成中：恢复草稿表单后把焦点交回该任务，舞台回到 VideoWaitingMonitor。
+    // 槽里若已是用户改写的新内容，就不能拿它去替换正在生成的表单。
+    if (job && slotFrame === stripDraft.framePath && typeof library.markNewDraftSubmitted === 'function') {
+      imageTool?.closeTool?.()
+      form.reopenBlankDraft?.()
+      library.markNewDraftSubmitted(job.id)
+    } else if (slotFrame === stripDraft.framePath && form.reopenBlankDraft?.()) {
+      // 草稿态（或任务已离队但卡片尚未结算）：回到 VideoDraftStage，首帧与续写上下文不动。
+      imageTool?.closeTool?.()
+      library.focusDraft?.()
+    } else {
+      if (!actions || typeof actions.focusNewDraft !== 'function') return
+      actions.focusNewDraft()
+    }
+    if (typeof ui.setView === 'function') ui.setView('studio')
+    requestPromptFocus()
   }
 
   /** 在接力条上移除草稿卡：草稿仍留在表单里，只把这张虚拟卡片收起。 */
   function dismissStripDraft() {
-    setStripDraft(null)
+    dismissShotStripDraft()
+  }
+
+  /** 链尾扩展槽「从作品库选片段」：必要时先把当前视频置为 #1，再开视频多选弹窗。 */
+  function openShotPicker() {
+    if (shotStrip.length === 0) {
+      if (!isVideo || !canCaptureFrameOf(image)) return
+      openShotStripWithShot(selected)
+    }
+    setShotPickerOpen(true)
+  }
+
+  /** 视频多选回填：按勾选顺序追加到链尾；已在链中的片段由弹窗灰态挡掉。 */
+  function handleShotPickerSelect(entries) {
+    const list = Array.isArray(entries) ? entries : []
+    if (list.length === 0) return
+    if (shotStrip.length === 0 && isVideo && canCaptureFrameOf(image)) {
+      openShotStripWithShot(selected)
+    }
+    addShotStripEntries(list)
+    setShotPickerOpen(false)
+  }
+
+  /** 退出接力：停止连播、清空链条与草稿卡；已生成的作品与历史不受影响。 */
+  function exitShotStrip() {
+    setShotPickerOpen(false)
+    closeShotStrip()
+  }
+
+  /** 链外视频「加入末尾」。 */
+  function appendCurrentToStrip() {
+    if (!selected) return
+    addShotStripEntries([selected])
+  }
+
+  /** 链外视频「以此新建接力」：旧链 ≥2 段或仍有草稿时，由横条先做一次显式确认。 */
+  function replaceStripWithCurrent() {
+    if (!selected) return
+    replaceShotStripWithShot(selected)
   }
 
   /** 连续预览：当视频播放结束且处于连播态时，自动切到接力条的下一段。 */
@@ -581,7 +763,7 @@ export function Stage(props) {
     if ((!isVideo || shotStrip.length < 2) && sequentialPlaying) {
       setSequentialPlaying(false)
     }
-  }, [isVideo, shotStrip.length, sequentialPlaying])
+  }, [isVideo, shotStrip.length, sequentialPlaying, setSequentialPlaying])
 
   // 当新视频产物刚落定且接力条已有前置分镜时，自动把新生成的单段视频追加进接力条。
   // 草稿卡同时收尾：这一段已经作为正式分镜进带子，虚拟卡片不再保留。
@@ -597,9 +779,13 @@ export function Stage(props) {
     if (!stripDraft) return
     // 只收编真正由当前草稿尾帧派生的新视频，避免点看无关旧视频时吞掉草稿。
     if (!isDerivedFromFrame(selected, stripDraft.framePath)) return
-    setShotStrip((prev) => addShotToStrip(prev, selected))
-    setStripDraft(null)
-  }, [isVideo, selected, shotStrip, stripDraft, library.workspaceMode])
+    // 失败 / 取消后钉住的卡片不是「这份产物已完成提交」，等用户显式重试或收起。
+    if (stripDraft.pinned === true) return
+    // 生成中 / 刚解挂任务的卡片等结算层把它退回草稿态再收编，避免和任务终态抢同一个状态。
+    if (stripDraft.jobId || stripDraft.status === 'generating') return
+    addShotStripEntries([selected])
+    dismissShotStripDraft()
+  }, [isVideo, selected, shotStrip, stripDraft, library.workspaceMode, addShotStripEntries, dismissShotStripDraft])
 
   // ── 图片工具编排 ───────────────────────────────────────────────
   //
@@ -652,6 +838,7 @@ export function Stage(props) {
   const showChoose = !editorOpen && !stageJob && !draftCard.pending && (showNewDraft || !image)
   const showPrint = Boolean(image && !editorOpen && !showNewDraft && !isMesh3d && !isVideo && !(compareOpen && compareUrl))
   React.useLayoutEffect(() => {
+    void imageKey
     const img = printImageRef.current
     if (showPrint && img && img.complete && img.naturalWidth > 0) {
       img.parentElement?.setAttribute('data-image-ready', 'true')
@@ -663,12 +850,45 @@ export function Stage(props) {
   // 草稿卡只在「当前表单首帧仍是它锁定的那张尾帧」时成立：普通「转视频」换了首帧、
   // 或草稿被放弃后，续写上下文必须一起作废，否则会把上一段的上下文带进新草稿。
   const activeDraftFrame = referenceListOf(formFields.references || [])[0]?.path || ''
+  // 等待态画面属于「这次任务」，不属于当前表单：首帧优先取任务参数 / 接力条草稿，
+  // 再回退到表单参考槽，避免用户切去看了别的作品后等待态换成别人的图。
+  const waitingFirstFrameUrl = (() => {
+    const params = (stageJob && stageJob.params) || {}
+    const sources = Array.isArray(params.referenceSources) ? params.referenceSources : []
+    const firstSource = typeof sources[0] === 'string' ? sources[0].trim() : ''
+    if (firstSource) return referenceUrlOf(firstSource)
+    const taskRefs = Array.isArray(params.references) ? params.references : []
+    const firstTaskRef = typeof taskRefs[0] === 'string' ? taskRefs[0].trim() : ''
+    if (firstTaskRef) return referenceUrlOf(firstTaskRef)
+    if (stripDraft && stripDraft.url && stripDraft.framePath && activeDraftFrame === stripDraft.framePath) {
+      return stripDraft.url
+    }
+    return referenceListOf(formFields.references)[0]?.url || ''
+  })()
+  // 生成中的接力条草稿属于在途任务：表单被别的作品回填、首帧被换掉都只是「换了视图」，
+  // 不能因此静默销毁这张卡片，否则用户再也回不到等待态。
+  const stripDraftJobInFlight = Boolean(
+    stripDraft
+    && stripDraft.status === 'generating'
+    && stripDraft.jobId
+    && pendingJobs.some((job) => job && job.id === stripDraft.jobId),
+  )
   React.useEffect(() => {
     if (!stripDraft) return
+    if (stripDraftJobInFlight) return
+    // 失败 / 取消后钉住的草稿：用户切去看别的作品不算放弃它，仍然保留可重试入口。
+    if (stripDraft.pinned === true) return
     if (showNewDraft && activeDraftFrame === stripDraft.framePath) return
     if (library.workspaceMode === 'work') return
-    setStripDraft(null)
-  }, [stripDraft, showNewDraft, activeDraftFrame, library.workspaceMode])
+    dismissShotStripDraft()
+  }, [
+    stripDraft,
+    stripDraftJobInFlight,
+    showNewDraft,
+    activeDraftFrame,
+    library.workspaceMode,
+    dismissShotStripDraft,
+  ])
   const formPreset = (compute.presets || []).find((option) => option && option.id === formFields.presetId) || null
   const forkIsVideo = Boolean((formPreset && formPreset.mediaType === 'video') || formFields.mediaType === 'video')
   const forkRatio = forkIsVideo
@@ -912,6 +1132,7 @@ export function Stage(props) {
       onReroll={() => actions.reroll(selected)}
       rerollDisabled={bareImportFamily}
       rerollTitle={bareImportFamily ? t('studio.import.rerollDisabled') : t('studio.action.rerollHint')}
+      // biome-ignore lint/correctness/useHookAtTopLevel: action handler, not a React hook
       onUseReference={() => actions.useAsReference(selected)}
       onAnimate={
         image && !isVideo && !isMesh3d && actions && typeof actions.animateImage === 'function'
@@ -1041,7 +1262,9 @@ export function Stage(props) {
     const continuation = isVideoDraft ? continuationOf({ references: refs, draft: stripDraft }) : null
     const lockedFrames = isVideoDraft && refs.length > 0
     const draftExecuting = Boolean(draftCard.pending || stageJob)
-    const stripDraftStatus = draftCard.pending || stageJob ? 'generating' : stripDraft?.status
+    // 状态以草稿卡自己为准：只有它挂着自己的在途任务 id 才是「生成中」，
+    // 不能因为别的画布有排队任务就把仍在编辑的草稿标成生成中。
+    const stripDraftStatus = stripDraft?.jobId ? 'generating' : stripDraft?.status
     // 锁入首帧 / 尾帧后绝不落回灵感墙：灵感墙只在「没有锁帧、没有任务」的空草稿时出现。
     const showVisualInspiration = ui.panelMode !== 'chat'
       && !draftExecuting
@@ -1098,7 +1321,7 @@ export function Stage(props) {
                   t={t}
                   job={stageJob}
                   statusText={stageProgressText}
-                  firstFrameUrl={refs[0]?.url || ''}
+                  firstFrameUrl={waitingFirstFrameUrl}
                   onOpenLogs={typeof ui?.openLogs === 'function' ? ui.openLogs : undefined}
                   onCancel={typeof compute?.cancelJob === 'function' ? compute.cancelJob : undefined}
                   cancelling={isJobCancelling(stageJob, compute?.cancellingIds)}
@@ -1115,7 +1338,9 @@ export function Stage(props) {
                   continuation={continuation}
                   executing={false}
                   backAvailable={shotStrip.length > 0}
+                  backShotNumber={shotStrip.length}
                   onBackToShot={backToPreviousShot}
+                  onFocusPrompt={requestPromptFocus}
                   onOpenShotStrip={backToPreviousShot}
                 />
               ) : (
@@ -1160,32 +1385,29 @@ export function Stage(props) {
           </div>
         </div>
         )}
-        {/* 接力条跨态可见：续写草稿态继续展示分镜链，切回原视频后同样保留。 */}
-        {isVideoDraft && shotStrip.length > 0 ? (
+        {/* 接力条跨态可见：已有接力链或续写草稿时展示，空草稿态不挂无效的「从尾帧续写」入口。 */}
+        {isVideoDraft && (shotStripOpen || shotStrip.length > 0 || Boolean(stripDraft)) ? (
           <ShotStrip
             t={t}
+            open={shotStripOpen}
             shots={shotStrip}
             activePath={shotStrip[shotStrip.length - 1]?.path || ''}
-            currentInStrip={false}
             sequentialPlaying={false}
             extendBusy={extendBusy}
             concatBusy={concatBusy}
             draft={stripDraft ? { ...stripDraft, status: stripDraftStatus } : null}
             mode="draft"
-            onExtend={() => {}}
-            onAddCurrent={() => {}}
+            onOpen={() => openShotStripWithShot(shotStrip[shotStrip.length - 1]?.entry)}
+            onExtend={extendFromLastFrame}
+            onPickShots={openShotPicker}
             onSelectShot={openShotPreview}
-            onMoveShot={(from, to) => setShotStrip((prev) => reorderShots(prev, from, to))}
-            onRemoveShot={(path) => setShotStrip((prev) => removeShotFromStrip(prev, path))}
-            onRerollShot={(shot) => {
-              if (shot?.entry && actions && typeof actions.reroll === 'function') {
-                actions.reroll(shot.entry)
-              }
-            }}
+            onMoveShot={moveShotStrip}
+            onRemoveShot={removeShotStrip}
             onOpenDraft={openDraftFromStrip}
             onDismissDraft={dismissStripDraft}
-            onToggleSequential={() => {}}
+            onToggleSequential={() => setSequentialPlaying(!sequentialPlaying)}
             onConcat={handleConcatShots}
+            onClose={exitShotStrip}
           />
         ) : null}
         {!isVideoDraft ? (
@@ -1289,7 +1511,7 @@ export function Stage(props) {
                     t={t}
                     job={stageJob}
                     statusText={stageProgressText}
-                    firstFrameUrl={refs[0]?.url || ''}
+                    firstFrameUrl={waitingFirstFrameUrl}
                     onOpenLogs={typeof ui?.openLogs === 'function' ? ui.openLogs : undefined}
                     onCancel={typeof compute?.cancelJob === 'function' ? compute.cancelJob : undefined}
                     cancelling={isJobCancelling(stageJob, compute?.cancellingIds)}
@@ -1306,7 +1528,9 @@ export function Stage(props) {
                   continuation={continuation}
                   executing={false}
                   backAvailable={shotStrip.length > 0}
+                  backShotNumber={shotStrip.length}
                   onBackToShot={backToPreviousShot}
+                  onFocusPrompt={requestPromptFocus}
                   onOpenShotStrip={backToPreviousShot}
                 />
               ) : stageJob ? null : (
@@ -1382,6 +1606,7 @@ export function Stage(props) {
                   if (kind === 'depth') {
                     // 深度图直接进 ControlNet depth 槽（含「当前预设不支持时自动切预设」）。
                     return Boolean(
+                      // biome-ignore lint/correctness/useHookAtTopLevel: action handler, not a React hook
                       actions?.useMesh3dCaptureAsControl?.({
                         dataUrl: captured?.dataUrl,
                         width: captured?.width,
@@ -1391,6 +1616,7 @@ export function Stage(props) {
                   }
                   // 法线 / 参考图：先导入成作品，再放进 2D 参考图槽。
                   if (!entry?.image) return false
+                  // biome-ignore lint/correctness/useHookAtTopLevel: action handler, not a React hook
                   return Boolean(actions?.useAsReference?.(entry))
                 }}
                 onPaint={({ meshPath }) =>
@@ -1669,25 +1895,32 @@ export function Stage(props) {
         {isVideo ? (
           <ShotStrip
             t={t}
+            open={shotStripOpen}
             shots={shotStrip}
             activePath={image?.path || ''}
-            currentInStrip={Boolean(image?.path && shotStrip.some((shot) => shot.path === image.path))}
             sequentialPlaying={sequentialPlaying}
             extendBusy={extendBusy}
             concatBusy={concatBusy}
             draft={stripDraft}
+            external={
+              image?.path && !shotStrip.some((shot) => shot.path === image.path)
+                ? {
+                    path: image.path,
+                    label: prompt || image.file || image.path,
+                    onAppend: appendCurrentToStrip,
+                    onReplace: replaceStripWithCurrent,
+                    requireConfirm: shotStrip.length >= 2 || Boolean(stripDraft),
+                  }
+                : null
+            }
+            onOpen={() => openShotStripWithShot(selected)}
             onExtend={extendFromLastFrame}
-            onAddCurrent={() => setShotStrip((prev) => addShotToStrip(prev, selected))}
+            onPickShots={openShotPicker}
             onSelectShot={(shot) => {
               openShotPreview(shot)
             }}
-            onMoveShot={(from, to) => setShotStrip((prev) => reorderShots(prev, from, to))}
-            onRemoveShot={(path) => setShotStrip((prev) => removeShotFromStrip(prev, path))}
-            onRerollShot={(shot) => {
-              if (shot?.entry && actions && typeof actions.reroll === 'function') {
-                actions.reroll(shot.entry)
-              }
-            }}
+            onMoveShot={moveShotStrip}
+            onRemoveShot={removeShotStrip}
             onOpenDraft={openDraftFromStrip}
             onDismissDraft={dismissStripDraft}
             onToggleSequential={() => {
@@ -1707,8 +1940,31 @@ export function Stage(props) {
               }
             }}
             onConcat={handleConcatShots}
+            onClose={exitShotStrip}
           />
         ) : isMesh3d ? null : dock}
+
+        {shotPickerOpen ? (
+          <WorkPickerModal
+            t={t}
+            open
+            onClose={() => setShotPickerOpen(false)}
+            works={library.gallery || []}
+            favorites={library.favorites || []}
+            collections={library.collections || []}
+            hasMore={Boolean(library.hasMore)}
+            loadingMore={Boolean(library.loadingMore)}
+            onLoadMore={typeof library.loadMore === 'function' ? library.loadMore : undefined}
+            mode="multiple"
+            maxSelect={12}
+            selectedPaths={shotStrip.map((shot) => shot.path)}
+            mediaFilter="video"
+            excludeConcat
+            title={t('studio.video.workPickerTitle')}
+            confirmLabel={t('studio.video.workPickerConfirm')}
+            onSelect={handleShotPickerSelect}
+          />
+        ) : null}
 
         {zoomPresence.mounted && !isMesh3d ? (
           <Lightbox

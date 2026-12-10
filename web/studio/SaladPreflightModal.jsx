@@ -133,10 +133,15 @@ export function SaladPreflightModal({
   }, [refreshQuote, quoteParams])
 
   const quoteCandidates = Array.isArray(preview?.candidates) ? preview.candidates : []
+  const quoteCandidatesRef = React.useRef(quoteCandidates)
+  quoteCandidatesRef.current = quoteCandidates
+  const quoteUpdatedAt = quote.dataUpdatedAt
   React.useEffect(() => {
-    if (!active || quoteCandidates.length === 0) return
-    setSelectedGpuId((prev) => (quoteCandidates.some((c) => c.id === prev) ? prev : quoteCandidates[0].id ?? null))
-  }, [active, quote.dataUpdatedAt])
+    void quoteUpdatedAt
+    const candidates = quoteCandidatesRef.current
+    if (!active || candidates.length === 0) return
+    setSelectedGpuId((prev) => (candidates.some((c) => c.id === prev) ? prev : candidates[0].id ?? null))
+  }, [active, quoteUpdatedAt])
 
   useFocusTrap({
     active,

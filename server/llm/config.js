@@ -306,7 +306,7 @@ export function normalizeLlmPatch(patch) {
   }
   const value = {}
 
-  if (Object.prototype.hasOwnProperty.call(patch, 'provider')) {
+  if (Object.hasOwn(patch, 'provider')) {
     const provider = typeof patch.provider === 'string' ? patch.provider.trim() : patch.provider
     if (!PROVIDER_IDS.includes(provider)) {
       return { ok: false, code: 'invalid_request', message: `provider 必须是 ${PROVIDER_IDS.join(' / ')} 之一` }
@@ -314,7 +314,7 @@ export function normalizeLlmPatch(patch) {
     value.provider = provider
   }
 
-  if (Object.prototype.hasOwnProperty.call(patch, 'baseUrl')) {
+  if (Object.hasOwn(patch, 'baseUrl')) {
     if (typeof patch.baseUrl !== 'string') {
       return { ok: false, code: 'invalid_request', message: 'baseUrl 必须是字符串' }
     }
@@ -328,7 +328,7 @@ export function normalizeLlmPatch(patch) {
     }
   }
 
-  if (Object.prototype.hasOwnProperty.call(patch, 'model')) {
+  if (Object.hasOwn(patch, 'model')) {
     if (typeof patch.model !== 'string') {
       return { ok: false, code: 'invalid_request', message: 'model 必须是字符串' }
     }
@@ -337,7 +337,7 @@ export function normalizeLlmPatch(patch) {
 
   const clear = patch.clearLlmApiKey === true
   if (clear) value.clearLlmApiKey = true
-  if (Object.prototype.hasOwnProperty.call(patch, 'apiKey')) {
+  if (Object.hasOwn(patch, 'apiKey')) {
     if (typeof patch.apiKey !== 'string') {
       return { ok: false, code: 'invalid_request', message: 'apiKey 必须是字符串' }
     }
@@ -346,7 +346,7 @@ export function normalizeLlmPatch(patch) {
     if (key && !clear) value.apiKey = key
   }
 
-  if (Object.prototype.hasOwnProperty.call(patch, 'reasoningEffort')) {
+  if (Object.hasOwn(patch, 'reasoningEffort')) {
     const effort = typeof patch.reasoningEffort === 'string' ? patch.reasoningEffort.trim() : patch.reasoningEffort
     if (!REASONING_EFFORTS.includes(effort)) {
       return {

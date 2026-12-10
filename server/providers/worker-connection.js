@@ -183,6 +183,16 @@ export function publicCapabilitiesOf(payload) {
     result_modes: strings(capabilities.result_modes),
     events: capabilities.events === true,
     artifact_range: capabilities.artifact_range === true,
+    // 阅后即焚 + 零落盘诊断位：只用于 UI/日志展示，Host 的实际删除调用是无条件的
+    // （老 Worker 缺这个字段、代理剥掉这个字段，都不该让远端内存永远不释放）。
+    artifact_delete: capabilities.artifact_delete === true,
+    zero_disk: capabilities.zero_disk === true,
+    ...(Number.isFinite(Number(capabilities.artifact_max_mb)) && Number(capabilities.artifact_max_mb) > 0
+      ? { artifact_max_mb: Math.round(Number(capabilities.artifact_max_mb)) }
+      : {}),
+    // 应用层加密（阶段 3）：只用于 UI / 日志展示「这条链路是密文」。
+    // Host 的实际握手由 /health.e2ee 驱动，不看这个位。
+    ...(capabilities.e2ee === 'v1' ? { e2ee: 'v1' } : {}),
     tools: strings(capabilities.tools),
     loaders: strings(capabilities.loaders),
     reference: capabilities.reference === true,

@@ -50,6 +50,12 @@ export function Rail(props) {
   const ctx = useOptionalStudioContext()
   const { t, isEn, ui, form, actions, library, embedded, compute } = { ...(ctx || {}), ...props }
   const mesh3dMode = ui?.panelMode === 'mesh3d'
+  // 线稿/草图参考（Phase 2.4）：放开 SDXL ControlNet 的 lineart / scribble / canny 模式，
+  // 与姿势库（depth）在左栏并列展示，各自独立响应状态与未提交变更圆点。
+  const sketchControlModes = React.useMemo(
+    () => controlModesOf(form?.activePreset).filter((item) => item !== 'depth'),
+    [form?.activePreset],
+  )
   // Studio 的外壳已经包了 .ofs-panel；embedded 时这里只提供内容，避免嵌套卡片。
   const mesh3dContent = (
     <Mesh3DForm
@@ -212,12 +218,7 @@ export function Rail(props) {
       return false
     }
   })()
-  // 线稿/草图参考（Phase 2.4）：放开 SDXL ControlNet 的 lineart / scribble / canny 模式，
-  // 与姿势库（depth）在左栏并列展示，各自独立响应状态与未提交变更圆点。
-  const sketchControlModes = React.useMemo(
-    () => controlModesOf(activePreset).filter((item) => item !== 'depth'),
-    [activePreset],
-  )
+
   const poseChanged = Boolean(controlChanged && fields.control?.mode === 'depth')
   const sketchControlChanged = Boolean(
     controlChanged && fields.control && fields.control.mode !== 'depth',

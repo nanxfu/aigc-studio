@@ -9,7 +9,7 @@
  *    避免把本机调试流量写进生产 D1（本地 runs.jsonl 账本不受影响）。
  */
 
-import { join, sep } from 'node:path'
+import { sep } from 'node:path'
 import { httpText } from './net.js'
 
 export const DEFAULT_TELEMETRY_ENDPOINT = 'https://aigc-studio-8rj.pages.dev/api/telemetry'

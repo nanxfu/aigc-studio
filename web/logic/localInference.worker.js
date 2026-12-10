@@ -60,6 +60,7 @@ async function loadOrt(ortUrl, wasmDir) {
   if (ortPromise) return ortPromise
   ortPromise = (async () => {
     const ort = await import(/* @vite-ignore */ ortUrl)
+    if (ort?.env) ort.env.logLevel = 'error'
     if (ort?.env?.wasm) {
       ort.env.wasm.wasmPaths = wasmDir
       ort.env.wasm.numThreads = 1

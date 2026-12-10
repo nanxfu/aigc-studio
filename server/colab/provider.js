@@ -15,7 +15,10 @@
 
 import { buildRemoteLauncher } from '../kernel.js'
 import { META_DIR } from '../paths.js'
+import { readFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 import { rememberAssignment, rememberAssignmentRequest, forgetAssignment, recordedAssignments } from './assignments.js'
 import {
   PENDING_CLEANUP_MAX_ATTEMPTS,
@@ -42,14 +45,38 @@ import {
   listKernels,
   lookupAssignment,
 } from './client.js'
+import { createColabProxyBridge } from './proxy-bridge.js'
 
 const BOOTSTRAP_PATH = '/content/imagen_bootstrap.py'
+const BRIDGE_AGENT_PATH = '/content/imagen_bridge_agent.py'
+/** 容器内 agent 从 `/content` 导入：与启动器同目录，Kernel 重启后仍可重新加载。 */
+const BRIDGE_AGENT_SOURCE = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'worker', 'colab_bridge_agent.py')
 const ENDPOINT_FILE = `/content/${META_DIR}_endpoint.json`
 const DAEMON_LOG = '/content/imagen-daemon.log'
 const BEAT_INTERVAL_MS = 30_000
 const PING_INTERVAL_MS = 60_000
 const TOKEN_REFRESH_MS = 20 * 60_000
 const BEAT_CODE = `open('/content/${META_DIR}_beat','w').write(str(__import__('time').time()))`
+
+/** 启动远端桥 agent（独立 Kernel 内的后台线程池）。 */
+const START_BRIDGE_AGENT_CODE = `
+import sys, importlib
+from pathlib import Path
+sys.path.insert(0, str(Path('/content')))
+_agent = importlib.import_module('imagen_bridge_agent')
+_agent.start(%d)
+print('BRIDGE_AGENT_READY')
+`
+
+/**
+ * 数据面回退开关：只有显式 `AIGC_STUDIO_COLAB_TUNNEL=cloudflare` 才走旧隧道。
+ * 非法值不回退（否则一次笔误就把 cloudflared 下载放回冷启动路径）。
+ */
+export function colabTunnelMode(env = process.env) {
+  return String(env.AIGC_STUDIO_COLAB_TUNNEL ?? '').trim().toLowerCase() === 'cloudflare'
+    ? 'cloudflare'
+    : 'none'
+}
 
 /** 启动器命令行：脱离 Kernel 会话常驻，输出落到文件，Host 可随时读回。 */
 const START_DAEMON_CODE = `
@@ -77,6 +104,8 @@ export class ColabProvider {
     this.sessions = new Map()
     this.lastHandle = null
     this.keepAliveInFlight = null
+    // 同一 assignment 的建桥单飞：两个 bridge 各自幂等仍会各建一个 Kernel，直接翻倍计费。
+    this.bridgeStarts = new Map()
     this.lastBeatAt = 0
     this.lastPingAt = 0
     this.lastRefreshAt = 0
@@ -84,7 +113,7 @@ export class ColabProvider {
     this.sessionLabels = {
       provisioning: '正在连接 Colab 实例',
       handshake: '已连接 Colab，正在等待 Worker 握手',
-      waitingEndpoint: 'Colab 实例创建中，等待隧道地址',
+      waitingEndpoint: 'Colab 实例创建中，等待远端 Worker 就绪',
       stoppedProvisioning: '已停止 Colab 实例申请并请求释放；释放失败时下次启动会继续补清理',
       stoppedWorker: '已停止 Colab 实例并结束计费',
     }
@@ -105,6 +134,14 @@ export class ColabProvider {
         tokenExpiresInSeconds: handle.proxyTokenExpiresInSeconds,
       },
     }
+  }
+
+  /**
+   * 公开的 assignment 视图：live 工具（tools/colab/*）与服务端内部共用同一份归一逻辑，
+   * 避免工具里手拼 runtimeProxyInfo 与真实取数漂移。
+   */
+  assignmentOf(handle) {
+    return this.#assignmentOf(handle)
   }
 
   async #token() {
@@ -225,6 +262,7 @@ export class ColabProvider {
       await forgetAssignment(this.ctx, requestId)
       if (run.signal?.aborted || run.isCurrent?.() === false) throw new ProviderError('stale', '启动已取消')
       onProgress({ phase: 'push', detail: '实例就绪，正在上传远端代码', persist: false })
+      const tunnelMode = colabTunnelMode()
       const launcher = await buildRemoteLauncher({
         config: {
           ...daemonConfig,
@@ -232,20 +270,30 @@ export class ColabProvider {
           ntfy_topic: '',
           work_dir: '/content',
           endpoint_file: ENDPOINT_FILE,
+          // 数据面：none 时 daemon 不起任何隧道进程，端口由内核分配并经 ready 落盘。
+          tunnel_mode: tunnelMode,
+          // 端口不再对外承诺：让内核分配，避免与 Jupyter 8080 或旧固定端口冲突。
+          ...(tunnelMode === 'none' ? { port: 0 } : {}),
         },
       })
       await uploadFile(this.#assignmentOf(handle), BOOTSTRAP_PATH, launcher, { signal: run.signal })
+      if (tunnelMode === 'none') {
+        // 桥 agent 独立上传：Kernel 里 import 它，与 daemon 的 ZIP 包互不影响。
+        const agentSource = await readFile(BRIDGE_AGENT_SOURCE, 'utf8')
+        await uploadFile(this.#assignmentOf(handle), BRIDGE_AGENT_PATH, agentSource, { signal: run.signal })
+      }
+      this.log.info(`colab_tunnel_mode mode=${tunnelMode}`)
 
       onProgress({ phase: 'queue', detail: '代码已上传，正在启动远端 daemon', persist: false })
       handle.kernelId = await createKernel(this.#assignmentOf(handle))
-      onProgress({ phase: 'queue', kernelId: handle.kernelId, detail: '远端代码已启动，等待隧道地址', persist: false })
+      onProgress({ phase: 'queue', kernelId: handle.kernelId, detail: '远端代码已启动，等待 Worker 就绪', persist: false })
       const socket = new KernelSocket(this.#assignmentOf(handle), handle.kernelId, { log: this.log })
       this.sessions.set(handle.assignmentEndpoint, { socket, handle })
       rememberAssignment(this.ctx, handle)
       await socket.connect({ signal: run.signal })
       await socket.execute(START_DAEMON_CODE, { timeoutMs: 90000 })
       if (run.signal?.aborted || run.isCurrent?.() === false) throw new ProviderError('stale', '启动已取消')
-      onProgress({ phase: 'queue', detail: '远端 daemon 已启动，等待隧道地址', persist: false })
+      onProgress({ phase: 'queue', detail: '远端 daemon 已启动，等待 Worker 就绪', persist: false })
       return handle
     } catch (error) {
       // 启动半途失败：立刻释放实例，别让它空烧 CCU。
@@ -275,8 +323,74 @@ export class ColabProvider {
       throw new ProviderError(mapBootError(payload.code), String(payload.message || '远端启动失败').slice(0, 700))
     }
     if (!payload?.endpoint) return null
+    if (payload.provider === 'colab_local') {
+      // 回退模式不建桥：provider 不是 colab_local 时保持原有返回逻辑。
+      return this.#startLocalBridge(handle, payload, run)
+    }
     handle.endpointUrl = payload.endpoint
     return { endpointUrl: payload.endpoint, channel: payload.provider ?? 'cloudflare' }
+  }
+
+  /**
+   * colab_local：在 Host 起回环桥，endpointUrl 指向本机。
+   *
+   * 幂等：同一 assignment 只建一次（`bridgeStarts` 单飞 + bridge.start() 自身幂等），
+   * 否则每 10s 一拍就会多建一个 Kernel、直接翻倍计费。
+   */
+  async #startLocalBridge(handle, payload, run) {
+    const endpoint = handle.assignmentEndpoint
+    // 复用已建好的桥：url 存在 session 上（bridge 实例本身不持有对外地址）。
+    const session0 = this.sessions.get(endpoint)
+    if (session0?.bridge && session0.bridgeUrl) {
+      handle.endpointUrl = session0.bridgeUrl
+      return { endpointUrl: session0.bridgeUrl, channel: 'colab_local' }
+    }
+    const remotePort = Number(payload.port)
+    if (!Number.isInteger(remotePort) || remotePort <= 0) {
+      throw new ProviderError('remote_error', 'Colab ready 事件缺少有效端口，无法建立本机桥')
+    }
+
+    let start = this.bridgeStarts.get(endpoint)
+    if (!start) {
+      start = (async () => {
+        const assignment = this.#assignmentOf(handle)
+        const kernelId = handle.bridgeKernelId ?? await createKernel(assignment)
+        handle.bridgeKernelId = kernelId
+        const bridge = createColabProxyBridge({
+          remotePort,
+          log: this.log,
+          // 断线重连前先刷新代理令牌：令牌约 1 小时过期，重连时往往正好跨过窗口。
+          refreshProxy: () => this.#refreshProxyIfNeeded(handle, { force: true }),
+          createKernelSocket: async () => {
+            const socket = new KernelSocket(this.#assignmentOf(handle), kernelId, { log: this.log })
+            await socket.connect({ retries: 2, signal: run?.signal })
+            await socket.execute(START_BRIDGE_AGENT_CODE.replace('%d', String(remotePort)), { timeoutMs: 60000 })
+            return socket
+          },
+        })
+        const started = await bridge.start()
+        const session = this.sessions.get(endpoint) ?? { handle }
+        this.sessions.set(endpoint, { ...session, handle, bridge, bridgeKernelId: kernelId, bridgeUrl: started.url, remotePort })
+        return started
+      })()
+      this.bridgeStarts.set(endpoint, start)
+      start.catch(async () => {
+        // 建桥失败要清掉单飞键，否则这一拍之后永远不会重试。
+        this.bridgeStarts.delete(endpoint)
+        // 半途失败可能已经建了 Kernel / 连了 WS：显式关掉，别把连接和配额留在远端。
+        const stale = this.sessions.get(endpoint)
+        await stale?.bridge?.close().catch(() => {})
+        try {
+          stale?.socket?.close()
+        } catch {}
+        if (stale?.bridge) this.sessions.delete(endpoint)
+        handle.bridgeKernelId = null
+        this.log.warn('colab_bridge_start_failed', endpoint)
+      })
+    }
+    const started = await start
+    handle.endpointUrl = started.url
+    return { endpointUrl: started.url, channel: 'colab_local' }
   }
 
   /** 单拍存活探测：实例是否仍在 assignments 中。 */
@@ -340,6 +454,14 @@ export class ColabProvider {
     const endpoint = target?.assignmentEndpoint
     const session = endpoint ? this.sessions.get(endpoint) : null
     if (session) {
+      // 顺序：本地桥 → WS（beat socket 与独立 bridge socket）→ unassign。
+      // 先关桥能让新请求立刻拿到 502，而不是打进一个马上要消失的实例。
+      try {
+        await session.bridge?.close()
+      } catch (error) {
+        this.log.debug('colab_bridge_close_failed', String(error?.message ?? error))
+      }
+      if (session.bridge) this.bridgeStarts.delete(endpoint)
       try {
         session.socket.close()
       } catch {}
@@ -471,6 +593,7 @@ export class ColabProvider {
       proxyToken: hit.runtimeProxyInfo?.token,
       proxyTokenExpiresInSeconds: hit.runtimeProxyInfo?.tokenExpiresInSeconds,
       proxyTokenExpiresAt: Date.now() + Number(hit.runtimeProxyInfo?.tokenExpiresInSeconds ?? 3600) * 1000,
+      // colab_local 的地址是随机回环端口，记录里已被抹成 null：由重建的桥重新给出。
       endpointUrl: record.endpointUrl ?? null,
       accountId: record.handle?.accountId ?? credentialAccount(await readCredentials()),
     }
@@ -489,6 +612,15 @@ export class ColabProvider {
       await socket.connect({ retries: 2 }).catch(() => {})
     }
     this.sessions.set(endpoint, { socket, handle })
+    // colab_local：重读 endpoint_file 拿端口，重建桥并登记。端口只有这一个真相源，
+    // 不从记录里读（Worker 重启后端口会变）。失败就走 releaseRecord，不留僵尸会话。
+    if (record.tunnelProvider === 'colab_local') {
+      const payload = await readFileText(this.#assignmentOf(handle), ENDPOINT_FILE)
+        .then((text) => JSON.parse(text))
+        .catch(() => null)
+      if (!payload || payload.provider !== 'colab_local') return null
+      await this.#startLocalBridge(handle, payload, { signal: null, isCurrent: () => true })
+    }
     return handle
   }
 

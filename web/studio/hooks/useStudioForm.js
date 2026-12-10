@@ -44,22 +44,16 @@ import { clampInt, clampNumber } from '../../logic/clamp.js'
 import { formatText } from '../../logic/format.js'
 import {
   creativeSnapshotOf,
-  draftIdentityOf,
   draftSourceOf,
   draftViewOf,
   formDraftChangesOf,
   formSnapshotOf,
   hasBlankDraftContent,
-  isExecutionOnlyChange,
   isFormDirty,
   lruWorkFormDrafts,
-  MAX_PREVIOUS_BLANK_DRAFTS,
   newCreationPatch,
-  originalPatchOf,
-  parkDraftOf,
 } from '../../logic/form.js'
 import {
-  alignFixedSampling,
   reconcileFormForContext,
 } from '../../logic/formReconcile.js'
 import { buildGenerateBody, presetLabelOf } from '../../logic/generate.js'
@@ -101,21 +95,19 @@ import {
   supportsReferenceOf,
 } from '../../logic/reference.js'
 import {
-  archiveBlankDraftList,
   clearDraftTransition,
   clearWorkDraftTransition,
-  discardPreviousDraftTransition,
-  discardSavedBlankDraftTransition,
+  discardBlankDraftTransition,
+  markBlankDraftSubmittedTransition,
   openDraftTransition,
-  openPreviousDraftTransition,
   parkDraftTransition,
+  reopenBlankDraftTransition,
   replaceBlankDraftState,
   restoreOriginalTransition,
   restoreStudioFormSession,
-  sanitizePersistedForm,
+  settleBlankDraftJobTransition,
 } from '../../logic/studioTransition.js'
 import {
-  controlFeatureEnabled,
   controlModesOf,
   controlDefaultsOf,
   controlStateOf,
@@ -133,7 +125,6 @@ import {
   readSavedMesh3dForm,
   readSavedModePreset,
   readSavedPreset,
-  writeAutosavedDraft,
   writeSavedMesh3dForm,
   writeSavedModePreset,
   writeSavedPreset,
@@ -146,7 +137,6 @@ export {
   readAutosavedDraft,
   readSavedMesh3dForm,
   readSavedModePreset,
-  writeAutosavedDraft,
 }
 
 /** 只比较采样规则，Host 轮询、下载状态与模型列表变化不代表用户的参数已过期。 */
@@ -196,6 +186,8 @@ export function useStudioForm({
     const restored = restoreStudioFormSession({ saved, initialPrompt, emptyForm: INITIAL_FORM_VALUES })
     const mesh3d = readSavedMesh3dForm()
     const autosaved = !saved && !initialPrompt && !restored.form.prompt ? readAutosavedDraft() : null
+    // 旧自动保存草稿一次性迁入统一会话快照后即删除，避免重启后再次恢复出同一份旧内容。
+    if (autosaved) clearAutosavedDraft()
     const hydratedForm = {
       ...restored.form,
       ...(autosaved || {}),
@@ -217,7 +209,6 @@ export function useStudioForm({
   const origin = useFormStore((s) => s.origin)
   const workFormDrafts = useFormStore((s) => s.workFormDrafts)
   const blankDraft = useFormStore((s) => s.blankDraft)
-  const previousBlankDrafts = useFormStore((s) => s.previousBlankDrafts)
 
   // 向后兼容需要 ref 语义的子 hook（如 usePromptRefine）：直接实时委托给 store，零手工同步。
   const formRef = React.useMemo(
@@ -229,20 +220,6 @@ export function useStudioForm({
     [],
   )
 
-  // 300ms 防抖本地自动保存：仅保存「空白画布上已手动编辑的未提交草稿」，
-  // 查看/回填历史作品时绝不覆盖自动保存草稿，防止重启后污染空白画布。
-  React.useEffect(() => {
-    if (origin?.path) return undefined
-    const isEdited = formSnapshotOf(form) !== cleanBaseline
-    if (!isEdited) {
-      if (!form.prompt?.trim() && !form.negative?.trim()) clearAutosavedDraft()
-      return undefined
-    }
-    const timer = setTimeout(() => {
-      writeAutosavedDraft(useFormStore.getState().form)
-    }, 300)
-    return () => clearTimeout(timer)
-  }, [form, cleanBaseline, origin?.path])
   // 当前预设是负向词能力与提示词书写口径的唯一来源（L1 联想 / 质检也用它）；
   // 必须早于 usePromptRefine，不能挪到下面的派生段。
   const activePreset = presets.find((item) => item.id === form.presetId) || null
@@ -317,8 +294,13 @@ export function useStudioForm({
     ? applyRuntimeSizePolicy(activePreset, runtimeSizePolicy)
     : null
   React.useEffect(() => {
+    void activePreset?.id
+    void runtimeSizePolicy
+    void form.width
+    void form.height
+    void form.hiresFix
     if (!framePreset || framePreset.mediaType === 'video') return
-    const current = formRef.current
+    const current = useFormStore.getState().form
     const size = normalizeGenerationSize(
       current.width,
       current.height,
@@ -365,24 +347,36 @@ export function useStudioForm({
 
   // 来源切换只映射精度；采样校准只发生在首次载入或配方升级，避免下载完成 / 轮询抹掉草稿。
   // 当前模型在目标来源不可用时，仍按来源记忆或默认预设回退。
+  const presetSyncCtxRef = React.useRef({ presets, samplingContracts, localGpuPresets, localGpu, sizePresetFor })
+  presetSyncCtxRef.current = { presets, samplingContracts, localGpuPresets, localGpu, sizePresetFor }
   React.useEffect(() => {
+    void presets.length
+    void localGpuPresetKey
+    void samplingContractKey
+    const {
+      presets: curPresets,
+      samplingContracts: curSamplingContracts,
+      localGpuPresets: curLocalGpuPresets,
+      localGpu: curLocalGpu,
+      sizePresetFor: curSizePresetFor,
+    } = presetSyncCtxRef.current
     const providerChanged = prevProviderRef.current !== provider
     prevProviderRef.current = provider
-    if (presets.length === 0) return
+    if (curPresets.length === 0) return
     const previousContracts = samplingContractsRef.current
-    samplingContractsRef.current = samplingContracts
-    const localSet = new Set(Array.isArray(localGpuPresets) ? localGpuPresets : [])
+    samplingContractsRef.current = curSamplingContracts
+    const localSet = new Set(Array.isArray(curLocalGpuPresets) ? curLocalGpuPresets : [])
     const allowedOnProvider = (item) => Boolean(
       item && (presetAvailableForProvider(item, provider) || (provider === 'local-gpu' && localSet.has(item.id))),
     )
     const storeState = useFormStore.getState()
     const prev = storeState.form
-    const current = presets.find((item) => item.id === prev.presetId) || null
+    const current = curPresets.find((item) => item.id === prev.presetId) || null
     // 换来源保持创作模式与参数；只将同一精度偏好映射成该来源可执行的变体。
     if (current && providerChanged && provider === 'local-gpu') {
       const next = reconcileFormForContext(prev, current, {
         provider,
-        localGpu,
+        localGpu: curLocalGpu,
         applyVariant: true,
         alignSampling: !previousContracts,
       })
@@ -392,10 +386,10 @@ export function useStudioForm({
       return
     }
     if (current && (!providerChanged || allowedOnProvider(current))) {
-      const samplingChanged = !previousContracts || previousContracts.get(current.id) !== samplingContracts.get(current.id)
+      const samplingChanged = !previousContracts || previousContracts.get(current.id) !== curSamplingContracts.get(current.id)
       const next = reconcileFormForContext(prev, current, {
         provider,
-        localGpu,
+        localGpu: curLocalGpu,
         applyVariant: provider === 'local-gpu' || Boolean(prev.variantId),
         alignSampling: !previousContracts || (samplingChanged && !providerChanged),
       })
@@ -410,21 +404,21 @@ export function useStudioForm({
       })
       return
     }
-    const pool = presets.filter((item) => allowedOnProvider(item) && !inpaintOnlyOf(item))
-    const fallbackPool = pool.length > 0 ? pool : presets
+    const pool = curPresets.filter((item) => allowedOnProvider(item) && !inpaintOnlyOf(item))
+    const fallbackPool = pool.length > 0 ? pool : curPresets
     const remembered = readSavedPreset(provider)
     const initial = remembered && fallbackPool.some((item) => item.id === remembered)
       ? remembered
       : fallbackPool.some((item) => item.id === defaultPreset)
         ? defaultPreset
-        : presets.some((item) => item.id === defaultPreset)
+        : curPresets.some((item) => item.id === defaultPreset)
           ? defaultPreset
           : fallbackPool[0].id
-    const item = presets.find((option) => option.id === initial)
+    const item = curPresets.find((option) => option.id === initial)
     if (!item) return
-    const sizedItem = sizePresetFor(item)
-    const selected = applyNegativePatch(prev, presetSelectPatch(sizedItem, prev, presets))
-    const reconciled = reconcileFormForContext(selected, item, { provider, localGpu })
+    const sizedItem = curSizePresetFor(item)
+    const selected = applyNegativePatch(prev, presetSelectPatch(sizedItem, prev, curPresets))
+    const reconciled = reconcileFormForContext(selected, item, { provider, localGpu: curLocalGpu })
     useFormStore.getState().commitSession({ form: reconciled })
   }, [presets.length, defaultPreset, provider, localGpuPresetKey, samplingContractKey])
 
@@ -432,18 +426,18 @@ export function useStudioForm({
   // 之后基准只在生成提交、作品回填、新建创作时更新，手动修改不再动它。
   React.useEffect(() => {
     if (cleanBaseline || !form.presetId) return
-    useFormStore.getState().commitSession({ cleanBaseline: formSnapshotOf(form) })
+    useFormStore.getState().commitSession({ cleanBaseline: formSnapshotOf(useFormStore.getState().form) })
   }, [cleanBaseline, form.presetId])
 
   /** 表单补丁统一入口：负向层数据与展示文本在这里保持同步。 */
   function patchForm(partial, options = {}) {
     ui?.dismissHandoffReceipt?.()
     const updated = applyNegativePatch(formRef.current, partial)
-    if (partial && (Object.prototype.hasOwnProperty.call(partial, 'mesh3dModel')
-      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dResolution')
-      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dSeed')
-      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dViews')
-      || Object.prototype.hasOwnProperty.call(partial, 'mesh3dAutoCutout'))) {
+    if (partial && (Object.hasOwn(partial, 'mesh3dModel')
+      || Object.hasOwn(partial, 'mesh3dResolution')
+      || Object.hasOwn(partial, 'mesh3dSeed')
+      || Object.hasOwn(partial, 'mesh3dViews')
+      || Object.hasOwn(partial, 'mesh3dAutoCutout'))) {
       writeSavedMesh3dForm({
         model: normalizeMesh3dModel(updated.mesh3dModel),
         resolution: normalizeMesh3dResolution(updated.mesh3dResolution, mesh3dModelOf(updated.mesh3dModel)),
@@ -455,7 +449,7 @@ export function useStudioForm({
       ? options.provider
       : provider
     const currentPreset = presets.find(item => item.id === updated.presetId)
-    const next = partial && Object.prototype.hasOwnProperty.call(partial, 'variantId') && currentPreset
+    const next = partial && Object.hasOwn(partial, 'variantId') && currentPreset
       ? { ...updated, ...providerVariantPatch(currentPreset, updated, effectiveProvider, localGpu) }
       : updated
     useFormStore.getState().commitSession({ form: next })
@@ -629,10 +623,10 @@ export function useStudioForm({
       state.blankDraft && state.blankDraft.editing === true
         ? { ...state.blankDraft, editing: false }
         : state.blankDraft
-    const recalledControl = Object.prototype.hasOwnProperty.call(partial, 'control')
+    const recalledControl = Object.hasOwn(partial, 'control')
       ? controlStateOf(partial.control)
       : null
-    const recalledReferences = Object.prototype.hasOwnProperty.call(partial, 'references')
+    const recalledReferences = Object.hasOwn(partial, 'references')
       ? referenceListOf(partial.references)
       : []
     if (saved && saved.form) {
@@ -688,7 +682,7 @@ export function useStudioForm({
     if (targetPreset && targetPreset.id) {
       base = applyNegativePatch(base, presetSelectPatch(sizePresetFor(targetPreset), base, presets))
     }
-    const recalledControl = Object.prototype.hasOwnProperty.call(partial, 'control')
+    const recalledControl = Object.hasOwn(partial, 'control')
       && (!targetPreset || supportsControlNetOf(targetPreset))
       ? controlStateOf(partial.control)
       : null
@@ -728,7 +722,6 @@ export function useStudioForm({
       blankDraft: parkedBlank,
     })
     clearRefineState()
-    clearAutosavedDraft()
     ui.showToast(t('studio.toast.newCreation'))
   }
 
@@ -776,8 +769,6 @@ export function useStudioForm({
    */
   function startNewDraftFromWork(options = {}) {
     parkDraft()
-    const state = useFormStore.getState()
-    archiveBlankDraft(state.blankDraft)
     const nextPreset = options && options.preset && options.preset.id ? options.preset : null
     const resolvedPreset = nextPreset || activePreset
     const targetProvider =
@@ -894,16 +885,6 @@ export function useStudioForm({
         changed = true
       }
     }
-    const cleanedDrafts = state.previousBlankDrafts.map(entry => {
-      const refs = referencePurgeOf(entry.form.references || [], [...removed])
-      return refs.length === (entry.form.references || []).length ? entry : {
-        ...entry, form: { ...entry.form, references: refs },
-      }
-    })
-    if (cleanedDrafts.some((entry, index) => entry !== state.previousBlankDrafts[index])) {
-      patch.previousBlankDrafts = cleanedDrafts
-      changed = true
-    }
     // 参考图槽里指向已删作品的路径也要摘掉：留着只会让生成请求以 invalid_path 失败。
     const currentRefs = state.form.references
     if (Array.isArray(currentRefs) && currentRefs.length > 0) {
@@ -937,7 +918,6 @@ export function useStudioForm({
       origin: null,
       workFormDrafts: {},
       blankDraft: null,
-      previousBlankDrafts: [],
     })
     // 润色结果来自旧工作区的提示词，随表单一起清空，避免露出上一轮的标签。
     clearRefineState()
@@ -957,7 +937,6 @@ export function useStudioForm({
       origin: null,
       workFormDrafts: {},
       blankDraft: null,
-      previousBlankDrafts: [],
     })
   }
 
@@ -975,13 +954,6 @@ export function useStudioForm({
 
   function commitFormState(next) {
     useFormStore.getState().commitSession(next)
-  }
-
-  function archiveBlankDraft(entry) {
-    const currentList = useFormStore.getState().previousBlankDrafts
-    const next = archiveBlankDraftList(currentList, entry)
-    if (next === currentList) return
-    useFormStore.getState().commitSession({ previousBlankDrafts: next })
   }
 
   function replaceBlankDraft(entry) {
@@ -1002,30 +974,65 @@ export function useStudioForm({
     return res.opened
   }
 
-  function openPreviousDraft(index) {
+  /** 回到已保存的新画布草稿（保留首帧、提示词与视频参数），供接力条卡片使用。 */
+  function reopenBlankDraft() {
     ui?.dismissHandoffReceipt?.()
-    const res = openPreviousDraftTransition(snapshotFormState(), index, { activePreset })
+    const res = reopenBlankDraftTransition(snapshotFormState())
+    if (!res.opened) return false
     const reconciledForm = reconcileForm(res.state.form, null, { applyVariant: false, alignSampling: false })
     commitFormState(reconciledForm === res.state.form ? res.state : { ...res.state, form: reconciledForm })
-    return res.opened
+    return true
   }
 
-  function discardSavedBlankDraft() {
-    const res = discardSavedBlankDraftTransition(snapshotFormState())
-    commitFormState(res.state)
-    return res.discarded
-  }
-
-  function discardPreviousDraft(index) {
-    const res = discardPreviousDraftTransition(snapshotFormState(), index)
-    commitFormState(res.state)
-    return res.discarded
+  /** 放弃当前未提交的新画布草稿：清空草稿槽并把表单退回干净的新画布。 */
+  function discardBlankDraft() {
+    const before = useFormStore.getState()
+    const slot = before.blankDraft
+    if (slot && slot.pendingJobId) return false
+    // 有内容就允许放弃；草稿还没落进槽位时（实时托管前的同一帧点击）同样算数。
+    const onCanvas = !slot && !before.origin && hasBlankDraftContent(before.form)
+    const editing = Boolean(slot && slot.editing === true) || onCanvas
+    const res = discardBlankDraftTransition(snapshotFormState())
+    if (!res.discarded && !onCanvas) return false
+    // 只有「正在编辑的那份草稿」才需要重置表单；放弃一张托管中的旧草稿时
+    // 不能顺手抹掉用户当前画布上还没提交的内容。
+    if (!editing) {
+      commitFormState(res.state)
+      return true
+    }
+    const state = useFormStore.getState()
+    const next = applyNegativePatch(state.form, newCreationPatch(state.form, activePreset))
+    commitFormState({
+      form: next,
+      cleanBaseline: formSnapshotOf(next),
+      origin: null,
+      blankDraft: null,
+    })
+    clearRefineState()
+    return true
   }
 
   function clearDraft() {
-    clearAutosavedDraft()
     const res = clearDraftTransition(snapshotFormState())
     commitFormState(res.state)
+  }
+
+  /** 新画布提交：保留提交内容与提交前基线，任务失败时据此恢复成未提交草稿。 */
+  function trackSubmittedDraft(jobId, submittedForm, priorBaseline) {
+    const res = markBlankDraftSubmittedTransition(snapshotFormState(), {
+      jobId,
+      submittedForm,
+      priorBaseline,
+    })
+    commitFormState(res.state)
+    return Boolean(res.entry)
+  }
+
+  /** 任务结束结算：done 清自己的槽；failed / cancelled 退回未提交草稿；不匹配的任务直接忽略。 */
+  function settleSubmittedDraft(jobId, status) {
+    const res = settleBlankDraftJobTransition(snapshotFormState(), { jobId, status })
+    if (res.settled) commitFormState(res.state)
+    return res.settled ? { resumed: res.resumed } : null
   }
 
   function clearWorkDraft(path) {
@@ -1049,6 +1056,8 @@ export function useStudioForm({
   //  - 正在编辑某张作品时，只要相对该作品基准有改动就同步进 workFormDrafts[origin.path]，
   //    改回原样时自动移除草稿；
   //  - 正在编辑空白画布草稿时，改动同步写回 blankDraft。
+  const replaceBlankDraftRef = React.useRef(replaceBlankDraft)
+  replaceBlankDraftRef.current = replaceBlankDraft
   React.useEffect(() => {
     const state = useFormStore.getState()
     const currentOrigin = state.origin
@@ -1077,7 +1086,7 @@ export function useStudioForm({
     }
     const currentBlank = state.blankDraft
     if (!currentBlank || currentBlank.editing !== true || currentBlank.form === form) return
-    replaceBlankDraft({ ...currentBlank, form })
+    replaceBlankDraftRef.current({ ...currentBlank, form })
   }, [form])
 
   /**
@@ -1096,7 +1105,7 @@ export function useStudioForm({
     const basePreset = presetOverride || activePreset
     const variantId = variantRequestOf(basePreset, overrides?.variantId ?? currentForm.variantId)
     const effectivePreset = effectivePresetForVariant(basePreset, variantId, options.provider || provider)
-    const effectiveCfg = overrides && Object.prototype.hasOwnProperty.call(overrides, 'cfg')
+    const effectiveCfg = overrides && Object.hasOwn(overrides, 'cfg')
       ? overrides.cfg
       : currentForm.cfg
     // 提交值以两层合并结果为准，并按 negativeActive 门控（不可用时置空串）。
@@ -1251,8 +1260,8 @@ export function useStudioForm({
     const input = partial && typeof partial === 'object' ? partial : {}
     const supportsHiresFix = currentPreset?.supportsHiresFix === true
     const size = normalizeGenerationSize(
-      Object.prototype.hasOwnProperty.call(input, 'width') ? input.width : current.width,
-      Object.prototype.hasOwnProperty.call(input, 'height') ? input.height : current.height,
+      Object.hasOwn(input, 'width') ? input.width : current.width,
+      Object.hasOwn(input, 'height') ? input.height : current.height,
       currentPreset || {},
       { hiresFix: supportsHiresFix },
     )
@@ -1433,17 +1442,17 @@ export function useStudioForm({
     draft,
     workFormDrafts,
     blankDraft,
-    previousBlankDrafts,
-    openPreviousDraft,
-    discardSavedBlankDraft,
-    discardPreviousDraft,
+    discardBlankDraft,
     hasWorkDraft,
     clearWorkDraft,
     draftView,
     draftEditing: Boolean(draftView && draftView.editing),
     parkDraft,
     openDraft,
+    reopenBlankDraft,
     clearDraft,
+    trackSubmittedDraft,
+    settleSubmittedDraft,
     restoreOriginal,
     // 排除项：是否可用 / 模型推荐词（供显隐、占位与配置抬升时自动补词）。
     negativeActive,

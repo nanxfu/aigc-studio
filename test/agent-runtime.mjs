@@ -1035,9 +1035,6 @@ async function main() {
       // mock：首轮调 imagen_batch，之后回到模型；预算触顶后 finishTurn 应直接收敛。
       const mock = await startMultiTurnMock()
       try {
-        const llm = createLlmService({
-          getConfig: () => ({ provider: 'openai', baseUrl: `${mock.origin}/v1`, model: 'gpt-4o-mini', apiKey: 'sk-test' }),
-        })
         // 用 AguiMock 风格：首轮返回 imagen_batch 调用。这里直接复用 run 的 budget 逻辑，
         // 用一个自定义 mock 让它首轮输出 imagen_batch 工具调用。
         const custom = createServer(async (req, res) => {

@@ -441,6 +441,7 @@ export async function runLocalModelCandidates(candidates, options) {
             runtimeLoader: runtimeLoader || (async () => {
               const { ortUrl, wasmDir } = ortPaths()
               const ort = await import(/* @vite-ignore */ ortUrl)
+              if (ort?.env) ort.env.logLevel = 'error'
               if (ort?.env?.wasm) {
                 ort.env.wasm.wasmPaths = wasmDir
                 ort.env.wasm.numThreads = 1

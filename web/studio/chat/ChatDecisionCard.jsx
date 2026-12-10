@@ -1,4 +1,4 @@
-import React from 'react'
+
 
 import { chatDecisionOf } from '../../../shared/chat-decision.js'
 import { Icon } from '../icons.jsx'

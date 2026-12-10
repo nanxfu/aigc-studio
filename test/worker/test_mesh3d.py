@@ -390,7 +390,9 @@ class Mesh3dArtifactTest(DaemonUnitTest):
     def setUp(self) -> None:
         super().setUp()
         self.root = tempfile.mkdtemp(prefix="aigc-mesh3d-artifacts-")
-        self.env = mock.patch.dict(os.environ, {artifacts.ARTIFACT_DIR_ENV: self.root})
+        self.env = mock.patch.dict(
+            os.environ, {artifacts.ARTIFACT_DIR_ENV: self.root, "AIGC_WORKER_ZERO_DISK": "0"}
+        )
         self.env.start()
 
     def tearDown(self) -> None:

@@ -42,6 +42,11 @@ jobs:
         with:
           python-version: '3.11'
 
+      # 零落盘用例要在 Linux 上真正跑 ffmpeg（+faststart 写 memfd），
+      # ubuntu-latest 默认没有装。
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Install Node dependencies
         run: npm ci
 
@@ -102,6 +107,19 @@ jobs:
 
       - name: Worker tests
         run: npm run test:worker
+
+      # 零落盘的 Linux 路径只能在 Linux 上真正验证：本机 runner 上 memfd /
+      # ffmpeg +faststart 是 SKIP 而不是通过。这里显式跑一次并要求 0 skip，
+      # 否则「CI 绿」可能只是整组被跳过。
+      - name: Worker zero-disk Linux path (must not skip)
+        run: |
+          python test/worker/test_ephemeral.py -v 2>&1 | tee ephemeral.log
+          if grep -qE "\\.\\.\\. skipped|skipped=([1-9][0-9]*)" ephemeral.log; then
+            echo "[zero-disk] Linux 上 memfd / ffmpeg 用例被跳过，拒绝通过" >&2
+            exit 1
+          fi
+        env:
+          AIGC_WORKER_ZERO_DISK: "1"
 
       - name: Build web
         run: npm run build:web

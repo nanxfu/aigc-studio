@@ -8,19 +8,20 @@ import assert from 'node:assert/strict'
 
 import { LIMITS } from '../shared/contract.js'
 import { formSnapshotOf } from '../web/logic/form.js'
+import { releaseStripDraftOf } from '../web/logic/shotStrip.js'
 import {
-  archiveBlankDraftList,
   clearDraftTransition,
   clearWorkDraftTransition,
-  discardPreviousDraftTransition,
-  discardSavedBlankDraftTransition,
+  discardBlankDraftTransition,
+  markBlankDraftSubmittedTransition,
   openDraftTransition,
-  openPreviousDraftTransition,
   parkDraftTransition,
+  reopenBlankDraftTransition,
   replaceBlankDraftState,
   restoreOriginalTransition,
   restoreStudioFormSession,
   sanitizePersistedForm,
+  settleBlankDraftJobTransition,
 } from '../web/logic/studioTransition.js'
 
 const EMPTY_FORM = Object.freeze({
@@ -66,7 +67,6 @@ function makeState(overrides = {}) {
     origin: overrides.origin ?? null,
     workFormDrafts: overrides.workFormDrafts ?? {},
     blankDraft: overrides.blankDraft ?? null,
-    previousBlankDrafts: overrides.previousBlankDrafts ?? [],
   }
 }
 
@@ -105,8 +105,7 @@ await test('1. restoreStudioFormSession 在总闸关闭时净化持久化控制�
     assert.equal(restored.form.control, null)
     assert.equal(restored.workFormDrafts['outputs/a/01.png'].form.control, null)
     assert.equal(restored.blankDraft, null, '仅改执行参数的空白草稿应丢弃')
-    assert.equal(restored.previousBlankDrafts.length, 1, '同身份历史草稿应去重')
-    assert.equal(restored.previousBlankDrafts[0].form.prompt, 'neon alley')
+    assert.equal('previousBlankDrafts' in restored, false, '旧快照里的历史草稿栈应被忽略')
   } finally {
     LIMITS.controlEnabled = prevControlEnabled
   }
@@ -121,7 +120,28 @@ await test('2. restoreStudioFormSession 显式传入 initialPrompt 时跳过持�
   const restored = restoreStudioFormSession({ saved, initialPrompt: 'fresh prompt', emptyForm: EMPTY_FORM })
   assert.equal(restored.form.prompt, 'fresh prompt')
   assert.equal(restored.blankDraft, null)
-  assert.deepEqual(restored.previousBlankDrafts, [])
+  assert.equal('previousBlankDrafts' in restored, false)
+})
+
+await test('2b. restoreStudioFormSession 恢复时解挂跨进程残留的在途任务标记', () => {
+  const draftForm = makeForm({ prompt: 'video draft' })
+  const canvasForm = makeForm()
+  const saved = {
+    form: canvasForm,
+    cleanBaseline: formSnapshotOf(canvasForm),
+    origin: null,
+    blankDraft: {
+      form: draftForm,
+      baseline: formSnapshotOf(EMPTY_FORM),
+      editing: true,
+      pendingJobId: 'job-from-last-run',
+      pendingSnapshot: '{"prompt":"video draft"}',
+    },
+  }
+  const restored = restoreStudioFormSession({ saved, emptyForm: EMPTY_FORM })
+  assert.equal(restored.blankDraft.pendingJobId, undefined)
+  assert.equal(restored.blankDraft.pendingSnapshot, undefined)
+  assert.equal(restored.blankDraft.form.prompt, 'video draft')
 })
 
 await test('3. parkDraftTransition 对作品画布独立写入 workFormDrafts 且不污染空白草稿', () => {
@@ -140,7 +160,7 @@ await test('3. parkDraftTransition 对作品画布独立写入 workFormDrafts �
   assert.equal(next.blankDraft, null)
 })
 
-await test('4. parkDraftTransition 在空白画布有旧草稿时归档旧草稿到 previousBlankDrafts 并去重', () => {
+await test('4. parkDraftTransition 在空白画布只覆盖单槽，不再堆历史草稿', () => {
   const first = makeForm({ prompt: 'draft alpha' })
   const second = makeForm({ prompt: 'draft beta' })
   const state = makeState({
@@ -151,9 +171,7 @@ await test('4. parkDraftTransition 在空白画布有旧草稿时归档旧草稿
   })
   const { state: next } = parkDraftTransition(state)
   assert.equal(next.blankDraft.form.prompt, 'draft beta')
-  assert.equal(next.previousBlankDrafts.length, 1)
-  assert.equal(next.previousBlankDrafts[0].form.prompt, 'draft alpha')
-  assert.equal(next.previousBlankDrafts[0].editing, false)
+  assert.equal('previousBlankDrafts' in next, false)
 })
 
 await test('5. openDraftTransition 托管当前脏作品后切入空白草稿编辑态', () => {
@@ -173,52 +191,64 @@ await test('5. openDraftTransition 托管当前脏作品后切入空白草稿编
   assert.equal(next.workFormDrafts['outputs/a/01.png'].form.prompt, 'orig modified')
 })
 
-await test('6. openPreviousDraftTransition 切换历史草稿并把原当前草稿归档', () => {
+await test('6. reopenBlankDraftTransition 把保存槽草稿装回表单且保留首帧与任务标记', () => {
   const current = makeForm({ prompt: 'current blank' })
-  const archived = makeForm({ prompt: 'archived blank' })
   const state = makeState({
-    form: current,
-    cleanBaseline: formSnapshotOf(EMPTY_FORM),
+    form: makeForm(),
+    cleanBaseline: formSnapshotOf(makeForm()),
     origin: null,
-    blankDraft: { form: current, baseline: formSnapshotOf(EMPTY_FORM), editing: true },
-    previousBlankDrafts: [{ form: archived, baseline: formSnapshotOf(EMPTY_FORM), editing: false }],
+    blankDraft: {
+      form: current,
+      baseline: formSnapshotOf(EMPTY_FORM),
+      editing: false,
+      pendingJobId: 'job-1',
+    },
   })
-  const { state: next, opened } = openPreviousDraftTransition(state, 0)
+  const { state: next, opened } = reopenBlankDraftTransition(state)
   assert.equal(opened, true)
-  assert.equal(next.form.prompt, 'archived blank')
+  assert.equal(next.form.prompt, 'current blank')
   assert.equal(next.blankDraft.editing, true)
-  assert.equal(next.previousBlankDrafts.length, 1)
-  assert.equal(next.previousBlankDrafts[0].form.prompt, 'current blank')
+  assert.equal(next.blankDraft.pendingJobId, 'job-1')
 })
 
-await test('7. discardSavedBlankDraftTransition 保护正在编辑的草稿，允许放弃非编辑草稿', () => {
+await test('7. discardBlankDraftTransition 允许放弃有内容的草稿，但绝不丢弃提交中的草稿', () => {
   const editingState = makeState({
     blankDraft: { form: makeForm({ prompt: 'typing' }), baseline: formSnapshotOf(EMPTY_FORM), editing: true },
   })
-  assert.equal(discardSavedBlankDraftTransition(editingState).discarded, false)
+  assert.equal(discardBlankDraftTransition(editingState).discarded, true)
 
-  const savedState = makeState({
-    blankDraft: { form: makeForm({ prompt: 'saved' }), baseline: formSnapshotOf(EMPTY_FORM), editing: false },
+  const pendingState = makeState({
+    blankDraft: {
+      form: makeForm({ prompt: 'running' }),
+      baseline: formSnapshotOf(EMPTY_FORM),
+      editing: true,
+      pendingJobId: 'job-9',
+    },
   })
-  const res = discardSavedBlankDraftTransition(savedState)
-  assert.equal(res.discarded, true)
-  assert.equal(res.state.blankDraft, null)
+  assert.equal(discardBlankDraftTransition(pendingState).discarded, false)
+
+  const emptyState = makeState({
+    blankDraft: { form: makeForm(), baseline: formSnapshotOf(EMPTY_FORM), editing: true },
+  })
+  assert.equal(discardBlankDraftTransition(emptyState).discarded, false)
 })
 
-await test('8. discardPreviousDraftTransition 按索引精确删除单条历史草稿', () => {
-  const state = makeState({
-    previousBlankDrafts: [
-      { form: makeForm({ prompt: 'one' }), baseline: formSnapshotOf(EMPTY_FORM) },
-      { form: makeForm({ prompt: 'two' }), baseline: formSnapshotOf(EMPTY_FORM) },
-    ],
+await test('8. markBlankDraftSubmittedTransition 记下提交内容、提交前基线与任务 id', () => {
+  const submitted = makeForm({ prompt: 'submitted video', mediaType: 'video', references: [{ path: 'outputs/frame.png' }] })
+  const priorBaseline = formSnapshotOf(makeForm())
+  const { state: next, entry } = markBlankDraftSubmittedTransition(makeState(), {
+    jobId: 'job-42',
+    submittedForm: submitted,
+    priorBaseline,
   })
-  const res = discardPreviousDraftTransition(state, 0)
-  assert.equal(res.discarded, true)
-  assert.deepEqual(res.state.previousBlankDrafts.map((e) => e.form.prompt), ['two'])
-  assert.equal(discardPreviousDraftTransition(state, 9).discarded, false)
+  assert.ok(entry)
+  assert.equal(next.blankDraft.pendingJobId, 'job-42')
+  assert.equal(next.blankDraft.baseline, priorBaseline)
+  assert.equal(next.blankDraft.form.prompt, 'submitted video')
+  assert.equal(typeof next.blankDraft.pendingSnapshot, 'string')
 })
 
-await test('9. clearDraftTransition 提交成功后清理当前作品草稿与同身份空白副本，保留异身份草稿', () => {
+await test('9. clearDraftTransition 提交成功后只清理当前作品草稿，画布草稿与其它作品草稿都保留', () => {
   const submitted = makeForm({ prompt: 'sunset castle' })
   const other = makeForm({ prompt: 'cyberpunk street' })
   const origin = { path: 'outputs/a/01.png', prompt: 'sunset castle' }
@@ -230,17 +260,28 @@ await test('9. clearDraftTransition 提交成功后清理当前作品草稿与�
       'outputs/b/01.png': { form: other },
     },
     blankDraft: { form: makeForm({ prompt: 'sunset castle', steps: 8 }), editing: false },
-    previousBlankDrafts: [
-      { form: makeForm({ prompt: 'sunset castle', seed: '99' }), editing: false },
-      { form: other, editing: false },
-    ],
   })
   const { state: next, changed } = clearDraftTransition(state)
   assert.equal(changed, true)
   assert.equal(next.workFormDrafts['outputs/a/01.png'], undefined)
   assert.ok(next.workFormDrafts['outputs/b/01.png'], '其它作品草稿不受影响')
-  assert.equal(next.blankDraft, null)
-  assert.deepEqual(next.previousBlankDrafts.map((e) => e.form.prompt), ['cyberpunk street'])
+  // 从作品提交不代表用户放弃新画布上的草稿：只清这次真正提交的那一份。
+  assert.equal(next.blankDraft?.form.prompt, 'sunset castle')
+})
+
+await test('9b. clearDraftTransition 从作品提交时保留画布上另一份新草稿', () => {
+  const origin = { path: 'outputs/a/01.png', prompt: 'tuned work' }
+  const pendingVideo = makeForm({ prompt: 'separate canvas draft', mediaType: 'video' })
+  const state = makeState({
+    form: makeForm({ prompt: 'tuned work edited' }),
+    origin,
+    workFormDrafts: { 'outputs/a/01.png': { form: makeForm({ prompt: 'tuned work edited' }) } },
+    blankDraft: { form: pendingVideo, baseline: formSnapshotOf(EMPTY_FORM), editing: false },
+  })
+  const { state: next, changed } = clearDraftTransition(state)
+  assert.equal(changed, true)
+  assert.equal(next.workFormDrafts['outputs/a/01.png'], undefined)
+  assert.equal(next.blankDraft?.form.prompt, 'separate canvas draft')
 })
 
 await test('10. clearWorkDraftTransition 清空当前正编辑的作品草稿时同步还原到原始参数', () => {
@@ -300,23 +341,84 @@ await test('11. restoreOriginalTransition 恢复来源作品原始参数并清�
   assert.equal(next.cleanBaseline, formSnapshotOf(next.form))
 })
 
-await test('12. replaceBlankDraftState 与 archiveBlankDraftList 保持同身份单槽位与控制净化', () => {
+await test('12. replaceBlankDraftState 保持单槽覆盖与控制净化', () => {
   const a = makeForm({ prompt: 'same idea' })
   const b = makeForm({ prompt: 'another idea' })
-  const list = archiveBlankDraftList([{ form: b, editing: false }], { form: a, editing: true })
-  assert.deepEqual(list.map((e) => e.form.prompt), ['same idea', 'another idea'])
-  assert.equal(list[0].editing, false)
-
   const next = replaceBlankDraftState(
-    makeState({ previousBlankDrafts: list }),
+    makeState({ blankDraft: { form: b, editing: false } }),
     { form: a, editing: true },
   )
   assert.equal(next.blankDraft.form.prompt, 'same idea')
-  assert.deepEqual(next.previousBlankDrafts.map((e) => e.form.prompt), ['another idea'])
+  assert.equal('previousBlankDrafts' in next, false)
   assert.equal(sanitizePersistedForm(null), null)
 })
 
-await test('13. restoreOriginalTransition 与 clearWorkDraftTransition 保留来源视频原有的首帧 / 尾帧图', () => {
+await test('13. settleBlankDraftJobTransition 严格匹配 jobId：完成清槽、失败退回草稿，旧任务不误伤新草稿', () => {
+  const submitted = makeForm({ prompt: 'running video', mediaType: 'video' })
+  const priorBaseline = formSnapshotOf(makeForm())
+  const base = markBlankDraftSubmittedTransition(makeState(), {
+    jobId: 'job-7',
+    submittedForm: submitted,
+    priorBaseline,
+  }).state
+
+  const done = settleBlankDraftJobTransition({ ...base, form: submitted }, { jobId: 'job-7', status: 'done' })
+  assert.equal(done.settled, true)
+  assert.equal(done.state.blankDraft, null)
+  assert.equal(done.state.cleanBaseline, formSnapshotOf(submitted))
+
+  const failed = settleBlankDraftJobTransition(
+    { ...base, form: submitted, cleanBaseline: formSnapshotOf(submitted) },
+    { jobId: 'job-7', status: 'failed' },
+  )
+  assert.equal(failed.settled, true)
+  assert.equal(failed.resumed, true, '内容未变时退回未提交草稿并恢复提交前基线')
+  assert.equal(failed.state.blankDraft.pendingJobId, undefined)
+  assert.equal(failed.state.blankDraft.editing, true)
+  assert.equal(failed.state.cleanBaseline, priorBaseline)
+  assert.equal(failed.state.blankDraft.form.prompt, 'running video')
+
+  const cancelled = settleBlankDraftJobTransition(base, { jobId: 'job-7', status: 'cancelled' })
+  assert.equal(cancelled.settled, true)
+  assert.equal(cancelled.state.blankDraft.form.prompt, 'running video')
+
+  // 用户在生成期间写了新草稿：旧任务结束不能清掉或覆写它。
+  const newDraft = makeForm({ prompt: 'brand new idea' })
+  const overwritten = settleBlankDraftJobTransition(
+    { ...base, form: newDraft, blankDraft: { form: newDraft, baseline: priorBaseline, editing: true } },
+    { jobId: 'job-7', status: 'done' },
+  )
+  assert.equal(overwritten.settled, false)
+  assert.equal(overwritten.state.blankDraft.form.prompt, 'brand new idea')
+})
+
+await test('14. releaseStripDraftOf 只解挂自己那份任务，失败 / 取消保留首帧缩略图', () => {
+  const draft = {
+    number: 2,
+    url: '/api/file?path=outputs%2Fframes%2Flast.png',
+    framePath: 'outputs/frames/last.png',
+    status: 'generating',
+    jobId: 'job-9',
+  }
+  const released = releaseStripDraftOf(draft, 'job-9')
+  assert.notEqual(released, draft)
+  assert.equal(released.status, 'draft')
+  assert.equal(released.jobId, undefined)
+  assert.equal(released.framePath, 'outputs/frames/last.png')
+  assert.equal(released.url, draft.url)
+
+  // 别的任务结束不能动这张卡。
+  assert.equal(releaseStripDraftOf(draft, 'job-other'), draft)
+  assert.equal(releaseStripDraftOf(null, 'job-9'), null)
+
+  // 失败 / 取消：钉住卡片并保留首帧，切走再回来仍有重试入口。
+  const pinned = releaseStripDraftOf(draft, 'job-9', { pin: true })
+  assert.equal(pinned.pinned, true)
+  assert.equal(pinned.status, 'draft')
+  assert.equal(pinned.framePath, 'outputs/frames/last.png')
+})
+
+await test('15. restoreOriginalTransition 与 clearWorkDraftTransition 保留来源视频原有的首帧 / 尾帧图', () => {
   const firstFrame = {
     path: 'outputs/20261209/first-frame.png',
     url: '/api/file?path=outputs%2F20261209%2Ffirst-frame.png',

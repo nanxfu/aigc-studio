@@ -54,10 +54,13 @@ export function SettingsStatsSection({
   const summary = filtered.data ?? null
   const unfiltered = provider ? (unfilteredQuery.data ?? null) : summary
   // 外部（清空统计 / 新任务完成）通过 refreshKey 要求重取：key 不是查询参数，只触发 refetch。
+  const refetchStatsRef = React.useRef({ filtered: filtered.refetch, unfiltered: unfilteredQuery.refetch, provider })
+  refetchStatsRef.current = { filtered: filtered.refetch, unfiltered: unfilteredQuery.refetch, provider }
   React.useEffect(() => {
     if (refreshKey === 0) return
-    void filtered.refetch()
-    if (provider) void unfilteredQuery.refetch()
+    const current = refetchStatsRef.current
+    void current.filtered()
+    if (current.provider) void current.unfiltered()
     // 只在外部刷新令牌变化时重取，避免把 refetch 本身当依赖。
   }, [refreshKey])
   // 路由缺失（旧 Host）与真实读取失败分开提示。

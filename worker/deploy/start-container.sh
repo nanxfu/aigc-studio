@@ -79,9 +79,18 @@ fi
 export HF_HOME="${HF_HOME:-$DATA_DIR/hf}"
 export HF_HUB_CACHE="${HF_HUB_CACHE:-$HF_HOME/hub}"
 export AIGC_WORKER_ARTIFACT_DIR="${AIGC_WORKER_ARTIFACT_DIR:-$DATA_DIR/artifacts}"
-mkdir -p "$HF_HOME" "$AIGC_WORKER_ARTIFACT_DIR"
+export AIGC_WORKER_ZERO_DISK="${AIGC_WORKER_ZERO_DISK:-1}"
+# 阶段 3 应用层 E2EE：租用容器默认 auto（装了 cryptography 就握手）。
+# 对外暴露的场景改成 require 才能把「缺库就明文」这条后门关死。
+export AIGC_WORKER_E2EE="${AIGC_WORKER_E2EE:-auto}"
+# 零落盘时产物只在内存里，持久盘上的 artifacts 目录不该被创建——它的存在本身就是
+# 一份误导性的「这里会写文件」的信号。
+if [[ "$AIGC_WORKER_ZERO_DISK" == "0" ]]; then
+  mkdir -p "$AIGC_WORKER_ARTIFACT_DIR"
+fi
+mkdir -p "$HF_HOME"
 log "HF_HOME=$HF_HOME"
-log "ARTIFACT_DIR=$AIGC_WORKER_ARTIFACT_DIR"
+log "ZERO_DISK=$AIGC_WORKER_ZERO_DISK E2EE=$AIGC_WORKER_E2EE ARTIFACT_DIR=$AIGC_WORKER_ARTIFACT_DIR"
 
 # JIT 缓存（Phase 2）：数据盘通常是持久卷（AutoDL /root/autodl-tmp、RunPod /workspace）。
 # 必须在启动 worker_server（从而 import torch/triton）之前写入；指纹分片避免镜像升级后

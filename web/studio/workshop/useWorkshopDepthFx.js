@@ -162,13 +162,27 @@ export function useWorkshopDepthFx({
     writeStoredChoice(EXECUTION_PREF_KEYS.relight, value)
   }
 
+  const channelSyncRef = React.useRef({ depthChannel, normalChannel, depthState, localDepthKey })
+  channelSyncRef.current = { depthChannel, normalChannel, depthState, localDepthKey }
+
   React.useEffect(() => {
+    void channelList
+    void sourceUrl
+    void depthChannel?.url
+    void normalChannel?.url
+    void localDepthKey
     if (!['depth-fx', 'relight'].includes(tool)) return undefined
-    if (depthState.depth && depthState.key === localDepthKey) return undefined
-    if (depthChannel?.url && depthState.depth && depthState.key === `${selectedKey}:${depthChannel.url}`) {
+    const {
+      depthChannel: curDepthChannel,
+      normalChannel: curNormalChannel,
+      depthState: curDepthState,
+      localDepthKey: curLocalDepthKey,
+    } = channelSyncRef.current
+    if (curDepthState.depth && curDepthState.key === curLocalDepthKey) return undefined
+    if (curDepthChannel?.url && curDepthState.depth && curDepthState.key === `${selectedKey}:${curDepthChannel.url}`) {
       return undefined
     }
-    if (!depthChannel?.url) {
+    if (!curDepthChannel?.url) {
       setDepthState((previous) => (
         previous.key === `${selectedKey}:none`
           ? previous
@@ -183,11 +197,11 @@ export function useWorkshopDepthFx({
         : { ...previous, key: `${selectedKey}:loading`, loading: true, error: '' }
     ))
     Promise.all([
-      depthChannel.testPixels
-        ? Promise.resolve(depthChannel.testPixels)
-        : pixelsOfUrl(depthChannel.url, { namespace: workspaceKey }),
-      normalChannel?.url
-        ? (normalChannel.testPixels ? Promise.resolve(normalChannel.testPixels) : pixelsOfUrl(normalChannel.url, { namespace: workspaceKey }))
+      curDepthChannel.testPixels
+        ? Promise.resolve(curDepthChannel.testPixels)
+        : pixelsOfUrl(curDepthChannel.url, { namespace: workspaceKey }),
+      curNormalChannel?.url
+        ? (curNormalChannel.testPixels ? Promise.resolve(curNormalChannel.testPixels) : pixelsOfUrl(curNormalChannel.url, { namespace: workspaceKey }))
         : Promise.resolve(null),
     ]).then(([depthPixels, normalPixels]) => {
       if (!alive) return
@@ -197,7 +211,7 @@ export function useWorkshopDepthFx({
         return
       }
       setDepthState({
-        key: `${selectedKey}:${depthChannel.url}`,
+        key: `${selectedKey}:${curDepthChannel.url}`,
         loading: false,
         depth,
         normal: normalPixels || null,
@@ -212,7 +226,7 @@ export function useWorkshopDepthFx({
     return () => {
       alive = false
     }
-  }, [tool, selectedKey, sourceUrl, workspaceKey, depthChannel?.url, normalChannel?.url, localDepthKey])
+  }, [tool, selectedKey, sourceUrl, workspaceKey, depthChannel?.url, normalChannel?.url, localDepthKey, channelList])
 
   React.useEffect(() => {
     if (tool !== 'depth-fx' && tool !== 'relight') return undefined
@@ -311,6 +325,7 @@ export function useWorkshopDepthFx({
     depthLocalModel,
     t,
     ui,
+    dispatch,
     depthJobId,
   ])
 

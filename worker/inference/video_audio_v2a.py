@@ -15,7 +15,6 @@ import hashlib
 import os
 import shutil
 import subprocess
-import tempfile
 import time
 import urllib.request
 from collections.abc import Callable
@@ -23,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from worker.errors import RequestError
+from worker.text import opaque
 
 DEFAULT_V2A_BACKEND = "mmaudio"
 DEFAULT_V2A_VARIANT = "large_44k_v2"
@@ -37,7 +37,6 @@ SUPPORTED_V2A_CHECKPOINT_EXTS: tuple[str, ...] = (".safetensors", ".pth", ".pt")
 DEFAULT_V2A_STEPS = 25
 DEFAULT_V2A_CFG_STRENGTH = 4.5
 DEFAULT_V2A_SAMPLE_RATE = 44100
-
 
 def _v2a_cache_dir() -> Path:
     root = Path(os.environ.get("AIGC_V2A_CACHE_DIR") or (Path.home() / ".cache" / "aigc-studio" / "v2a"))
@@ -90,7 +89,7 @@ def resolve_v2a_checkpoint_path(
     if repo and filename:
         from huggingface_hub import hf_hub_download
 
-        log(f"[v2a] 正在从 Hugging Face 拉取自定义配音权重：{repo}/{filename}")
+        log(f"[v2a] 正在从 Hugging Face 拉取自定义配音权重：{opaque(repo + '/' + filename)}")
         downloaded = Path(hf_hub_download(repo_id=repo, filename=filename))
         _verify_sha256_if_present(downloaded, expected_sha)
         return downloaded
@@ -105,7 +104,7 @@ def resolve_v2a_checkpoint_path(
             raw_name = f"{raw_name}{ext}"
         dest = cache_dir / f"{url_hash}-{raw_name}"
         if not dest.is_file():
-            log(f"[v2a] 正在下载自定义配音权重：{url}")
+            log(f"[v2a] 正在下载自定义配音权重：{opaque(url)}")
             tmp_dest = dest.with_suffix(dest.suffix + ".part")
             req = urllib.request.Request(url, headers={"User-Agent": "aigc-studio-worker/1.0"})
             with urllib.request.urlopen(req, timeout=180) as resp, tmp_dest.open("wb") as out:
@@ -182,18 +181,24 @@ def mux_audio_into_mp4_bytes(
 ) -> bytes:
     """使用 ``ffmpeg -c:v copy`` 将 WAV 音轨无损混流进已有 MP4 字节流。"""
     exe = ffmpeg_exe or _resolve_ffmpeg_exe()
-    with tempfile.TemporaryDirectory(prefix="aigc-v2a-") as tmp_dir:
-        tmp = Path(tmp_dir)
-        in_mp4 = tmp / "input.mp4"
-        in_wav = tmp / "audio.wav"
-        out_mp4 = tmp / "output.mp4"
-        in_mp4.write_bytes(mp4_bytes)
-        in_wav.write_bytes(wav_bytes)
+    from worker.infra.ephemeral import ephemeral_dir
+
+    with ephemeral_dir("aigc-v2a-") as work:
+        in_mp4 = work.path("input.mp4")
+        in_wav = work.path("audio.wav")
+        out_mp4 = work.path("output.mp4")
+        Path(in_mp4).write_bytes(mp4_bytes)
+        Path(in_wav).write_bytes(wav_bytes)
         cmd = [
             exe,
             "-y",
+            # 输入输出都可能是指向 memfd 的链接（没有后缀可供探测）：全部显式声明格式。
+            "-f",
+            "mp4",
             "-i",
             str(in_mp4),
+            "-f",
+            "wav",
             "-i",
             str(in_wav),
             "-map",
@@ -209,13 +214,17 @@ def mux_audio_into_mp4_bytes(
             "-shortest",
             "-movflags",
             "+faststart",
+            "-f",
+            "mp4",
             str(out_mp4),
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.returncode != 0 or not out_mp4.is_file():
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, check=False, pass_fds=work.fds()
+        )
+        if proc.returncode != 0 or out_mp4.stat().st_size == 0:
             stderr_tail = (proc.stderr or "").strip()[-400:]
             raise RuntimeError(f"ffmpeg 音画混流失败（exit={proc.returncode}）：{stderr_tail}")
-        return out_mp4.read_bytes()
+        return work.read_bytes("output.mp4")
 
 
 def _free_torch_cuda() -> None:
@@ -338,11 +347,14 @@ class MmaudioFoleyBackend:
             log=log,
         )
 
-        with tempfile.TemporaryDirectory(prefix="aigc-v2a-infer-") as tmp_dir:
-            tmp = Path(tmp_dir)
-            in_mp4 = tmp / "clip.mp4"
-            out_wav = tmp / "foley.wav"
-            in_mp4.write_bytes(mp4_bytes)
+        from worker.infra.ephemeral import ephemeral_dir
+
+        # 这里全部是同进程内的库调用（MMAudio 的 load_video + wave 写入），不需要 pass_fds：
+        # 库按后缀判断格式，所以走 /dev/shm 里指向 memfd 的符号链接。
+        with ephemeral_dir("aigc-v2a-infer-") as work:
+            in_mp4 = work.path("clip.mp4")
+            out_wav = work.path("foley.wav")
+            Path(in_mp4).write_bytes(mp4_bytes)
 
             video_info = load_video(in_mp4, max(0.5, float(duration)))
             clip_frames = video_info.clip_frames.unsqueeze(0)
@@ -493,6 +505,7 @@ def apply_v2a_foley_to_results(
                 "variant": variant,
                 "sample_rate": sample_rate,
                 "elapsed_seconds": v2a_elapsed,
+                "seed": seed,
                 "custom_checkpoint": bool(checkpoint),
             }
             next_item["report"] = report

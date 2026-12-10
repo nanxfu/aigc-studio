@@ -102,21 +102,25 @@ async function closeServer(server) {
 }
 
 /** 每个场景用独立工作区，避免记录文件互相干扰。 */
+async function removeDirWithRetry(dir) {
+  // 会话记录是异步写入的：dispose 的收尾可能还在跑，Windows 下并发删除会 ENOTEMPTY，重试即可。
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    try {
+      await rm(dir, { recursive: true, force: true })
+      break
+    } catch (error) {
+      if (attempt === 9) throw error
+      await sleep(20)
+    }
+  }
+}
+
 async function withWorkspace(fn) {
   const workspace = await mkdtemp(join(tmpdir(), 'imagen-session-restore-'))
   try {
     return await fn(workspace)
   } finally {
-    // 会话记录是异步写入的：dispose 的收尾可能还在跑，Windows 下并发删除会 ENOTEMPTY，重试即可。
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      try {
-        await rm(workspace, { recursive: true, force: true })
-        break
-      } catch (error) {
-        if (attempt === 9) throw error
-        await sleep(20)
-      }
-    }
+    await removeDirWithRetry(workspace)
   }
 }
 
@@ -287,6 +291,22 @@ async function scenarioPersistenceRoundtrip() {
       buildSessionRecord({ ...emptySession(), state: 'absent' }, {}) === null &&
         buildSessionRecord({ kernelId: KERNEL_ID }, { token: null }) === null,
     )
+
+    // Q4：colab_local 的回环地址是随机端口，落盘即失效，且回环天然被 isTrustedEndpoint 放行。
+    {
+      const loopback = buildSessionRecord(
+        { ...emptySession(), kernelId: KERNEL_ID, endpointUrl: 'http://127.0.0.1:41234', tunnelProvider: 'colab_local' },
+        { token: TOKEN },
+        { provider: 'colab', handle: { assignmentEndpoint: 'vm-1' } },
+      )
+      check('colab_local 记录不落盘回环地址', loopback?.endpointUrl === null && loopback?.token === TOKEN)
+      const plain = buildSessionRecord(
+        { ...emptySession(), kernelId: KERNEL_ID, endpointUrl: 'https://abc.trycloudflare.com', tunnelProvider: 'cloudflare' },
+        { token: TOKEN },
+        { provider: 'colab', handle: { assignmentEndpoint: 'vm-2' } },
+      )
+      check('colab 回退模式仍落盘 endpointUrl', plain?.endpointUrl === 'https://abc.trycloudflare.com')
+    }
 
     await writeSessionRecord(ctx, record)
     check('记录文件已落盘', await exists(path))

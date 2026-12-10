@@ -13,6 +13,27 @@
 .ofs-panel { container-type: inline-size; }
 .ofs-stage-foot { flex-wrap: wrap; gap: 8px; }
 .ofs-stage-meta { max-width: 100%; flex-wrap: wrap; }
+
+/* 镜头接力工作台：收起态保持单行；展开态头部动作在窄容器里换行，链条横向滚动。 */
+.ofs-shot-bar { flex-wrap: nowrap; }
+.ofs-shot-bar-title { flex: 1 1 auto; min-width: 0; overflow: hidden; }
+.ofs-shot-bar-title > span:not(.ofs-shot-bar-meta) { white-space: nowrap; }
+.ofs-shot-strip-head { row-gap: 6px; }
+
+@container (max-width: 420px) {
+  .ofs-shot-bar-actions .ofs-shot-btn { padding: 0 8px; }
+}
+
+@media (max-width: 760px) {
+  .ofs-shot-bar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .ofs-shot-bar-actions { width: 100%; justify-content: flex-end; }
+  .ofs-shot-strip-actions { width: 100%; justify-content: flex-start; }
+  .ofs-shot-external-actions { width: 100%; justify-content: flex-end; }
+}
+
 .ofs-settings-panel { height: min(560px, calc(100dvh - 48px)); }
 .ofs-prompt-compare-panel { max-height: min(600px, calc(100dvh - 48px)); }
 

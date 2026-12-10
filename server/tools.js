@@ -17,14 +17,13 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { dirname } from 'node:path'
 
-import { LIMITS, PROVIDERS, UPSCALE, WORKSHOP_PIPELINE } from '../shared/contract.js'
+import { LIMITS, UPSCALE, WORKSHOP_PIPELINE } from '../shared/contract.js'
 import { GAME_STYLE_LORAS } from '../shared/game-styles.js'
 import { PRESETS } from '../shared/models.js'
 import { isCloudPresetId } from '../shared/image-providers.js'
 import { promptStyleName } from '../shared/models-guide.js'
 import {
   RECIPES,
-  RECIPE_CATEGORIES,
   SUBJECT_PLACEHOLDER,
   categoryLabelOf,
   searchRecipes,

@@ -342,7 +342,7 @@ function ChatDecisionPreview({ t, scenario }) {
     if (started.current) return
     started.current = true
     void chat.interpret('想做一张森林里的小屋，帮我想几个画面方向。')
-  }, [])
+  }, [chat.interpret])
   return (
     <div className="ofs-root">
       <div className="ofs-app">

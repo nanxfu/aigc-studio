@@ -7,7 +7,6 @@
  *  - 不展示空闲关机 / 加速器 / 预挂载 Dataset——这些都由 Worker 侧启动参数决定。
  */
 
-import React from 'react'
 
 import { errorText } from '../../logic/error.js'
 import { formatText } from '../../logic/format.js'

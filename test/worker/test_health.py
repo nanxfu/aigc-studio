@@ -56,6 +56,8 @@ class HealthPayloadTest(DaemonUnitTest):
         "status",
         "phase",
         "version",
+        # 阶段 3：E2EE 公钥子块（未启用时为 None）。
+        "e2ee",
         "versions",
         "model_id",
         "loaded",
@@ -72,6 +74,8 @@ class HealthPayloadTest(DaemonUnitTest):
         "tunnel_provider",
         "tunnel_state",
         "tunnel_restarts",
+        # colab_local：实际监听端口，Host 用它核对 endpoint_file.port。
+        "port",
         "gpu_memory",
         # M3.1 协议 v2：协议版本、能力协商与硬件快照。
         "protocol_version",
@@ -96,6 +100,10 @@ class HealthPayloadTest(DaemonUnitTest):
         self.assertIn("generate", payload["capabilities"]["tools"])
         self.assertIn("inline", payload["capabilities"]["result_modes"])
         self.assertIsInstance(payload["capabilities"]["quantization"], list)
+        # 零落盘 + 阅后即焚的能力位：Host 用它做 UI/日志展示（删除调用本身是无条件的）。
+        self.assertIs(payload["capabilities"]["artifact_delete"], True)
+        self.assertIsInstance(payload["capabilities"]["zero_disk"], bool)
+        self.assertGreater(payload["capabilities"]["artifact_max_mb"], 0)
         self.assertIsNone(payload["hardware"])
         self.assertEqual(payload["idle_timeout_sec"], 1800)
         self.assertGreaterEqual(payload["idle_seconds"], 0)
@@ -329,6 +337,8 @@ class HealthLockOrderTest(DaemonUnitTest):
                 "cpu_offload",
                 "worker_profile",
                 "execution_environment",
+                # 阶段 3：E2EE 公钥 + 签名子块（纯数据字典，未启用时为 None）。
+                "e2ee",
             },
         )
 

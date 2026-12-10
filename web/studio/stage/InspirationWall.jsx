@@ -86,6 +86,7 @@ function InspirationCard({
   const imageRef = React.useRef(null)
 
   React.useLayoutEffect(() => {
+    void item.id
     const nextSrc = item.posterUrl || item.thumbUrl || item.previewUrl || item.originalUrl
     setSrc(nextSrc)
     // 命中浏览器图片缓存时可能早于 effect 完成加载，直接读取解码状态避免重复显影。
@@ -95,6 +96,7 @@ function InspirationCard({
   }, [item.id, item.posterUrl, item.thumbUrl, item.previewUrl, item.originalUrl])
 
   React.useEffect(() => {
+    void item.id
     if (!hoverPlaying) setVideoReady(false)
   }, [hoverPlaying, item.id])
 
@@ -236,6 +238,7 @@ function InspirationPreviewModal({
   useFocusTrap({ panelRef, initialFocusRef: closeRef, returnFocusRef, onClose })
 
   React.useLayoutEffect(() => {
+    void item.id
     directionRef.current = Math.sign(index - lastIndexRef.current)
     lastIndexRef.current = index
     imageMotionRef.current?.cancel()
@@ -287,7 +290,7 @@ function InspirationPreviewModal({
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [index, total, onClose, onPrev, onNext])
+  }, [index, total, onPrev, onNext])
 
   const matchedPreset = React.useMemo(
     () => matchPresetForInspiration({

@@ -316,7 +316,7 @@ export function isKernelMissingResponse(result) {
 }
 
 function readBool(meta, key, fallback) {
-  if (!Object.prototype.hasOwnProperty.call(meta, key)) return fallback
+  if (!Object.hasOwn(meta, key)) return fallback
   const value = meta[key]
   if (typeof value === 'boolean') return value
   if (typeof value === 'string') {
@@ -345,7 +345,7 @@ function normalizeNotebookText(scriptBody) {
   if (isPlainObject(notebook) && Array.isArray(notebook.cells)) {
     for (const cell of notebook.cells) {
       if (!isPlainObject(cell)) continue
-      if (cell.cell_type === 'code' && Object.prototype.hasOwnProperty.call(cell, 'outputs')) cell.outputs = []
+      if (cell.cell_type === 'code' && Object.hasOwn(cell, 'outputs')) cell.outputs = []
       if (Array.isArray(cell.source)) cell.source = cell.source.join('')
     }
   }

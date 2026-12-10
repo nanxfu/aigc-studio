@@ -15,7 +15,6 @@
  * 本组件只负责画。接收 { t, notice }，notice 形状：{ minutes, provider, dismiss, requeue }。
  */
 
-import React from 'react'
 
 import { formatText } from '../logic/format.js'
 import { providerText } from '../logic/status.js'

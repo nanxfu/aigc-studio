@@ -55,7 +55,7 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_DISABLE_PIP_VERSION_CHECK=1
     PATH=/opt/hunyuan3d-env/bin:${PATH} \
     AIGC_WORKER_BUILD_ID=${AIGC_WORKER_BUILD_ID} \
     HF_HOME=/models/hf HF_HUB_CACHE=/models/hf/hub HF_XET_HIGH_PERFORMANCE=1 \
-    AIGC_WORKER_PROFILE=3d-devel AIGC_WORKER_ARTIFACT_DIR=/tmp/aigc-artifacts \
+    AIGC_WORKER_PROFILE=3d-devel AIGC_WORKER_ZERO_DISK=1 AIGC_WORKER_ARTIFACT_DIR=/tmp/aigc-artifacts \
     PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 # Triton compiles a small C driver at first use, and the C++ extension needs the
 # runtime linker.  Keep gcc/libc headers and binutils, not the CUDA toolkit.
@@ -68,7 +68,7 @@ COPY --from=builder /opt/hunyuan3d-env /opt/hunyuan3d-env
 COPY worker /app/worker
 RUN rm -rf /app/worker/third_party \
     && python3 worker/deploy/hunyuan3d-runtime-audit.py --output /app/hunyuan3d-runtime-audit.json \
-    && mkdir -p /models/hf/hub /tmp/aigc-artifacts
+    && mkdir -p /models/hf/hub
 COPY worker/deploy/docker-entrypoint.sh /usr/local/bin/aigc-worker-entrypoint
 RUN chmod 755 /usr/local/bin/aigc-worker-entrypoint
 EXPOSE 8765

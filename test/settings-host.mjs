@@ -75,7 +75,7 @@ function assertViewShape(view) {
   ])
   assert.ok(SETTINGS.hfTokenSources.includes(view.hfTokenSource), `非法 hfTokenSource：${view.hfTokenSource}`)
   // 安全红线：任何视图都不能带 Token 的任何形状。
-  assert.equal(Object.prototype.hasOwnProperty.call(view, 'hfToken'), false)
+  assert.equal(Object.hasOwn(view, 'hfToken'), false)
 }
 
 // ── 纯函数：校验 / 合并 / 脱敏 ─────────────────────────────
@@ -362,7 +362,7 @@ async function scenarioStoreAndRoutes(workspace) {
       const migrated = JSON.parse(await readFile(legacyPath, 'utf8'))
       assert.equal(migrated.schema, 2)
       assert.equal(
-        Object.prototype.hasOwnProperty.call(migrated, 'kaggleTransport'),
+        Object.hasOwn(migrated, 'kaggleTransport'),
         false,
         '迁移后不应保留 cli',
       )
@@ -428,7 +428,7 @@ async function scenarioStoreAndRoutes(workspace) {
       assert.equal(cleared.body.settings.hfTokenSource, 'none')
       assert.ok(!cleared.text.includes(FAKE_TOKEN))
       const disk = JSON.parse(await readFile(filePath, 'utf8'))
-      assert.equal(Object.prototype.hasOwnProperty.call(disk, 'hfToken'), false)
+      assert.equal(Object.hasOwn(disk, 'hfToken'), false)
     })
 
     await check('非法值分支：400 invalid_request（localModels / accelerator / datasetSources / idleTimeoutSec）', async () => {

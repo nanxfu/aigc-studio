@@ -205,6 +205,22 @@ class DaemonApp:
 
     # ---- 组装入口：启动顺序 ----
 
+    def _bound_port(self, server) -> int:  # noqa: ANN001
+        """HTTP server 实际监听的端口；port=0 时以 socket 读回值为准。
+
+        测试替身会返回 None（只记录调用），此时沿用配置端口，保证启动顺序断言不受影响。
+        """
+        address = getattr(server, "server_address", None)
+        if isinstance(address, tuple) and len(address) >= 2:
+            try:
+                return int(address[1])
+            except (TypeError, ValueError):
+                pass
+        return int(self._config.port)
+
+    def _tunnel_mode(self) -> str:
+        return str(getattr(self._config, "tunnel_mode", "cloudflare") or "cloudflare")
+
     def run(self) -> None:
         """进程主入口：装配顺序即故障史（见模块头），返回时已完成退出清理。"""
         self._install_stream_tee()
@@ -237,18 +253,32 @@ class DaemonApp:
 
         # 1) HTTP 先起来：Host 靠 /health 判断 phase，不依赖模型是否加载完。
         try:
-            self._start_http_server(self._config.port)
+            server = self._start_http_server(self._config.port)
         except Exception as exc:
             log(f"[http] 端口 {self._config.port} 监听失败：{short(exc)}")
             self._terminate(3)
             return
+        # port=0 时由内核分配：实际端口是唯一权威，既要写进 BOOT 供 /health 与 ready 上报，
+        # 也要传给隧道监管（cloudflared 仍按真实端口起隧道）。
+        actual_port = self._bound_port(server)
 
         # 1.5) 异步 job worker：常驻线程串行消费 /generate 入队的任务。
         #      放在 HTTP 之后启动，这样即使首图加载慢，Host 的 /health 也一直可用。
         self._start_job_worker()
 
-        # 2) 隧道与运行时各自后台跑，互不阻塞（tunnel_boot 自己拉起监管线程）。
-        self.tunnel_boot(self._config.port)
+        # 2) 数据面：none 直接复用本机回环（Host 经 Colab runtimeProxy 转进来），不下载
+        #    cloudflared、不起任何隧道子进程；cloudflare 走原有监管线程。
+        if self._tunnel_mode() == "none":
+            with self._boot_lock:
+                self._boot.tunnel_url = f"http://127.0.0.1:{actual_port}"
+                self._boot.tunnel_provider = "colab_local"
+                self._boot.tunnel_state = "up"
+                self._boot.tunnel_port = actual_port
+            log(f"[tunnel] tunnel_mode=none：跳过隧道监管，Host 经本机回环直连端口 {actual_port}")
+        else:
+            with self._boot_lock:
+                self._boot.tunnel_port = actual_port
+            self.tunnel_boot(actual_port)
         self._spawn(self.runtime_boot, "runtime-boot")
 
         # 3) 主线程：会合点发布 + 周期性重播 + 空闲看门狗。

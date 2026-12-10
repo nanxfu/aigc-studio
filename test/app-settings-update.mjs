@@ -106,7 +106,7 @@ try {
       const raw = JSON.parse(await readFile(join(dataDir, 'app-config.json'), 'utf8'))
       assert.equal(raw.update.updateCheck, true)
       assert.equal(raw.update.updateSource, 'custom')
-      assert.equal(Object.prototype.hasOwnProperty.call(raw.compute ?? {}, 'updateCheck'), false, 'compute 不应再保留 updateCheck')
+      assert.equal(Object.hasOwn(raw.compute ?? {}, 'updateCheck'), false, 'compute 不应再保留 updateCheck')
     } finally {
       await closeServer(host.server)
     }
@@ -161,7 +161,7 @@ try {
     // compute 其它键保留，updateCheck 不再出现。
     assert.equal(appConfig.getCompute().provider, 'kaggle')
     assert.equal(appConfig.getCompute().idleTimeoutSec, 1800)
-    assert.equal(Object.prototype.hasOwnProperty.call(appConfig.getCompute(), 'updateCheck'), false)
+    assert.equal(Object.hasOwn(appConfig.getCompute(), 'updateCheck'), false)
 
     // 一次性迁移会写回文件。
     const migrated = JSON.parse(await readFile(join(dataDir, 'app-config.json'), 'utf8'))
@@ -170,7 +170,7 @@ try {
       updateSource: 'github',
       updateMirrorUrl: '',
     })
-    assert.equal(Object.prototype.hasOwnProperty.call(migrated.compute, 'updateCheck'), false)
+    assert.equal(Object.hasOwn(migrated.compute, 'updateCheck'), false)
   })
 } finally {
   await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }).catch(() => {})))

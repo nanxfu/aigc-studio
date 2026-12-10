@@ -691,6 +691,7 @@ export class KernelSocket {
     this.log = log
     this.ws = null
     this.pending = new Map()
+    this.commHandlers = new Map()
     this.closed = true
     this.lastClose = null
     this.beats = 0
@@ -793,6 +794,13 @@ export class KernelSocket {
     const message = jsonOrNull(text)
     if (!message) return
     const msgType = message?.header?.msg_type
+    // comm 消息按 content.comm_id 分派，与 execute 的 parent_header 无关；放在 parent
+    // 判空之前，否则 comm_open（没有 parent）会被整体丢弃。
+    if (msgType === 'comm_open' || msgType === 'comm_msg' || msgType === 'comm_close') {
+      const handler = this.commHandlers.get(message?.content?.comm_id)
+      if (handler) handler(message)
+      return
+    }
     const parent = message?.parent_header?.msg_id
     if (msgType === 'status' && ['dead', 'restarting'].includes(message?.content?.execution_state)) {
       this.log.warn(`Kernel 状态变为 ${message.content.execution_state}`)
@@ -867,6 +875,56 @@ export class KernelSocket {
     try {
       this.ws?.close()
     } catch {}
+  }
+
+  /**
+   * 订阅某个 comm 的消息（comm_msg / comm_open / comm_close）。
+   *
+   * 只增加派发入口，不改 execute() 的 pending 契约；二进制帧仍按原有方式忽略
+   * （Colab 的 runtimeProxy 不转发带 buffers 的 multipart 消息，见
+   * docs/plans/COLAB_LOCAL_BRIDGE_PLAN.md 的 Phase 0b）。
+   */
+  onComm(commId, handler) {
+    this.commHandlers.set(commId, handler)
+    return () => {
+      if (this.commHandlers.get(commId) === handler) this.commHandlers.delete(commId)
+    }
+  }
+
+  /** 发一条 comm_msg（文本 data，不带 buffers）。 */
+  sendComm(commId, data) {
+    this.#sendCommFrame('comm_msg', { comm_id: commId, data })
+  }
+
+  /** 发 comm_open（打开远端已注册的 target）。 */
+  openComm(commId, targetName, data = {}) {
+    this.#sendCommFrame('comm_open', { comm_id: commId, target_name: targetName, data })
+  }
+
+  /** 发 comm_close，并就地摘除监听。 */
+  closeComm(commId, data = {}) {
+    this.commHandlers.delete(commId)
+    if (!this.ws || this.ws.readyState !== 1) return
+    this.#sendCommFrame('comm_close', { comm_id: commId, data })
+  }
+
+  #sendCommFrame(msgType, content) {
+    if (!this.ws || this.ws.readyState !== 1) throw new ProbeError('Kernel WS 未连接')
+    this.ws.send(JSON.stringify({
+      header: {
+        msg_id: randomUUID(),
+        username: 'imagen-bridge',
+        session: this.sessionId,
+        msg_type: msgType,
+        version: '5.3',
+        date: new Date().toISOString(),
+      },
+      parent_header: {},
+      metadata: {},
+      content,
+      channel: 'shell',
+      buffers: [],
+    }))
   }
 }
 

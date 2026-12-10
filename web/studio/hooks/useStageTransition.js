@@ -9,6 +9,7 @@ export function useStageTransition(stageRef, context, path, enabled = true) {
   const previous = React.useRef(null)
 
   React.useLayoutEffect(() => {
+    void context
     const stage = stageRef.current
     if (!stage?.querySelector) return
     const image = enabled ? stage.querySelector(ARTWORK) : null

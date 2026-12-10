@@ -8,7 +8,6 @@
  *  - 仍保留角色标注「作为参考生新图」、单张移除、一键清空、视频过滤与切模型引导。
  */
 
-import React from 'react'
 
 import { Tooltip } from '../components/Tooltip.jsx'
 import { formatText } from '../logic/format.js'

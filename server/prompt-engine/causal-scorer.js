@@ -315,6 +315,7 @@ async function postJsonSafe(url, { body, headers = {}, timeoutMs = DEFAULT_TIMEO
 export function createCausalScorer({
   remoteSession = null,
   getWorkerConnection = null,
+  getE2ee = null,
   getLocalGpuEndpoint = getActiveLocalGpuEndpoint,
   shouldYield = () => false,
   fetchImpl = globalThis.fetch,
@@ -339,8 +340,34 @@ export function createCausalScorer({
       headers.authorization = `Bearer ${conn.token.trim()}`
     }
 
+    // E2EE（阶段 3）：Worker 声明 v1 时请求体与响应都走加密信封。归因失败本来就
+    // 只降级为 vlm_only，所以这里任何握手异常都不往外抛。
+    let e2eeSession = null
+    let envelope = null
+    try {
+      e2eeSession = await getE2ee?.()?.session?.()
+      if (e2eeSession) {
+        envelope = e2eeSession.sealJson('POST', '/attribution_delta', {
+          jobId,
+          taskIndex,
+          prompt,
+          negativePrompt,
+          ablatedPrompts: targets.map((item) => item.ablatedPrompt),
+          cfgScale,
+        })
+      }
+    } catch (error) {
+      logger?.debug?.(`E2EE 会话不可用，归因请求降级为明文：${error?.message ?? error}`)
+      e2eeSession = null
+      envelope = null
+    }
+    if (e2eeSession) {
+      headers['x-aigc-e2ee'] = 'v1'
+      headers['x-aigc-e2ee-kid'] = e2eeSession.kid
+    }
+
     const res = await postJsonSafe(`${endpoint}/attribution_delta`, {
-      body: {
+      body: envelope ?? {
         jobId,
         taskIndex,
         prompt,
@@ -353,8 +380,18 @@ export function createCausalScorer({
       fetchImpl,
     })
 
-    if (!res.ok || !res.data || res.data.ok !== true || res.data.degenerate === true) {
-      const code = res.data?.error?.code
+    let data = res.data
+    if (e2eeSession && data?.e2ee === 'v1') {
+      try {
+        data = e2eeSession.openJson(data, 'POST', '/attribution_delta')
+      } catch (error) {
+        logger?.debug?.(`归因响应解密失败，降级为 vlm_only：${error?.message ?? error}`)
+        return null
+      }
+    }
+
+    if (!res.ok || !data || data.ok !== true || data.degenerate === true) {
+      const code = data?.error?.code
       if (res.status === 404 || code === 'latents_not_found') {
         logger?.debug?.(`Worker 潜变量快照不可用（jobId=${jobId}），降级为 vlm_only`)
       } else if (res.status !== 0) {
@@ -363,7 +400,7 @@ export function createCausalScorer({
       return null
     }
 
-    const rawResults = Array.isArray(res.data.results) ? res.data.results : []
+    const rawResults = Array.isArray(data.results) ? data.results : []
     const mapped = []
     for (const item of rawResults) {
       if (!item || typeof item !== 'object') continue

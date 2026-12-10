@@ -5,7 +5,6 @@
  * 角标，同时在网格下方提供紧凑版本条，让用户可随时切回任意历史版本查看或再加工。
  */
 
-import React from 'react'
 
 import { Icon } from '../icons.jsx'
 import { workNameOf } from './workshopState.js'

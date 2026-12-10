@@ -95,7 +95,7 @@ export function WorkshopStage(props) {
   const showSprite = hasSprite && spriteMode === 'frames'
   const spriteModeRef = React.useRef(null)
   useSlidingThumb(spriteModeRef, spriteMode)
-  React.useEffect(() => { setMaterialOwner(null) }, [viewContext])
+  React.useEffect(() => { void viewContext; setMaterialOwner(null) }, [viewContext])
   const animateSwap = useSwapMotion()
   // 调参重绘保持即时；只在换作品、通道或平铺视图时确认画面已经切换。
   const previewContext = `${sourceUrl || ''}:${activeChannel || ''}:${Number(repeat) || 1}:${showDepthPreview ? 'depth' : 'main'}`
@@ -104,6 +104,9 @@ export function WorkshopStage(props) {
     if (pointerFrameRef.current !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(pointerFrameRef.current)
   }, [])
   React.useEffect(() => {
+    void sourceUrl
+    void tool
+    void spatialInteraction?.mode
     spatialPointerRef.current = false
     pendingPointRef.current = null
     spatialLayerRef.current?.removeAttribute('data-interacting')
@@ -111,10 +114,17 @@ export function WorkshopStage(props) {
     pointerFrameRef.current = null
   }, [sourceUrl, tool, spatialInteraction?.mode])
 
+  const previewUrl = preview?.url
+  const previewCanvas = preview?.canvas
+  const previewFrame = preview?.frame
+  const previewType = preview?.type
+
   // 静态预览：原图 / 工具结果 / 通道图 / 平铺 / GPU 离屏画布直绘。
   React.useEffect(() => {
-    if (!canUseCanvas() || !preview || preview.type === 'empty') return undefined
-    if (preview.type === 'svg' || preview.type === 'json') return undefined
+    void previewFrame
+    void sourcePath
+    if (!canUseCanvas() || !previewType || previewType === 'empty') return undefined
+    if (previewType === 'svg' || previewType === 'json') return undefined
     const canvas = canvasRef.current
     if (!canvas || playing || showSprite || showMaterial) return undefined
     let alive = true
@@ -168,24 +178,24 @@ export function WorkshopStage(props) {
         paintedContextRef.current = previewContext
       }
     }
-    if (preview.type === 'canvas' && preview.canvas) {
-      paintSource(preview.canvas)
-    } else if (preview.url) {
-      loadImage(preview.url).then(paintSource)
+    if (previewType === 'canvas' && previewCanvas) {
+      paintSource(previewCanvas)
+    } else if (previewUrl) {
+      loadImage(previewUrl).then(paintSource)
     }
     return () => {
       alive = false
     }
-  }, [preview && preview.url, preview && preview.canvas, preview && preview.frame, preview && preview.type, repeat, playing, previewContext, previewRatio, sourcePath, tool, animateSwap, showSprite, showMaterial])
+  }, [previewUrl, previewCanvas, previewFrame, previewType, repeat, playing, previewContext, previewRatio, sourcePath, tool, animateSwap, showSprite, showMaterial])
 
   // JSON 通道预览（如 atlas.json）：按 URL 拉取格式化展示，不进 <canvas>。
   React.useEffect(() => {
-    if (!preview || preview.type !== 'json' || !preview.url || typeof fetch !== 'function') {
+    if (previewType !== 'json' || !previewUrl || typeof fetch !== 'function') {
       setJsonText('')
       return undefined
     }
     let alive = true
-    resourceFetch(preview.url)
+    resourceFetch(previewUrl)
       .then((res) => (res.ok ? res.text() : ''))
       .then((raw) => {
         if (!alive) return
@@ -201,7 +211,7 @@ export function WorkshopStage(props) {
     return () => {
       alive = false
     }
-  }, [preview && preview.type, preview && preview.url])
+  }, [previewType, previewUrl])
 
   const showGrid = (tool === 'pixel-snap' || (tool === 'sprite-slice' && !playing)) && preview?.type !== 'json'
   const showChannels = Array.isArray(channelList) && channelList.length > 1

@@ -329,6 +329,7 @@ export function renderPhysicalRelightWebGL(image, depth, options = {}) {
       image,
     ]
     if (!layers.every((pixels, index) => uploadTexture(gl, textures[index], pixels))) return null
+    // biome-ignore lint/correctness/useHookAtTopLevel: WebGL gl.useProgram is not a React hook
     gl.useProgram(program)
     gl.viewport(0, 0, width, height)
     gl.disable(gl.DEPTH_TEST)

@@ -9,6 +9,18 @@
 
 const nodes = new Map()
 const referenceSlots = new Map()
+let promptFocusHost = null
+let promptFocusRequested = false
+let promptFocusTimer = null
+
+/** 挂起的聚焦请求只保留很短时间：舞台切换瞬间编辑器若正好重建，仍能接上，但不会在很久以后抢焦点。 */
+const PROMPT_FOCUS_TTL_MS = 1200
+
+function clearPromptFocusRequest() {
+  promptFocusRequested = false
+  if (promptFocusTimer) clearTimeout(promptFocusTimer)
+  promptFocusTimer = null
+}
 
 function register(map, key, node) {
   const normalized = typeof key === 'string' ? key.trim() : ''
@@ -67,3 +79,29 @@ export const generateOriginRef = studioDomRef('generateOrigin')
 export const toolSubmitRef = studioDomRef('toolSubmit')
 export const chatSendRef = studioDomRef('chatSend')
 export const queueTargetRef = studioDomRef('queueTarget')
+
+/**
+ * 舞台请求「把焦点交给左侧提示词编辑器」。
+ *
+ * 焦点归属只由提示词区自己决定：`PromptSection` 的 CodeMirror 实例挂载后调用
+ * `claimPromptFocus()` 领取这次请求；如果编辑器还没挂载（例如切面板模式重建中），
+ * 请求会一直挂起，直到它出现为止，因此不会落到错误的元素上。
+ */
+export function requestPromptFocus() {
+  if (promptFocusHost && typeof promptFocusHost.focus === 'function') {
+    promptFocusHost.focus()
+    return
+  }
+  promptFocusRequested = true
+  if (promptFocusTimer) clearTimeout(promptFocusTimer)
+  promptFocusTimer = setTimeout(clearPromptFocusRequest, PROMPT_FOCUS_TTL_MS)
+}
+
+/** 编辑器注册自己（卸载时传 null），并在挂载时领取一次挂起的聚焦请求。 */
+export function registerPromptFocusHost(node) {
+  promptFocusHost = node && typeof node.focus === 'function' ? node : null
+  if (promptFocusHost && promptFocusRequested) {
+    clearPromptFocusRequest()
+    promptFocusHost.focus()
+  }
+}

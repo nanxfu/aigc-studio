@@ -1159,9 +1159,9 @@ async function main() {
     assert.equal(good.ok, true)
     assert.equal(good.relative, 'reports/cover.png')
     assert.equal(good.absolute, join(workspace, 'reports', 'cover.png'))
-    const escape = await resolveWorkspaceWritePath(fakeCtx, '../escape.png')
-    assert.equal(escape.ok, false)
-    assert.equal(escape.code, 'invalid_path')
+    const escaped = await resolveWorkspaceWritePath(fakeCtx, '../escape.png')
+    assert.equal(escaped.ok, false)
+    assert.equal(escaped.code, 'invalid_path')
   })
 
   await check('产物路径归一：工作区根为非规范形式时不逃逸出 imagen-output/', async () => {
@@ -1306,14 +1306,14 @@ async function main() {
   })
 
   await check('批量删除拒绝越权路径', async () => {
-    const escape = await json(host.origin, '/api/library/delete', {
+    const escaped = await json(host.origin, '/api/library/delete', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ paths: ['../index.js'] }),
     })
-    assert.equal(escape.status, 200)
-    assert.deepEqual(escape.body.removed, [], '不应删除输出目录外的文件')
-    assert.equal(escape.body.failed[0].code, 'not_found')
+    assert.equal(escaped.status, 200)
+    assert.deepEqual(escaped.body.removed, [], '不应删除输出目录外的文件')
+    assert.equal(escaped.body.failed[0].code, 'not_found')
 
     const empty = await json(host.origin, '/api/library/delete', {
       method: 'POST',
@@ -2944,7 +2944,7 @@ async function main() {
     assert.equal(initial.body.ok, true)
     assert.equal(initial.body.login.state, 'idle')
     for (const key of ['state', 'mode', 'url', 'message', 'username', 'startedAt', 'finishedAt']) {
-      assert.ok(Object.prototype.hasOwnProperty.call(initial.body.login, key), `LoginView 缺字段 ${key}`)
+      assert.ok(Object.hasOwn(initial.body.login, key), `LoginView 缺字段 ${key}`)
     }
 
     const badAction = await json(host.origin, '/api/kaggle/login', {

@@ -260,8 +260,8 @@ await check('适配：Wan I2V 用 image_size + image data URL，负向词按能�
     assert.equal(submit.image_size, '720x1280')
     assert.equal(submit.negative_prompt, 'blurry, watermark')
     assert.equal(submit.image.startsWith('data:image/png;base64,'), true)
-    assert.equal(Object.prototype.hasOwnProperty.call(submit, 'duration'), false)
-    assert.equal(Object.prototype.hasOwnProperty.call(submit, 'ratio'), false)
+    assert.equal(Object.hasOwn(submit, 'duration'), false)
+    assert.equal(Object.hasOwn(submit, 'ratio'), false)
   } finally {
     await mock.close()
   }

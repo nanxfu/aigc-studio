@@ -627,7 +627,6 @@ export function createSemanticEngine(options = {}) {
   let activeDownload = null
   let autoResumeTimer = null
   let loadFlight = null
-  let runtimePromise = null
   let inferenceTail = Promise.resolve()
   let session = null
   let tokenizer = null
@@ -962,7 +961,6 @@ export function createSemanticEngine(options = {}) {
 
   async function openModelSession(preferGpu) {
     const rt = await resolveRuntime(preferGpu)
-    runtimePromise = Promise.resolve(rt.ort)
     if (options.createSession) {
       const modelBytes = await readFile(paths.model)
       const next = await options.createSession(modelBytes, rt.ort, {
@@ -984,7 +982,6 @@ export function createSemanticEngine(options = {}) {
       if (preferGpu) {
         log.warn(`semantic_gpu_fallback_to_cpu error=${err?.message ?? err}`)
         const cpuRt = await resolveRuntime(false)
-        runtimePromise = Promise.resolve(cpuRt.ort)
         const fallbackSource = cpuRt.native ? paths.model : await readFile(paths.model)
         const next = await cpuRt.ort.InferenceSession.create(fallbackSource, {
           executionProviders: cpuRt.executionProviders,

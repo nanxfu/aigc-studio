@@ -24,7 +24,7 @@
 
 import React from 'react'
 
-import { LIMITS, OUTPAINT, OUTPAINT_ENGINE, UPSCALE } from '../../../shared/contract.js'
+import { LIMITS, OUTPAINT_ENGINE, UPSCALE } from '../../../shared/contract.js'
 import { negativePromptActive } from '../../../shared/models-guide.js'
 import { styleLoraCompatibility } from '../../../shared/game-styles.js'
 import { isHardIncompatibleStyleLora } from '../../logic/formReconcile.js'

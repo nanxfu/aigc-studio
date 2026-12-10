@@ -128,8 +128,9 @@ export function Gallery(props) {
   const previewEntryRef = React.useRef(null)
   const previewOpenerRef = React.useRef(null)
   const previewOriginRef = React.useRef(null)
+  const initialScrollTopRef = React.useRef(Number(viewState.scrollTop) || 0)
   React.useLayoutEffect(() => {
-    if (galleryRef.current) galleryRef.current.scrollTop = Number(viewState.scrollTop) || 0
+    if (galleryRef.current) galleryRef.current.scrollTop = initialScrollTopRef.current
   }, [])
   React.useEffect(() => {
     viewStateRef.current = { ...viewStateRef.current, keyword, presetFilter, favoriteOnly, collectionFilter }
@@ -153,8 +154,8 @@ export function Gallery(props) {
   const selectionRef = React.useRef(selectionSignature)
   selectionRef.current = selectionSignature
   React.useEffect(() => { copyAlive.current = true; return () => { copyAlive.current = false } }, [])
-  React.useEffect(() => { setCopyState('') }, [selectionSignature])
-  React.useEffect(() => { setCollectionState('') }, [selectionSignature, collectionFilter])
+  React.useEffect(() => { void selectionSignature; setCopyState('') }, [selectionSignature])
+  React.useEffect(() => { void selectionSignature; void collectionFilter; setCollectionState('') }, [selectionSignature, collectionFilter])
   React.useEffect(() => {
     if (!collectionFilter) return
     if ((collections || []).some((item) => item && item.id === collectionFilter)) return

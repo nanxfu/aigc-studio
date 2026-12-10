@@ -25,6 +25,7 @@ import types
 import unittest
 import urllib.error
 import urllib.request
+from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
@@ -43,7 +44,14 @@ class ArtifactStoreTest(DaemonUnitTest):
     def setUp(self) -> None:
         super().setUp()
         self.root = tempfile.mkdtemp(prefix="aigc-artifacts-test-")
-        self.env = mock.patch.dict(os.environ, {artifacts.ARTIFACT_DIR_ENV: self.root})
+        # 这一组用例覆盖的是磁盘后端：显式关掉零落盘，内存后端另有单独的测试类。
+        self.env = mock.patch.dict(
+            os.environ,
+            {
+                artifacts.ARTIFACT_DIR_ENV: self.root,
+                "AIGC_WORKER_ZERO_DISK": "0",
+            },
+        )
         self.env.start()
 
     def tearDown(self) -> None:
@@ -126,6 +134,108 @@ class ArtifactStoreTest(DaemonUnitTest):
         self.assertTrue(os.path.isdir(directory))
         artifacts.cleanup_job_artifacts(job)
         self.assertFalse(os.path.exists(directory))
+
+
+class ArtifactMemoryTest(DaemonUnitTest):
+    """默认后端：产物留在进程内存，0 个新文件，DELETE 后 404，重复删除幂等。"""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.root = tempfile.mkdtemp(prefix="aigc-artifacts-mem-")
+        self.env = mock.patch.dict(
+            os.environ,
+            {
+                artifacts.ARTIFACT_DIR_ENV: self.root,
+                "AIGC_WORKER_ZERO_DISK": "1",
+                "AIGC_WORKER_ARTIFACT_MAX_MB": "4",
+            },
+        )
+        self.env.start()
+        artifacts.cleanup_all_artifacts()
+
+    def tearDown(self) -> None:
+        artifacts.cleanup_all_artifacts()
+        self.env.stop()
+        shutil.rmtree(self.root, ignore_errors=True)
+        super().tearDown()
+
+    def _job(self, job_id: str = "job-mem-1", mode: str = "binary"):  # noqa: ANN202
+        return Job(
+            job_id=job_id,
+            model_id="org/model",
+            pipeline={"loader": "sdxl"},
+            tasks=[{"name": "01"}],
+            result_mode=mode,
+        )
+
+    def test_binary_stays_in_memory_and_writes_no_files(self) -> None:
+        payload = b"\x89PNG\r\n\x1a\n" + b"x" * 4096
+        job = self._job()
+        out = artifacts.materialize_results(
+            job, [{"image_b64": base64.b64encode(payload).decode("ascii")}]
+        )
+        job.results = out
+        self.assertIsNone(job.artifact_dir)
+        self.assertEqual(os.listdir(self.root), [])
+
+        info = artifacts.artifact_file(job, 0)
+        self.assertIsNotNone(info)
+        self.assertIsNone(info["path"])
+        self.assertEqual(bytes(info["view"].buf), payload)
+        self.assertEqual(info["sha256"], hashlib.sha256(payload).hexdigest())
+        info["reader"].__exit__(None, None, None)
+        self.assertEqual(artifacts.memory_usage_bytes(), len(payload))
+
+    def test_release_makes_artifact_404_and_is_idempotent(self) -> None:
+        job = self._job()
+        job.results = artifacts.materialize_results(
+            job, [{"image_b64": base64.b64encode(b"abcdef").decode("ascii")}]
+        )
+        self.assertTrue(artifacts.release_artifact("job-mem-1", 0))
+        self.assertIsNone(artifacts.artifact_file(job, 0))
+        self.assertEqual(artifacts.memory_usage_bytes(), 0)
+        self.assertFalse(artifacts.release_artifact("job-mem-1", 0))
+
+    def test_budget_exhaustion_fails_the_batch_and_rolls_back(self) -> None:
+        from worker.errors import ArtifactMemoryError
+
+        big = b"z" * (3 * 1024 * 1024)
+        job = self._job(job_id="job-mem-2")
+        results = [
+            {"image_b64": base64.b64encode(big).decode("ascii")},
+            {"image_b64": base64.b64encode(big).decode("ascii")},
+        ]
+        with self.assertRaises(ArtifactMemoryError):
+            artifacts.materialize_results(job, results)
+        # 第一张已入池，第二张超限：整批回滚，池不残留半个 job。
+        self.assertEqual(artifacts.memory_usage_bytes(), 0)
+        self.assertIsNone(artifacts.artifact_file(job, 0))
+
+    def test_release_job_drops_every_index(self) -> None:
+        job = self._job(job_id="job-mem-3")
+        job.results = artifacts.materialize_results(
+            job,
+            [
+                {"image_b64": base64.b64encode(b"a").decode("ascii")},
+                {"image_b64": base64.b64encode(b"b").decode("ascii")},
+            ],
+        )
+        self.assertEqual(artifacts.release_job_artifacts("job-mem-3"), 2)
+        self.assertEqual(artifacts.memory_usage_bytes(), 0)
+
+    def test_reader_holds_bytes_until_released(self) -> None:
+        job = self._job(job_id="job-mem-4")
+        job.results = artifacts.materialize_results(
+            job, [{"image_b64": base64.b64encode(b"payload").decode("ascii")}]
+        )
+        info = artifacts.artifact_file(job, 0)
+        assert info is not None
+        # 下载进行中：释放只摘除条目，字节预算要等读者退出才扣减。
+        artifacts.release_artifact("job-mem-4", 0)
+        self.assertEqual(bytes(info["view"].buf), b"payload")
+        self.assertGreater(artifacts.memory_usage_bytes(), 0)
+        info["reader"].__exit__(None, None, None)
+        self.assertEqual(artifacts.memory_usage_bytes(), 0)
 
 
 class EventHubTest(DaemonUnitTest):
@@ -309,6 +419,97 @@ class HttpProtocolV2Test(DaemonUnitTest):
         status, _headers, body = self._request("/artifact?id=job-1&index=9", headers=self._auth())
         self.assertEqual(status, 404)
         self.assertEqual(json.loads(body)["error"]["code"], "artifact_not_found")
+
+    def test_artifact_served_from_memory_supports_range_and_etag(self) -> None:
+        """内存源与磁盘源的状态码 / 头 / 分片字节必须一致。"""
+        env = mock.patch.dict(os.environ, {"AIGC_WORKER_ZERO_DISK": "1"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.addCleanup(artifacts.cleanup_all_artifacts)
+        job = Job(
+            job_id="job-1",
+            model_id="org/model",
+            pipeline={"loader": "sdxl"},
+            tasks=[{"name": "01"}],
+            result_mode="binary",
+        )
+        job.results = artifacts.materialize_results(
+            job, [{"image_b64": base64.b64encode(self.payload).decode("ascii")}]
+        )
+        self.job = job
+        self.api = replace(
+            self.api, artifact=lambda job_id, index: artifacts.artifact_file(self.job, index)
+        )
+        self.patch.stop()
+        self.patch = mock.patch.object(worker_http.DaemonHandler, "api", self.api)
+        self.patch.start()
+
+        status, headers, body = self._request("/artifact?id=job-1&index=0", headers=self._auth())
+        self.assertEqual(status, 200)
+        self.assertEqual(body, self.payload)
+        self.assertEqual(headers.get("ETag"), f'"{self.sha}"')
+
+        status, headers, body = self._request(
+            "/artifact?id=job-1&index=0", headers=self._auth({"Range": "bytes=2-5"})
+        )
+        self.assertEqual(status, 206)
+        self.assertEqual(body, self.payload[2:6])
+        self.assertEqual(headers.get("Content-Range"), f"bytes 2-5/{len(self.payload)}")
+
+        status, _headers, _body = self._request(
+            "/artifact?id=job-1&index=0", headers=self._auth({"Range": "bytes=99-"})
+        )
+        self.assertEqual(status, 416)
+
+    def test_delete_releases_and_is_idempotent(self) -> None:
+        state = {"released": False}
+
+        def fake_release(job_id: str, index: int) -> bool:
+            if job_id != "job-1" or index != 0 or state["released"]:
+                return False
+            state["released"] = True
+            return True
+
+        self.api = replace(self.api, release_artifact=fake_release)
+        self.patch.stop()
+        self.patch = mock.patch.object(worker_http.DaemonHandler, "api", self.api)
+        self.patch.start()
+
+        status, _headers, body = self._request(
+            "/artifact?id=job-1&index=0", method="DELETE", headers=self._auth()
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"ok": True, "released": True})
+
+        status, _headers, body = self._request(
+            "/artifact?id=job-1&index=0", method="DELETE", headers=self._auth()
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"ok": True, "released": False})
+
+    def test_delete_requires_auth(self) -> None:
+        status, _headers, body = self._request("/artifact?id=job-1&index=0", method="DELETE")
+        self.assertEqual(status, 401)
+        self.assertEqual(json.loads(body)["error"]["code"], "unauthorized")
+
+    def test_delete_without_index_releases_whole_job(self) -> None:
+        calls: list[str] = []
+
+        def fake_release_job(job_id: str) -> int:
+            calls.append(job_id)
+            return 2
+
+        self.api = replace(self.api, release_job_artifacts=fake_release_job)
+        self.patch.stop()
+        self.patch = mock.patch.object(worker_http.DaemonHandler, "api", self.api)
+        self.patch.start()
+
+        status, _headers, body = self._request(
+            "/artifact?id=job-1", method="DELETE", headers=self._auth()
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body), {"ok": True, "released": 2})
+        self.assertEqual(calls, ["job-1"])
 
     def test_events_replay_and_last_event_id(self) -> None:
         self.hub.publish("state", {"phase": "booting"})

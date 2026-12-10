@@ -94,12 +94,13 @@ export function useWorkshopPerception({
     return item ? { ...item, ...resolveWorkshopRootContext(item, works) } : null
   }, [selected, works])
 
+  const computePresets = compute?.presets
   const preset = React.useMemo(() => {
     const id = perceptionItem ? (perceptionItem.rootPresetId || perceptionItem.presetId || '') : ''
     if (!id) return null
-    const list = compute && Array.isArray(compute.presets) ? compute.presets : []
+    const list = Array.isArray(computePresets) ? computePresets : []
     return list.find((entry) => entry && entry.id === id) || null
-  }, [compute && compute.presets, perceptionItem])
+  }, [computePresets, perceptionItem])
 
   const l1Perception = React.useMemo(() => perceiveWorkshopWork({
     pixels: sourcePixels,
@@ -120,13 +121,17 @@ export function useWorkshopPerception({
     ? upgradedTag.tag
     : (persistedPerceptionTag || cachedPerceptionTag)
 
+  const effectiveTagSourceRef = React.useRef(effectiveTag?.source)
+  effectiveTagSourceRef.current = effectiveTag?.source
+
   React.useEffect(() => {
+    void sourceUrl
     setVision(null)
     if (!sourcePixels || !selectedKey) {
       setVisionStatus('idle')
       return undefined
     }
-    if (effectiveTag && effectiveTag.source === 'l1+l2') {
+    if (effectiveTagSourceRef.current === 'l1+l2') {
       setVisionStatus('skipped')
       return undefined
     }
