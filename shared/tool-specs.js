@@ -610,7 +610,7 @@ export const TOOL_SPECS = Object.freeze([
   Object.freeze({
     name: 'imagen_cancel',
     description:
-      '取消一个已提交的生图任务：排队中的任务立即出队失效；正在生成的任务做合作式停止（当前这张出完后不再生成剩余张数，已出的图仍保留）。jobId 来自 imagen_generate 的返回结果。',
+      '取消一个已提交的生图任务：排队中的任务立即出队失效；正在生成的任务会尽快中止当前张（本机 GPU 与支持取消的 Worker 会中断采样，云 API 直接断开请求，旧 Worker 在当前张完成后停止），不再生成剩余张数，已出的图仍保留。jobId 来自 imagen_generate 的返回结果。',
     parameters: cancelParameters,
   }),
   Object.freeze({

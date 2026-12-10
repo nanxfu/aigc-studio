@@ -383,6 +383,7 @@ class ExecuteJobReferenceImagesTest(DaemonUnitTest):
             control_invert=None,
             on_step=None,
             on_preview=None,
+            **_kwargs,
         ):
             captured.update(
                 reference_images=reference_images,

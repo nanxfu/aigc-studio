@@ -22,7 +22,7 @@ import {
   resolveReferencePayload as loadReferencePayload,
 } from './reference-loader.js'
 import { WORKSHOP_TOOLS, loraWireSpec, normalizeMesh3dResults, normalizeVideoResults, normalizeWorkshopResults, providerGateOf, SESSION_STAGE, sessionStateOf, usesPresetTool } from './protocol.js'
-import { emitRunTrace, traceMetricsOf } from './progress.js'
+import { emitRunTrace, jobSignalOf, traceMetricsOf } from './progress.js'
 
 
 function localGpuModelKey(job) {
@@ -170,6 +170,9 @@ export async function executeJob(queue, job) {
 
   try {
     queue.bindInput(job)
+    // 每个 running 任务一份独立的取消控制器：云厂商取消直接 abort 在途 HTTP；
+    // 本机 / 支持 /cancel 的 Worker 在取消受理后 abort 轮询，尽快释放串行槽位。
+    job.abortController = new AbortController()
     await queue.runJob(job)
   } catch (error) {
     // 取消路径的收尾在 runJob / cancel() 内完成，这里绝不能把已取消的任务改成 failed：
@@ -237,6 +240,10 @@ export async function executeJob(queue, job) {
     if (TERMINAL_STATUS.has(job.status)) delete job.preview
     // Finish per-attempt cleanup before making the slot available again.
     await queue.cleanupArtifacts(job)
+    delete job.abortController
+    delete job.cancelInFlight
+    delete job.partialResults
+    delete job.remoteJobId
     // 守卫：cancel() 可能已经释放槽位并启动了下一个任务，此时 queue.running 不再属于本任务，
     // 不能在这里清掉别人的占位。
     queue.runningByLane.get(laneOf(job)).delete(job)
@@ -511,7 +518,11 @@ export async function runJob(queue, job) {
     )
   } catch (error) {
     if (!isCancellation(error)) throw error
-    await queue.finalizeCancelled(job, { startedAt, results: [] })
+    // 取消失败在中途时，已完成的张数挂在 job.partialResults 上；收尾照常落盘。
+    await queue.finalizeCancelled(job, {
+      startedAt,
+      results: Array.isArray(job.partialResults) ? job.partialResults : [],
+    })
   }
 }
 
@@ -792,7 +803,8 @@ export async function generateCloud(queue, job) {
   if (preset.mediaType === 'video') {
     return queue.generateCloudVideo(job, { preset, vendorCall })
   }
-  const signal = queue.abortController.signal
+  // 云厂商没有远端任务可撤销：用任务级 AbortController 直接打断在途 HTTP。
+  const signal = jobSignalOf(queue, job)
   const params = job.params
   const isOutpaint = job.tool === 'outpaint'
   const referenceImages = isOutpaint && job.reference?.imageB64
@@ -810,6 +822,8 @@ export async function generateCloud(queue, job) {
     : preset.cloud
   const total = Math.max(1, Math.min(Number(params.count) || 1, preset.cloud.maxCount || 1))
   const results = await queue.retainedResults(job)
+  // 收尾路径（runJob 的取消 catch）从这里取已完成张数，避免取消丢掉上一张。
+  job.partialResults = results
   job.progress = { done: 0, total }
   const deadline = Date.now() + queue.generationBudgetMs(job)
 
@@ -844,7 +858,7 @@ export async function generateCloud(queue, job) {
         log: queue.log,
       })
     } catch (error) {
-      if (error?.name === 'AbortError' || (signal.aborted && queue.disposed)) {
+      if (isCancellation(error) || signal.aborted || error?.name === 'AbortError') {
         break
       }
       queue.options.imageModelCatalog?.observeFailure(preset, error)
@@ -873,7 +887,7 @@ export async function generateCloud(queue, job) {
 
 
 export async function generateCloudVideo(queue, job, { preset, vendorCall }) {
-  const signal = queue.abortController.signal
+  const signal = jobSignalOf(queue, job)
   const params = job.params
   job.progress = { done: 0, total: 1 }
   job.stage = '提交视频任务'
@@ -912,7 +926,7 @@ export async function generateCloudVideo(queue, job, { preset, vendorCall }) {
       },
     })
   } catch (error) {
-    if (error?.name === 'AbortError' || (signal.aborted && queue.disposed)) {
+    if (isCancellation(error) || signal.aborted || error?.name === 'AbortError') {
       return { results: [], modelId: preset.repo, cancelled: true }
     }
     queue.options.imageModelCatalog?.observeFailure(preset, error)
@@ -943,7 +957,7 @@ export async function generateCloudVideo(queue, job, { preset, vendorCall }) {
 export async function generate(queue, job) {
   const { endpoint, token } = queue.session.connection()
   if (!endpoint || !token) throw Object.assign(new Error('远端连接不可用'), { code: 'session_absent' })
-  const signal = queue.abortController.signal
+  const signal = jobSignalOf(queue, job)
 
   const params = job.params
   const tool = job.tool ?? 'generate'
@@ -954,6 +968,8 @@ export async function generate(queue, job) {
     ? 1
     : params.count
   const results = await queue.retainedResults(job)
+  // 取消 / 中止时 runJob 的收尾从这份引用取已完成的张数。
+  job.partialResults = results
   let modelId = null
   // 参考图只在进入生成时解析一次：多张出图共用同一张垫图（不重复读盘 / 编码）。
   const referencePayload = await queue.resolveReferencePayload(job)
@@ -1319,10 +1335,24 @@ export async function generate(queue, job) {
     try {
       const submitted = await pendingPrefetch.promise
       if (submitted?.job_id) {
-        await cancelRemoteJob(endpoint, token, submitted.job_id, 5000, queue.ctx)
+        await cancelRemoteJob(endpoint, token, submitted.job_id, 5000, queue.ctx, {
+          e2ee: queue.e2ee,
+        })
       }
     } catch {
       // best-effort：预提交本身失败或取消失败不影响主流程收敛。
+    }
+  }
+  // 手动取消要同时撤回「当前张」与尚未消费的预提交张；旧 Worker 不支持 /cancel
+  // 时不注册钩子，保持一张跑完再停的合作式语义。
+  if (job.provider === 'local-gpu' || queue.remoteSupportsCancel()) {
+    job.cancelInFlight = async () => {
+      await cancelPrefetched()
+      if (job.remoteJobId) {
+        await cancelRemoteJob(endpoint, token, job.remoteJobId, 5000, queue.ctx, {
+          e2ee: queue.e2ee,
+        })
+      }
     }
   }
   try {
@@ -1388,6 +1418,9 @@ export async function generate(queue, job) {
         job.stage = total > 1 ? `生成中 ${Math.min(results.length + 1, total)}/${total}` : '生成中'
       } catch (error) {
         await cancelPrefetched()
+        // 取消 / 中止：已经接回的图片留在 results，由 runJob 的取消收尾统一落盘；
+        // 被中止的当前张不进入 results，也不当作失败或瞬态重试。
+        if (isCancellation(error) || job.cancelRequested || queue.disposed) break
         // 后续图片失败也保留已经接回的图片，临时产物在 runNext 收尾前仍可读取。
         if (results.length > 0 && !queue.disposed) {
           job.finishedAt = isoNow()

@@ -24,8 +24,10 @@ from log_ring import log
 from worker.errors import QueueFullError
 from worker.jobs.models import (
     JOB_MAX_FINISHED,
+    JOB_STATUS_CANCELLED,
     JOB_STATUS_DONE,
     JOB_STATUS_FAILED,
+    JOB_STATUS_QUEUED,
     JOB_STATUS_RUNNING,
     JOB_TTL_SEC,
     Job,
@@ -120,7 +122,15 @@ class JobStore:
 
     def is_finished(self, job: Job) -> bool:
         with self._lock:
-            return job.status in (JOB_STATUS_DONE, JOB_STATUS_FAILED)
+            return job.status in (JOB_STATUS_DONE, JOB_STATUS_FAILED, JOB_STATUS_CANCELLED)
+
+    def is_cancelled(self, job_or_id) -> bool:  # noqa: ANN001
+        """任务是否已取消或已收到取消请求；推理循环用它决定是否提前中止。"""
+        with self._lock:
+            job = job_or_id if isinstance(job_or_id, Job) else self._jobs.get(str(job_or_id))
+            if job is None:
+                return False
+            return job.status == JOB_STATUS_CANCELLED or bool(job.cancel_requested)
 
     def max_queue_depth(self) -> int:
         """当前生效的排队上限（契约可覆盖默认 16）。"""
@@ -225,6 +235,43 @@ class JobStore:
             job.status = JOB_STATUS_RUNNING
             job.phase = "running"
             job.updated_at = self._clock()
+
+    def cancel(self, job_id: str) -> dict:
+        """受理取消：排队中的直接出队置 cancelled；运行中的置标记由推理循环中止。
+
+        返回受理结果（``dequeued`` / ``requested`` / ``already-finished`` / ``not_found``）。
+        """
+        with self._cond:
+            self.prune()
+            job = self._jobs.get(job_id)
+            if job is None:
+                return {"ok": False, "disposition": "not_found"}
+            if job.status in (JOB_STATUS_DONE, JOB_STATUS_FAILED, JOB_STATUS_CANCELLED):
+                return {"ok": True, "disposition": "already-finished", "status": job.status}
+            if job.status == JOB_STATUS_QUEUED:
+                removed = False
+                for index, item in enumerate(self._queue):
+                    if item is job:
+                        del self._queue[index]
+                        removed = True
+                        break
+                if removed:
+                    now = self._clock()
+                    job.status = JOB_STATUS_CANCELLED
+                    job.phase = JOB_STATUS_CANCELLED
+                    job.error = None
+                    job.preview = None
+                    job.updated_at = now
+                    job.finished_at = now
+                    self._finished.append(job.job_id)
+                    self.prune(now)
+                    self._cond.notify_all()
+                    return {"ok": True, "disposition": "dequeued", "status": job.status}
+            # 已出队但尚未 mark_running，或正在运行：置标记，让执行循环在下个检查点中止。
+            job.cancel_requested = True
+            job.updated_at = self._clock()
+            self._cond.notify_all()
+            return {"ok": True, "disposition": "requested", "status": job.status}
 
     def set_phase(self, job: Job, phase: str) -> None:
         with self._lock:

@@ -93,10 +93,14 @@ function makeCtx() {
 }
 
 /** 假会话：默认已就绪且连接可用；用例可通过 connection 改造成失败路径。 */
-function makeSession({ connection = () => ({ endpoint: 'http://127.0.0.1:1', token: 'test-token' }) } = {}) {
+function makeSession({
+  connection = () => ({ endpoint: 'http://127.0.0.1:1', token: 'test-token' }),
+  capabilities = null,
+} = {}) {
   return {
     isReady: true,
     connection,
+    ...(capabilities ? { capabilities: () => capabilities } : {}),
     snapshot: () => ({ state: 'ready', error: null }),
     start: async () => ({ state: 'ready', error: null }),
     ensureReady: async () => ({ state: 'ready', error: null }),
@@ -256,7 +260,15 @@ function doneJob(jobId, count = 1) {
  *  - state.onGenerate(state, count)：每次入队后的测试钩子（第 N 次投递后让隧道恢复）。
  */
 async function startFlakyRemote() {
-  const state = { pollFailures: 0, nextPolls: [], jobs: new Map(), generateCalls: [], jobCalls: 0, onGenerate: null }
+  const state = {
+    pollFailures: 0,
+    nextPolls: [],
+    jobs: new Map(),
+    generateCalls: [],
+    cancelCalls: [],
+    jobCalls: 0,
+    onGenerate: null,
+  }
   const server = createServer((req, res) => {
     const send = (code, value) => {
       const payload = Buffer.from(JSON.stringify(value))
@@ -298,6 +310,26 @@ async function startFlakyRemote() {
       const job = state.jobs.get(id)
       if (!job) return send(404, { error: { code: 'unknown_job', message: '任务不存在或已过期' } })
       return send(200, job)
+    }
+    if (req.method === 'POST' && req.url === '/cancel') {
+      const chunks = []
+      req.on('data', (chunk) => chunks.push(chunk))
+      req.on('end', () => {
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        const id = String(body.id || '')
+        state.cancelCalls.push(id)
+        const job = state.jobs.get(id)
+        if (job && job.status !== 'done') {
+          state.jobs.set(id, {
+            ...job,
+            status: 'cancelled',
+            results: null,
+            error: { code: 'cancelled', message: '任务已取消' },
+          })
+        }
+        send(200, { ok: true, cancelled: true, status: 'requested' })
+      })
+      return
     }
     // 故意不发送 /events 的响应头：事件加速通道卡住也不得阻塞 /job 查询。
     if (req.method === 'GET' && req.url === '/events') {
@@ -1066,6 +1098,51 @@ async function main() {
 
       await waitUntil('取消后队列继续推进', () => queue.get(later.job.id)?.status === 'running')
       assert.equal(queue.cancel(jobId).disposition, 'already-finished')
+    } finally {
+      queue.dispose()
+      await remote.close()
+    }
+  })
+
+  await check('cancel running：Worker 支持 /cancel 时立即中止当前张、不再等整张跑完', async () => {
+    const remote = await startFlakyRemote()
+    const queue = new JobQueue({
+      ctx: makeCtx(),
+      session: makeSession({
+        connection: () => ({ endpoint: remote.endpoint, token: 'test-token' }),
+        // 能力位来自 /health：新 Worker 声明 cancel: true 才走远端中断。
+        capabilities: { cancel: true },
+      }),
+      defaultPreset: PRESET,
+      options: { generateTimeoutMs: 5000, pollMs: 10 },
+    })
+    try {
+      const submitted = queue.submit({ prompt: '远端中断取消', count: 3, seed: 11 })
+      const jobId = submitted.job.id
+      await waitUntil('首张已提交远端', () => remote.state.generateCalls.length === 1)
+
+      const result = queue.cancel(jobId)
+      assert.equal(result.disposition, 'cooperative')
+      assert.equal(result.job.status, 'running')
+      assert.equal(result.job.cancelRequested, true)
+
+      const final = await waitUntil(
+        '取消在远端中断后收敛',
+        () => {
+          const job = queue.get(jobId)
+          return job?.status === 'cancelled' ? job : null
+        },
+        { timeoutMs: 2000 },
+      )
+      assert.equal(final.status, 'cancelled')
+      assert.equal(final.error, null)
+      assert.equal(final.output, null, '被中止的当前张不得落盘')
+      assert.deepEqual(remote.state.cancelCalls, [`${jobId}-01`], '应把当前远端 job 交给 /cancel')
+      assert.equal(
+        remote.state.generateCalls.filter((call) => call.jobId.startsWith(`${jobId}-`)).length,
+        1,
+        '取消后不得再提交剩余张数',
+      )
     } finally {
       queue.dispose()
       await remote.close()

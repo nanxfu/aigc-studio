@@ -187,6 +187,8 @@ export function publicCapabilitiesOf(payload) {
     // （老 Worker 缺这个字段、代理剥掉这个字段，都不该让远端内存永远不释放）。
     artifact_delete: capabilities.artifact_delete === true,
     zero_disk: capabilities.zero_disk === true,
+    // 运行中取消（POST /cancel）：Host 据此决定 abort 轮询还是回退合作式停止。
+    ...(capabilities.cancel === true ? { cancel: true } : {}),
     ...(Number.isFinite(Number(capabilities.artifact_max_mb)) && Number(capabilities.artifact_max_mb) > 0
       ? { artifact_max_mb: Math.round(Number(capabilities.artifact_max_mb)) }
       : {}),

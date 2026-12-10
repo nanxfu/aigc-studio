@@ -4,14 +4,14 @@
 这里落成状态码），却和模型加载、缓存清理、进程生命周期挤在同一个 2k 行模块里——改一行
 路由要先读懂整个守护进程。搬到独立模块后，本文件只做四件事：
 
-1. 路径分派（``/health`` / ``/logs`` / ``/job`` / ``/generate`` / ``/shutdown``）；
+1. 路径分派（``/health`` / ``/logs`` / ``/job`` / ``/generate`` / ``/cancel`` / ``/shutdown``）；
 2. Bearer 鉴权（``hmac.compare_digest``；无 token 时按 ``allow_no_auth`` 决定是否放行）；
    鉴权通过即通知生命周期层「Host 已接管」（``mark_claimed``，取消启动后的 claim 看门狗）；
 3. 请求体解码与体积闸门（上限来自注入契约，见 ``config.request_body_limit``）；
 4. ``/generate`` 按 ``tool`` 分派：``generate`` 校验 pipeline / loader 与 tasks（含 img2img /
    inpaint 的参考图），``upscale`` 只校验源图并合成 1 条任务——两条路都走同一个异步 job 协议；
 5. 把 ``RequestError`` / ``QueueFullError`` 映射成 400 / 429，其余异常交给调用方分类；
-6. **E2EE v1 透明解包**：``/generate``、``/attribution_delta``、``/job``、``/events``、
+6. **E2EE v1 透明解包**：``/generate``、``/cancel``、``/attribution_delta``、``/job``、``/events``、
    ``/artifact`` 收发的是密文信封；``/health``、``/logs``、``/shutdown``、``/healthz``、
    ``DELETE /artifact`` 保持明文（它们不含用户载荷，且要能被 curl / 探针直接读）。
 
@@ -106,6 +106,9 @@ class HttpApi:
     # E2EE v1（阶段 3）：None = Worker 未启用（老 Worker / off / 缺 cryptography）。
     # 启用时 handler 对敏感路由做透明解包与加密。
     e2ee: Any = None
+    # ``POST /cancel``：``job_id -> {ok, disposition, status}``；未知 id 返回 not_found。
+    # 旧测试替身可以不注入（缺省回 404），生产装配见 daemon.HTTP_API。
+    cancel_job: Callable[[str], Any] | None = None
 
 
 class DaemonHandler(BaseHTTPRequestHandler):
@@ -366,6 +369,10 @@ class DaemonHandler(BaseHTTPRequestHandler):
 
         if path == "/generate":
             self._handle_generate()
+            return
+
+        if path == "/cancel":
+            self._handle_cancel()
             return
 
         if path == "/attribution_delta":
@@ -853,6 +860,63 @@ class DaemonHandler(BaseHTTPRequestHandler):
             202,
             accepted,
         )
+
+    def _handle_cancel(self) -> None:
+        """POST /cancel：受理运行中/排队中的任务取消。
+
+        排队中的任务直接出队并置 cancelled；运行中的任务只置 ``cancel_requested``，
+        由推理循环在模型加载后、采样步回调与后处理前中止。响应带受理结果，
+        Host 据此 abort 轮询；旧 Worker 没有该路由时返回 404，Host 静默回退合作式。
+        """
+        api = self._api()
+        cancel_job = api.cancel_job
+        encrypted = self._wants_e2ee()
+        job_id = ""
+
+        def send_error(code: int, error_code: str, message: str) -> None:
+            payload = {"error": {"code": error_code, "message": message}}
+            if encrypted:
+                self._send_encrypted_json(code, payload, route="/cancel")
+            else:
+                self._send_error(code, error_code, message)
+
+        if cancel_job is None:
+            send_error(404, "not_found", "该 Worker 未启用任务取消")
+            return
+        try:
+            payload = self._read_payload(route="/cancel", resource=job_id)
+        except e2ee_mod.E2eeError as exc:
+            send_error(exc.status, exc.code, exc.message)
+            return
+        except RequestError as exc:
+            send_error(400, "invalid_request", str(exc))
+            return
+        raw_id = payload.get("id") if isinstance(payload, dict) else None
+        if raw_id is None and isinstance(payload, dict):
+            raw_id = payload.get("jobId")
+        job_id = raw_id.strip() if isinstance(raw_id, str) else ""
+        if not job_id:
+            send_error(400, "invalid_request", "缺少要取消的 job id（POST /cancel {id}）")
+            return
+        try:
+            result = cancel_job(job_id)
+        except Exception as exc:  # noqa: BLE001 - 取消失败不能拖垮 worker 进程
+            log(f"[cancel] 取消失败：{type(exc).__name__}: {short(exc)}")
+            send_error(500, "generation_failed", short(exc))
+            return
+        if not isinstance(result, dict) or result.get("ok") is not True:
+            send_error(404, "unknown_job", "任务不存在或已过期")
+            return
+        body = {
+            "ok": True,
+            "job_id": job_id,
+            "disposition": result.get("disposition") or "requested",
+            "status": result.get("status") or "running",
+        }
+        if encrypted:
+            self._send_encrypted_json(200, body, route="/cancel")
+        else:
+            self._send_json(200, body)
 
     def _handle_e2ee_handshake(self) -> None:
         """POST /e2ee/handshake：收 Host 公钥 + HMAC 签名，建会话并回 kid。

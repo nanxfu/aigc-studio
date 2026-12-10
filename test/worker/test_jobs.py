@@ -345,6 +345,44 @@ class JobProtocolTest(DaemonUnitTest):
         self.assertEqual(d.JOB_STORE.queue_depth(), 0)
         self.assertEqual(d.JOB_STORE.active_count(), 1)
 
+    # ---- POST /cancel 状态机 ----
+
+    def test_cancel_queued_job_dequeues_and_finishes_cancelled(self) -> None:
+        job, _ = self.submit(job_id="cancel-queued")
+        result = d.JOB_STORE.cancel(job.job_id)
+        self.assertEqual(result["disposition"], "dequeued")
+        self.assertEqual(job.status, d.JOB_STATUS_CANCELLED)
+        self.assertEqual(d.JOB_STORE.queue_depth(), 0)
+        self.assertIsNone(d.JOB_STORE.pop_next(timeout=0))
+        payload = d.JOB_STORE.payload(job)
+        self.assertEqual(payload["status"], "cancelled")
+        self.assertIsNone(payload["results"])
+        self.assertTrue(d.JOB_STORE.is_finished(job))
+
+    def test_cancel_running_job_marks_request_without_killing_state(self) -> None:
+        job, _ = self.submit(job_id="cancel-running")
+        d.JOB_STORE.pop_next(timeout=0)
+        d.JOB_STORE.mark_running(job)
+        result = d.JOB_STORE.cancel(job.job_id)
+        self.assertEqual(result["disposition"], "requested")
+        self.assertEqual(job.status, d.JOB_STATUS_RUNNING)
+        self.assertTrue(job.cancel_requested)
+        self.assertTrue(d.JOB_STORE.is_cancelled(job.job_id))
+        self.assertFalse(d.JOB_STORE.is_finished(job))
+
+    def test_cancel_finished_job_is_already_finished(self) -> None:
+        job, _ = self.submit(job_id="cancel-finished")
+        d.JOB_STORE.pop_next(timeout=0)
+        d.JOB_STORE.mark_running(job)
+        d.JOB_STORE.finish(job, d.JOB_STATUS_DONE)
+        result = d.JOB_STORE.cancel(job.job_id)
+        self.assertEqual(result["disposition"], "already-finished")
+        self.assertEqual(job.status, d.JOB_STATUS_DONE)
+
+    def test_run_tasks_stops_before_starting_when_cancelled(self) -> None:
+        with self.assertRaises(d.JobCancelled):
+            d.run_tasks(None, [dict(TASKS[0])], cancel_check=lambda: True)
+
     def test_worker_drains_queue(self) -> None:
         drained = threading.Event()
 

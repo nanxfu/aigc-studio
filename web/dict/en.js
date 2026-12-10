@@ -690,6 +690,7 @@ export const en = {
   'error.code.model_gated': 'Model requires Hugging Face authorization',
   'error.code.invalid_request': 'The request was rejected by the daemon',
   'error.code.generation_failed': 'Generation failed',
+  'error.code.cancelled': 'Task cancelled',
   'error.code.timeout': 'Check timed out',
   'error.code.invalid_prompt': 'The prompt was rejected by the daemon',
   'error.code.queue_full': 'The cloud queue is full',

@@ -14,11 +14,13 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { TIMEOUTS } from '../../shared/contract.js'
 import { clampIdleAutoStopMs, createIdleAutoStopWatchdog, planOfflineBatch } from '../../shared/offline-batch.js'
 import { createLogger } from '../log.js'
+import { isCloudApiProvider } from '../providers/index.js'
+import { cancelRemoteJob } from '../remote.js'
 import { runtimePlanIdentity } from '../runtime-plans.js'
 import { QueueControls } from './controls.js'
 import { runNext, executeJob, runJob, runLocalWorkshop, waitSessionReady, taskPayload, resolveReferencePayload, resolveReferenceImagesPayload, imageApiConfig, resolveCloudVendorCall, generateCloud, generateCloudVideo, generate } from './dispatcher.js'
 import { JobCancelled, isoNow } from './errors.js'
-import { stageCodeOf, progressOf, captureProvenance, remoteCapabilities, remoteBinaryEnabled, remoteEventsEnabled, remoteSupportsQuantization, remoteSupportsMesh3dTexture, artifactDirOf, artifactExtensionOf, fetchArtifacts, generateTimeoutError, generationBudgetMs, runRemoteImage, persistResult, retainedResults, finalizeCancelled, traceMetricsOf, emitRunTrace } from './progress.js'
+import { stageCodeOf, progressOf, captureProvenance, remoteCapabilities, remoteBinaryEnabled, remoteEventsEnabled, remoteSupportsCancel, remoteSupportsQuantization, remoteSupportsMesh3dTexture, artifactDirOf, artifactExtensionOf, fetchArtifacts, generateTimeoutError, generationBudgetMs, runRemoteImage, persistResult, retainedResults, finalizeCancelled, traceMetricsOf, emitRunTrace } from './progress.js'
 import { createE2eeClient } from '../e2ee-client.js'
 import { sessionStateOf } from './protocol.js'
 import { trim, dropFromPending, releaseAutoStartedSession, cleanupArtifacts } from './retention.js'
@@ -326,9 +328,12 @@ export class JobQueue extends QueueControls {
    * - `waiting-session`：置 cancelRequested 并立即置终态，同时释放串行槽位——
    *   会话等待循环下一拍（约 1 秒）就会感知取消并退出，不必等满 sessionWaitMs
    *   （45 分钟）才轮到后面的任务（队头阻塞）。
-   * - `running`：只置 cancelRequested（合作式）。当前这张远端任务照常出完，
-   *   已完成的图片仍落盘，之后不再提交批内剩余张数，任务最终收敛为 cancelled；
-   *   远端采样线程不强杀、不改。
+   * - `running`：置 cancelRequested 并尽力尽早中断底层推理：
+   *   - 云厂商：中止该任务独立的 AbortController，在途 HTTP 立刻断开；
+   *   - 本机 GPU：通知 sd-server `/cancel`，并撤回未消费的 prefetched 预提交；
+   *   - 私有 Worker：能力位 `cancel === true` 时调用 `/cancel`，让远端在下一个
+   *     step 回调中断采样；旧 Worker 无该能力时静默回退到合作式停止。
+   *   已完成的图片仍落盘，被中止的当前张不进入 results，任务最终收敛为 cancelled。
    * - `done` / `failed` / `cancelled`：终态不做任何改变，返回 already-finished。
    *
    * @param {string} id 任务 id
@@ -373,11 +378,41 @@ export class JobQueue extends QueueControls {
       return { ok: true, job: this.publicView(job), disposition: 'dequeued' }
     }
 
-    // running：合作式停止。不改 status（客户端继续显示生成中/正在停止），由当前张收尾后收敛。
+    // running：不改 status（客户端继续显示生成中/正在停止），由当前张收尾后收敛。
     if (job.cancelRequested !== true) {
       job.cancelRequested = true
-      job.localAbortController?.abort(new JobCancelled())
-      log.info(`job_cancel_requested jobId=${job.id} disposition=cooperative total=${job.params.count}`)
+      // 只有真正可中断的来源才 abort 在途请求：旧 Worker 不支持 /cancel 时若提前
+      // 中止轮询，只会丢掉任务而让远端继续空烧 GPU，兼容路径必须保持合作式。
+      const interruptible =
+        job.provider === 'local-gpu'
+        || job.execution === 'local'
+        || isCloudApiProvider(job.provider)
+        || this.remoteSupportsCancel()
+      // 云 API / 本机工坊没有可撤销的远端任务：直接 abort 在途请求。
+      // 本机 sd-server 与支持 /cancel 的 Worker 则等待 /job 返回 cancelled，
+      // 确认底层真的停下后再释放槽位（旧 Worker 无能力位时保持合作式）。
+      if (isCloudApiProvider(job.provider) || job.execution === 'local') {
+        job.abortController?.abort(new JobCancelled())
+        job.localAbortController?.abort(new JobCancelled())
+      }
+      const triggerCancel = typeof job.cancelInFlight === 'function'
+        ? job.cancelInFlight
+        : job.provider === 'local-gpu' && job.remoteJobId
+          ? () => {
+              const laneSession = this.options.getSessionForLane?.(laneOf(job)) ?? this.primarySession
+              const conn = laneSession?.connection?.()
+              if (!conn?.endpoint || !conn?.token) return false
+              return cancelRemoteJob(conn.endpoint, conn.token, job.remoteJobId, 5000, this.ctx, { e2ee: this.e2ee })
+            }
+          : null
+      if (triggerCancel) {
+        // cancel() 是同步 API：取消受理后立即返回，底层中断在后台收敛。
+        void Promise.resolve().then(triggerCancel).catch(() => {})
+      }
+      log.info(
+        `job_cancel_requested jobId=${job.id} disposition=${interruptible ? 'interrupt' : 'cooperative'} ` +
+          `provider=${job.provider ?? 'unknown'} total=${job.params.count}`,
+      )
     }
     this.changed()
     return { ok: true, job: this.publicView(job), disposition: 'cooperative' }
@@ -449,6 +484,9 @@ export class JobQueue extends QueueControls {
 
   /** 远端是否声明支持指定量化格式；旧 Worker 没有 capabilities 时交给执行期报错。 */
   remoteSupportsQuantization(name) { return remoteSupportsQuantization(this, ...arguments) }
+
+  /** 远端 Worker 是否声明支持 `POST /cancel`；旧 Worker 缺省按不支持处理。 */
+  remoteSupportsCancel() { return remoteSupportsCancel(this) }
 
   /** 远端是否声明支持带贴图的 3D PBR；旧 Worker 只能走几何白模兼容路径。 */
   remoteSupportsMesh3dTexture(modelId) { return remoteSupportsMesh3dTexture(this, ...arguments) }

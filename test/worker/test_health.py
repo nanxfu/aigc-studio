@@ -102,6 +102,7 @@ class HealthPayloadTest(DaemonUnitTest):
         self.assertIsInstance(payload["capabilities"]["quantization"], list)
         # 零落盘 + 阅后即焚的能力位：Host 用它做 UI/日志展示（删除调用本身是无条件的）。
         self.assertIs(payload["capabilities"]["artifact_delete"], True)
+        self.assertIs(payload["capabilities"]["cancel"], True)
         self.assertIsInstance(payload["capabilities"]["zero_disk"], bool)
         self.assertGreater(payload["capabilities"]["artifact_max_mb"], 0)
         self.assertIsNone(payload["hardware"])

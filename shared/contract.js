@@ -1817,6 +1817,8 @@ export const ERROR_CODES = {
   // 与 load_failed 分开，客户端才能给出「去模型页 / 去设置」的指引而不是笼统重试。
   model_gated: { layer: 'remote' },
   generation_failed: { layer: 'remote' },
+  // 远端 Worker 或本机 GPU 引擎受理取消后中止当前张并返回。
+  cancelled: { layer: 'remote' },
   oom: { layer: 'remote' },
   // 远端容器没拿到 GPU（torch.cuda.is_available() 为 False）：Kaggle 会静默降级成 CPU，
   // 必须先明确报错，不能继续用 CPU 硬跑导致超时或模糊的 CUDA 报错。
@@ -1895,8 +1897,10 @@ export const MCP_TASKS = Object.freeze({
  *  - `dequeued`：queued / waiting-session 立即出队失效，不再占用队列位置，
  *    后续任务不必等到 45 分钟会话等待窗口超时才继续；若取消的是最后一个等待启动的
  *    任务，且当前会话由任务自动拉起，宿主同时放弃这轮启动（手动唤醒的会话保持）；
- *  - `cooperative`：running 只置 `cancelRequested` 标记，当前这张图画完后不再提交
- *    批内剩余张数（不强杀线程、不改远端采样回调），之后收敛为 cancelled；
+ *  - `cooperative`：running 置 `cancelRequested` 并尽力尽早中止底层推理——云厂商直接
+ *    断开在途 HTTP，本机 GPU 与支持 `POST /cancel` 的 Worker 在下一个采样步中断当前张；
+ *    旧 Worker 无取消能力时回退为「当前张完成后不再提交批内剩余张数」。已完成图片照常
+ *    落盘，被中止的当前张不进入产物，任务最终收敛为 cancelled；
  *  - `already-finished`：任务已是终态，取消请求不改变任何状态。
  */
 export const JOB_CANCEL = {

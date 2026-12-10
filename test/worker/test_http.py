@@ -55,6 +55,46 @@ class HttpTransportBoundaryTest(DaemonUnitTest):
         handler = object.__new__(d.DaemonHandler)
         self.assertEqual(handler.version_string().strip(), f"imagen-daemon/{d.VERSION}")
 
+    def _cancel_handler(self, payload):
+        handler = object.__new__(d.DaemonHandler)
+        handler.command = "POST"
+        handler.headers = {}
+        sent: list[tuple[int, dict]] = []
+        handler._send_json = lambda code, body, extra_headers=None: sent.append((code, body))
+        handler._send_error = lambda code, error_code, message, headers=None: sent.append(
+            (code, {"error": {"code": error_code, "message": message}})
+        )
+        handler._read_payload = lambda *, route, resource="": payload
+        return handler, sent
+
+    def test_cancel_route_returns_disposition(self) -> None:
+        handler, sent = self._cancel_handler({"id": "job-1"})
+        with mock.patch.object(
+            d.JOB_STORE,
+            "cancel",
+            return_value={"ok": True, "disposition": "requested", "status": "running"},
+        ) as cancel:
+            d.DaemonHandler._handle_cancel(handler)
+        self.assertEqual(cancel.call_args.args, ("job-1",))
+        self.assertEqual(sent[0][0], 200)
+        self.assertEqual(sent[0][1]["disposition"], "requested")
+        self.assertEqual(sent[0][1]["status"], "running")
+
+    def test_cancel_unknown_job_returns_404(self) -> None:
+        handler, sent = self._cancel_handler({"id": "missing"})
+        with mock.patch.object(
+            d.JOB_STORE, "cancel", return_value={"ok": False, "disposition": "not_found"}
+        ):
+            d.DaemonHandler._handle_cancel(handler)
+        self.assertEqual(sent[0][0], 404)
+        self.assertEqual(sent[0][1]["error"]["code"], "unknown_job")
+
+    def test_cancel_requires_a_job_id(self) -> None:
+        handler, sent = self._cancel_handler({})
+        d.DaemonHandler._handle_cancel(handler)
+        self.assertEqual(sent[0][0], 400)
+        self.assertEqual(sent[0][1]["error"]["code"], "invalid_request")
+
 
 if __name__ == "__main__":
     import unittest

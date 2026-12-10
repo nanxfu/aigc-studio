@@ -23,7 +23,7 @@ import {
   submitGenerate,
   waitForJob,
 } from '../remote.js'
-import { isoNow } from './errors.js'
+import { JobCancelled, isCancellation, isoNow } from './errors.js'
 import { sessionStateOf } from './protocol.js'
 
 export function stageCodeOf(queue, job) {
@@ -111,6 +111,24 @@ export function remoteEventsEnabled(queue) {
   const meta = providerMetaOf(queue.session?.provider?.id)
   if (!meta?.events) return false
   return queue.remoteCapabilities()?.events === true
+}
+
+/** 远端 Worker 是否声明 `POST /cancel`；旧 Worker 缺该能力位时保持合作式取消。 */
+export function remoteSupportsCancel(queue) {
+  return queue.remoteCapabilities()?.cancel === true
+}
+
+/**
+ * 任务级信号：队列生命周期信号 + 本任务的独立 AbortController。
+ *
+ * 云厂商取消要立刻打断在途 HTTP；本机 / Worker 取消则在 `/cancel` 受理后中断轮询。
+ * 旧 Worker 不支持取消时调用方不会 abort 任务控制器，因此仍是合作式语义。
+ */
+export function jobSignalOf(queue, job) {
+  const scoped = job?.abortController?.signal
+  const base = queue.abortController.signal
+  if (!scoped || scoped === base) return base
+  return AbortSignal.any([scoped, base])
 }
 
 export function remoteSupportsQuantization(queue, name) {
@@ -252,11 +270,14 @@ export async function runRemoteImage(
   payload,
   { endpoint, token, total, done, remainingMs, prefetched = null, onReadyForPrefetch = null },
 ) {
-  const signal = queue.abortController.signal
+  const signal = jobSignalOf(queue, job)
   delete job.remoteStage
   delete job.remotePhase
   delete job.preview
   job.progress = { done, total }
+  const liveEndpoint = () => queue.session?.connection?.()?.endpoint || endpoint
+  // 提交前已收到取消：不再向远端提交一张注定被丢弃的图。
+  if (job.cancelRequested || queue.disposed) throw new JobCancelled()
   // A local submit may prepare a private HF/URL LoRA or switch the sd-server model.
   const submitMs =
     job.provider === 'local-gpu' ? Math.min(remainingMs, 35 * 60 * 1000) : TIMEOUTS.remoteSubmitMs
@@ -274,6 +295,22 @@ export async function runRemoteImage(
     queue.changed?.()
   }
   job.remoteJobId = submitted.job_id
+  // 非逐张循环路径（upscale / 3D / 视频 / 工坊）也注册同一套在途取消钩子。
+  if (
+    typeof job.cancelInFlight !== 'function'
+    && (job.provider === 'local-gpu' || queue.remoteSupportsCancel?.() === true)
+  ) {
+    job.cancelInFlight = () => cancelRemoteJob(
+      liveEndpoint(), token, job.remoteJobId, 5000, queue.ctx, { e2ee: queue.e2ee },
+    )
+  }
+  if (job.cancelRequested || queue.disposed) {
+    // 取消发生在提交返回之前：立刻撤回刚创建的远端任务，随后按取消收敛。
+    await cancelRemoteJob(liveEndpoint(), token, job.remoteJobId, 5000, queue.ctx, {
+      e2ee: queue.e2ee,
+    }).catch(() => {})
+    throw new JobCancelled()
+  }
 
   let prefetchTriggered = false
   const maybeTriggerPrefetch = (step, steps, phase) => {
@@ -367,7 +404,6 @@ export async function runRemoteImage(
     job.provider === 'local-gpu' && queue.options.generateTimeoutMs >= TIMEOUTS.remoteJobMs
       ? (queue.options.localStallTimeoutMs ?? 6 * 60 * 1000)
       : 0
-  const liveEndpoint = () => queue.session?.connection?.()?.endpoint || endpoint
   try {
     response = await waitForJob(liveEndpoint(), token, submitted.job_id, {
       getEndpoint: liveEndpoint,
@@ -459,12 +495,13 @@ export async function runRemoteImage(
   } catch (error) {
     if (error?.code === 'generate_timeout') {
       if (job.provider === 'local-gpu' && job.remoteJobId) {
-        await cancelRemoteJob(liveEndpoint(), token, job.remoteJobId, 5000, queue.ctx).catch(
-          () => {},
-        )
+        await cancelRemoteJob(liveEndpoint(), token, job.remoteJobId, 5000, queue.ctx, {
+          e2ee: queue.e2ee,
+        }).catch(() => {})
       }
       throw queue.generateTimeoutError(job, error)
     }
+    if (isCancellation(error) || job.cancelRequested) throw new JobCancelled()
     throw error
   } finally {
     active = false

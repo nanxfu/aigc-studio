@@ -649,13 +649,20 @@ export function mapSdJobToRemote(sdJob, record) {
       progress: { done: 1, total: 1, step: record.steps, steps: record.steps },
     }
   }
-  if (status === 'failed' || status === 'cancelled') {
+  if (status === 'cancelled') {
+    return {
+      status: 'cancelled',
+      job_id: record.id,
+      // Host 按 status=cancelled 立即退出轮询，不再把取消误判成 generation_failed。
+      error: { code: 'cancelled', message: '本机 GPU 任务已取消' },
+      progress: progressOf(sdJob, record),
+    }
+  }
+  if (status === 'failed') {
     return {
       status: 'failed',
       job_id: record.id,
-      error: status === 'cancelled'
-        ? { code: 'generation_failed', message: '本机 GPU 任务已取消' }
-        : errorOfSdJob(sdJob),
+      error: errorOfSdJob(sdJob),
       progress: progressOf(sdJob, record),
     }
   }
@@ -707,6 +714,8 @@ export function localGpuHealthPayload({ info, health, config, idleTimeoutSec = 3
       result_modes: ['inline'],
       events: false,
       artifact_range: false,
+      // 手动取消：桥接支持 POST /cancel，Host 据此升级为尽早中断而不是等整张跑完。
+      cancel: true,
       tools: ['generate'],
       loaders: [asset?.loader || 'sdxl'],
       // 能力位来自模型契约，不再按引擎能力或 loader 字符串推断。
@@ -1015,6 +1024,11 @@ export function createLocalGpuBridge({
         record.sdJobId = submitted?.id ?? null
         record.status = 'running'
         if (!record.sdJobId) failure = new Error('sd-server 没有返回任务 id')
+        // 提交期间已经收到取消：不等 /job 轮询，立刻撤回刚入队的 sd-server 任务。
+        if (!failure && record.cancelRequested) {
+          const cancelled = await currentRuntime.cancel(record.sdJobId).catch(() => false)
+          log?.info?.(`local_gpu_cancel_pending jobId=${jobId} accepted=${cancelled === true}`)
+        }
       }
       if (failure) {
         record.status = 'failed'
@@ -1042,6 +1056,17 @@ export function createLocalGpuBridge({
           status: 'failed',
           job_id: id,
           error: record.error,
+          progress: record.lastProgress ?? { done: 0, total: 1 },
+        },
+      }
+    }
+    if (record.status === 'cancelled') {
+      return {
+        ok: true,
+        job: record.result ?? {
+          status: 'cancelled',
+          job_id: id,
+          error: { code: 'cancelled', message: '本机 GPU 任务已取消' },
           progress: record.lastProgress ?? { done: 0, total: 1 },
         },
       }
@@ -1136,7 +1161,7 @@ export function createLocalGpuBridge({
         log?.warn?.(`local_gpu_oom_retry_failed jobId=${id} message=${String(error?.message ?? error).slice(0, 300)}`)
       }
     }
-    if (mapped.status === 'done' || mapped.status === 'failed') {
+    if (mapped.status === 'done' || mapped.status === 'failed' || mapped.status === 'cancelled') {
       record.status = mapped.status
       record.completedAt = Date.now()
       record.result = mapped
@@ -1152,11 +1177,13 @@ export function createLocalGpuBridge({
     if (!id) return { ok: false, status: 400, code: 'invalid_request', message: '缺少要取消的 id' }
     const record = jobs.get(id)
     if (record) {
-      if (record.status === 'done' || record.status === 'failed') {
+      if (record.status === 'done' || record.status === 'failed' || record.status === 'cancelled') {
         return { ok: false, status: 409, code: 'job_not_cancellable', message: '本机 GPU 任务已经结束' }
       }
       if (!record.sdJobId) {
-        return { ok: false, status: 409, code: 'job_not_cancellable', message: '本机 GPU 任务尚未提交到引擎，请稍后重试' }
+        // 任务还在提交到 sd-server：先记账，提交返回后立即撤回，避免空跑一整张。
+        record.cancelRequested = true
+        return { ok: true, cancelled: true, pending: true }
       }
     } else if (id.startsWith('j_')) {
       return { ok: false, status: 404, code: 'unknown_job', message: '本机 GPU 任务不存在或已过期' }

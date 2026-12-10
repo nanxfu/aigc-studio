@@ -636,7 +636,7 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
       }
       if (result.disposition === 'cooperative') {
         return {
-          text: `已向任务 ${jobId} 发送合作式取消请求：当前正在生成的单张完成后将停止，不再继续后续张数，已出图像仍保留`,
+          text: `已向任务 ${jobId} 发送取消请求：将尽快中止当前张，不再继续后续张数，已出图像仍保留`,
         }
       }
       return { text: `任务 ${jobId} 已处于终态（${result.job?.status ?? 'unknown'}），无需取消` }

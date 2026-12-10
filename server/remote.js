@@ -38,6 +38,19 @@ function resumedJobId(value) {
   return typeof jobId === 'string' && jobId ? jobId : null
 }
 
+/**
+ * 取消/中止错误：`cancelled: true` 让上层 `isCancellation` 识别为取消而不是失败，
+ * 不触发瞬态重试，也不把被中止的当前张写进 results。
+ */
+function cancelledError(message = '任务已取消') {
+  return Object.assign(new Error(message), { code: 'cancelled', cancelled: true })
+}
+
+function abortReasonOf(signal, fallback = null) {
+  if (signal?.reason instanceof Error) return signal.reason
+  return cancelledError()
+}
+
 function authHeaders(token) {
   return {
     authorization: `Bearer ${token}`,
@@ -361,7 +374,7 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
 
   while (true) {
     if (signal?.aborted) {
-      throw signal.reason instanceof Error ? signal.reason : new Error('aborted')
+      throw abortReasonOf(signal)
     }
     let delay = pollMs
     try {
@@ -396,7 +409,7 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
       failures = 0
       failureStartedAt = 0
     } catch (error) {
-      if (signal?.aborted) throw error
+      if (signal?.aborted) throw abortReasonOf(signal, error)
       // 404 unknown_job 是终态错误（任务不存在或已被淘汰），重试没有意义。
       if (error?.status === 404) throw error
       failures += 1
@@ -450,6 +463,10 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
         lastProgressAt = Date.now()
       }
       if (onProgress) onProgress(last)
+      // Worker 已受理取消并在步进回调里中止：立即退出轮询，不再等超时/重试。
+      if (last.status === 'cancelled') {
+        throw cancelledError(last.error?.message ?? '远端任务已取消')
+      }
       if (last.status === 'done') {
         const results = Array.isArray(last.results) ? last.results : []
         if (results.length === 0) {
@@ -469,7 +486,11 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
       }
       if (last.status === 'failed') {
         const message = last.error?.message ?? '远端生成失败'
-        throw Object.assign(new Error(message), { code: last.error?.code ?? 'generation_failed' })
+        const code = last.error?.code ?? 'generation_failed'
+        const failure = Object.assign(new Error(message), { code })
+        // 老 Host / 老桥接可能用 failed + code=cancelled 表达取消；按取消处理。
+        if (code === 'cancelled') failure.cancelled = true
+        throw failure
       }
     }
 
@@ -523,23 +544,41 @@ export async function requestShutdown(endpoint, token, timeoutMs = TIMEOUTS.remo
 }
 
 /**
- * 取消远端/本机桥接中的排队任务（best-effort，主要用于撤回预提交但未轮到的张数）。
+ * 取消远端/本机桥接中的任务（best-effort，用于手动取消在途生成与撤回预提交）。
  * @param {string} endpoint
  * @param {string} token
  * @param {string} jobId
  * @param {number} [timeoutMs]
  * @param {object} [ctx]
+ * @param {{ e2ee?: object, signal?: AbortSignal }} [options]
+ *   e2ee：Host 的 E2EE 客户端；启用时按 /cancel 路由加密请求体与响应。
  */
-export async function cancelRemoteJob(endpoint, token, jobId, timeoutMs = 5000, ctx = null) {
+export async function cancelRemoteJob(endpoint, token, jobId, timeoutMs = 5000, ctx = null, options = {}) {
   if (!endpoint || !token || !jobId) return false
   try {
-    const result = await httpText(ctx, remoteEndpointUrl(endpoint, '/cancel'), {
-      method: 'POST',
-      headers: { ...authHeaders(token), 'content-type': 'application/json' },
-      body: JSON.stringify({ id: jobId }),
-      timeoutMs,
+    return await withE2eeRetry(options, async (session) => {
+      const body = { id: jobId }
+      const envelope = session ? session.sealJson('POST', '/cancel', body) : null
+      const result = await httpText(ctx, remoteEndpointUrl(endpoint, '/cancel'), {
+        method: 'POST',
+        headers: {
+          ...authHeaders(token),
+          'content-type': 'application/json',
+          ...(envelope ? { [HEADER_PROTOCOL]: E2EE_PROTOCOL, [HEADER_KID]: session.kid } : {}),
+        },
+        body: JSON.stringify(envelope ?? body),
+        timeoutMs,
+        signal: options.signal,
+      })
+      if (!result.ok) return false
+      const payload = decodeEnvelope(
+        parseJson(result.text, false),
+        session,
+        'POST',
+        '/cancel',
+      )
+      return payload?.ok !== false
     })
-    return result.ok
   } catch (error) {
     log.debug('远端任务取消失败（忽略）', error?.message ?? error)
     return false

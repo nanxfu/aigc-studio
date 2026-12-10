@@ -5,7 +5,7 @@ worker 与 ``/health`` 的队列统计读写，定义留在入口文件时"谁�
 本模块后，``store`` 只依赖实体，``runner`` 只依赖实体与异常，三者不再互相 import。
 
 约定：
-- 状态只用 ``JOB_STATUS_*`` 四个常量，禁止在别处写裸字符串（Host 按字面值分支）；
+- 状态只用 ``JOB_STATUS_*`` 常量，禁止在别处写裸字符串（Host 按字面值分支）；
 - 字段可变、不加 ``__slots__``：单测会直接构造并断言（``Job(...)`` 后改 ``status``）；
 - 本模块不持锁——并发一致性由 ``worker/jobs/store.py`` 的 ``JobStore`` 负责。
 """
@@ -18,7 +18,7 @@ import time
 from dataclasses import dataclass, field
 
 from pipeline_loader import is_oom_error
-from worker.errors import LoadError, RequestError
+from worker.errors import JobCancelled, LoadError, RequestError
 from worker.text import short
 
 # 保留策略：已结束的 job 按结束时间 FIFO 最多留 JOB_MAX_FINISHED 个、且 TTL JOB_TTL_SEC 秒；
@@ -31,6 +31,7 @@ JOB_STATUS_QUEUED = "queued"
 JOB_STATUS_RUNNING = "running"
 JOB_STATUS_DONE = "done"
 JOB_STATUS_FAILED = "failed"
+JOB_STATUS_CANCELLED = "cancelled"
 
 
 @dataclass
@@ -74,6 +75,8 @@ class Job:
     preview: dict | None = None
     status: str = JOB_STATUS_QUEUED
     phase: str = "queued"
+    # 运行中收到 /cancel：由推理循环在每个采样步检查；置位后尽快中止并收尾为 cancelled。
+    cancel_requested: bool = False
     results: list = field(default_factory=list)
     error: dict | None = None
     load_seconds: float | None = None
@@ -132,6 +135,8 @@ def _is_gated_repo_error(message: str) -> bool:
 def classify_failure(exc: BaseException, default: str = "generation_failed") -> tuple[str, str]:
     """异常 → (错误码, 文案)。错误码进 ``/health.last_error_code`` 与 job.error，Host 按码分支。"""
     message = short(exc, 800)
+    if isinstance(exc, JobCancelled):
+        return "cancelled", "任务已取消"
     if is_oom_error(exc):
         return "oom", f"显存不足：{message}"
     if isinstance(exc, RequestError):

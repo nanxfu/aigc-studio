@@ -89,6 +89,9 @@ def capabilities_payload(
         # 阅后即焚：真实实现是内存池，DELETE 一定能释放；磁盘后端也能删文件，
         # 所以两者都是 True，这个位表达的是「协议支持」而不是「当前用的哪条路径」。
         "artifact_delete": True,
+        # 运行中取消：POST /cancel（排队直接出队、运行中置标记并在采样步中止）。
+        # Host 用这个能力位决定 abort 轮询还是回退旧 Worker 的合作式停止。
+        "cancel": True,
         "tools": list(tools),
         "loaders": list(loaders),
         "reference": bool(reference_loaders),

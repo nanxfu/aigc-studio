@@ -207,6 +207,7 @@ from worker.jobs.models import (  # noqa: E402
     JOB_ID_MAX_CHARS,
     JOB_ID_RE,
     JOB_MAX_FINISHED,
+    JOB_STATUS_CANCELLED,
     JOB_STATUS_DONE,
     JOB_STATUS_FAILED,
     JOB_STATUS_QUEUED,
@@ -362,7 +363,7 @@ job_runner = JobRunner(
 # 会让子模块反向依赖入口文件。这里同名导入，`d.RequestError` 等引用保持不变。
 # ─────────────────────────────────────────────────────────────────────────────
 
-from worker.errors import LoadError, QueueFullError, RequestError  # noqa: E402
+from worker.errors import JobCancelled, LoadError, QueueFullError, RequestError  # noqa: E402
 
 
 # `short()` 的单份实现在 worker/text.py（infra.process 也要用同一份，避免第 6 份副本）。
@@ -1784,6 +1785,7 @@ def run_task(  # noqa: ANN001
     control_invert=None,
     on_step=None,
     on_preview=None,
+    cancel_check=None,
 ) -> dict:
     """执行单个出图任务，返回与旧 ``/generate`` 完全一致的 results 项。
 
@@ -1802,6 +1804,12 @@ def run_task(  # noqa: ANN001
     宽高严格取请求值**（模型把参考图当条件而不是画布，出图尺寸由 width/height 决定）。
     """
     import torch
+
+    def _check_cancelled() -> None:
+        if cancel_check is not None and cancel_check():
+            raise JobCancelled()
+
+    _check_cancelled()
 
     # 具体设备要等 pipeline 选好后再定（device_map 下可能是 cpu），这里先占位。
     generator = None
@@ -1953,6 +1961,7 @@ def run_task(  # noqa: ANN001
         or on_preview is not None
         or attribution_collector is not None
         or latent_probe is not None
+        or cancel_check is not None
     ) and task.get("steps"):
         total_steps = int(task["steps"])
 
@@ -1967,6 +1976,14 @@ def run_task(  # noqa: ANN001
                 on_preview(target_pipe, latents, step, total_steps)
 
         def _step_end(_pipe, step_index, _timestep, callback_kwargs):  # noqa: ANN001
+            if cancel_check is not None and cancel_check():
+                # 通知 diffusers 在下一步停止，同时抛出内部取消异常直接跳出采样；
+                # 这样跳过后续步数与 VAE 解码，不会把残缺图编码/落盘。
+                try:
+                    _pipe._interrupt = True
+                except Exception:  # noqa: BLE001
+                    pass
+                raise JobCancelled()
             try:
                 if attribution_collector is not None:
                     attribution_collector.on_step_end(
@@ -1978,6 +1995,12 @@ def run_task(  # noqa: ANN001
             return callback_kwargs
 
         def _step_legacy(step_index, _timestep, _latents):  # noqa: ANN001
+            if cancel_check is not None and cancel_check():
+                try:
+                    target_pipe._interrupt = True
+                except Exception:  # noqa: BLE001
+                    pass
+                raise JobCancelled()
             try:
                 if attribution_collector is not None:
                     attribution_collector.on_step_end(
@@ -2056,11 +2079,13 @@ def run_task(  # noqa: ANN001
             f"steps={task['steps']} cfg={task['cfg']}"
         )
     started = time.time()
+    _check_cancelled()
     if attribution_collector is not None:
         with attribution_collector:
             generated = target_pipe(**call_kwargs).images[0]
     else:
         generated = target_pipe(**call_kwargs).images[0]
+    _check_cancelled()
     image = generated
     if use_inpaint:
         # 4 通道 inpaint 路径会把整张图过一遍 VAE，未涂抹区也有 1~2/255 的往返噪声；
@@ -2079,6 +2104,7 @@ def run_task(  # noqa: ANN001
                     pass
             log(f"[gen] inpaint {task['name']} 已按蒙版合成：未涂抹区域保留原图像素")
     try:
+        _check_cancelled()
         _sync_cuda()
         seconds = round(time.time() - started, 2)
         png = _encode_png(image)
@@ -2160,6 +2186,7 @@ def run_hires_fix_task(
     reference_image=None,  # noqa: ANN001
     on_step=None,  # noqa: ANN001
     on_preview=None,  # noqa: ANN001
+    cancel_check=None,  # noqa: ANN001
 ) -> dict:
     """Run composition at the model-safe size, then low-strength img2img refinement.
 
@@ -2182,6 +2209,8 @@ def run_hires_fix_task(
             image.close()
 
     total_started = time.time()
+    if cancel_check is not None and cancel_check():
+        raise JobCancelled()
     tiled = plan.get("tiledActive") is True
     strength = float(plan["strength"])
     overlap = int(plan.get("tileOverlap") or 128)
@@ -2242,6 +2271,7 @@ def run_hires_fix_task(
             pipe,
             base_task,
             on_step=make_stage_step_cb(0, stage1_budget),
+            cancel_check=cancel_check,
             **({"on_preview": on_preview} if on_preview is not None else {}),
         )
         stage1_seconds = round(time.time() - stage1_started, 2)
@@ -2268,6 +2298,8 @@ def run_hires_fix_task(
                 overlap=overlap,
             )
             for tile_index, box in enumerate(boxes, start=1):
+                if cancel_check is not None and cancel_check():
+                    raise JobCancelled()
                 # Crop from the unmodified Lanczos bridge so overlapping bands
                 # are never refined twice or tinted by earlier tiles.
                 source_tile = final_image.crop(box)
@@ -2286,6 +2318,7 @@ def run_hires_fix_task(
                     reference_image=source_tile,
                     reference_strength=strength,
                     on_step=make_stage_step_cb(tile_offset, tile_budget),
+                    cancel_check=cancel_check,
                 )
                 refined_tile = image_from_result(refined_result)
                 try:
@@ -2305,6 +2338,7 @@ def run_hires_fix_task(
                 reference_image=final_image,
                 reference_strength=strength,
                 on_step=make_stage_step_cb(stage1_budget, tile_budget),
+                cancel_check=cancel_check,
                 **({"on_preview": on_preview} if on_preview is not None else {}),
             )
             refined = image_from_result(refined_result)
@@ -2371,6 +2405,7 @@ def run_tasks(
     on_step=None,  # noqa: ANN001
     on_preview=None,  # noqa: ANN001
     hires_fix=None,  # noqa: ANN001
+    cancel_check=None,  # noqa: ANN001
 ) -> list[dict]:
     """串行跑完一批任务；``on_progress`` 拿到「已完成的结果列表」副本，用于刷新 job 进度。
 
@@ -2382,6 +2417,9 @@ def run_tasks(
     results: list[dict] = []
     preview_kwargs = {"on_preview": on_preview} if on_preview is not None else {}
     for index, task in enumerate(tasks):
+        if cancel_check is not None and cancel_check():
+            # 已完成的结果保留在 job.results（on_progress 已逐张写回）；当前张不再开始。
+            raise JobCancelled()
         # 潜变量快照按 `<job_id>-<task_index>` 命名，宿主拿到的 `latentsPath` 必须能被
         # 后续 `attribution_delta` 按同一个身份找回；job_id 由 execute_job 提前写进 task。
         task["task_index"] = index
@@ -2404,10 +2442,19 @@ def run_tasks(
                     reference_image=reference_image,
                     on_step=on_step,
                     on_preview=on_preview,
+                    cancel_check=cancel_check,
                 )
             )
         elif reference_image is None and reference_images is None and control_image is None:
-            results.append(run_task(pipe, task, on_step=on_step, **preview_kwargs))
+            results.append(
+                run_task(
+                    pipe,
+                    task,
+                    on_step=on_step,
+                    cancel_check=cancel_check,
+                    **preview_kwargs,
+                )
+            )
         else:
             results.append(
                 run_task(
@@ -2423,6 +2470,7 @@ def run_tasks(
                     control_end=control_end,
                     control_invert=control_invert,
                     on_step=on_step,
+                    cancel_check=cancel_check,
                     **preview_kwargs,
                 )
             )
@@ -2431,6 +2479,9 @@ def run_tasks(
                 on_progress(results)
             except Exception as exc:  # pragma: no cover - 进度回调不应影响出图
                 log(f"[job] WARN 进度回调失败：{short(exc)}")
+        if cancel_check is not None and cancel_check():
+            # 当前张已完成（on_progress 已写回 job.results），但用户已取消：不再开始下一张。
+            raise JobCancelled()
         # High-resolution tasks stay batch=1. Release allocator cache between
         # images so reserved decode blocks do not accumulate into the next peak;
         # loaded model weights stay resident.
@@ -2800,6 +2851,19 @@ def run_video_job(job: Job) -> list[dict]:
     )
 
 
+def _cancel_requested(job: Job) -> bool:
+    """任务是否已受理取消（排队出队/运行中标记都由 JobStore 统一维护）。"""
+    checker = getattr(JOB_STORE, "is_cancelled", None)
+    if callable(checker):
+        return bool(checker(job.job_id))
+    return bool(getattr(job, "cancel_requested", False))
+
+
+def _raise_if_cancelled(job: Job) -> None:
+    if _cancel_requested(job):
+        raise JobCancelled()
+
+
 def execute_job(job: Job) -> None:
     """worker 里执行单个 job：加载 pipeline → 逐张出图 → 更新进度/终态。
 
@@ -2831,10 +2895,13 @@ def execute_job(job: Job) -> None:
     control_invert = None
     try:
         started = time.time()
+        # 排队期间/出队后立刻取消的窗口：这里不再加载模型或出图。
+        _raise_if_cancelled(job)
         if job.tool == "upscale":
             # 高清放大：独立执行分支，不加载任何扩散 pipeline（INTERFACES §2.1）。
             # 模型与源图的释放都在 run_upscale_job 内部完成（含异常），这里只收结果。
             results, load_seconds = run_upscale_job(job)
+            _raise_if_cancelled(job)
             results = _attach_execution_report(job, results, spec={"loader": "upscale"})
             results = _materialize(job, results)
             JOB_STORE.set_results(job, results)
@@ -2853,6 +2920,7 @@ def execute_job(job: Job) -> None:
             # 资产工坊 GPU 后处理（remove-bg / pbr）：独立执行分支，不加载扩散 pipeline。
             # 模型加载 / 推理 / 显存释放在 run_workshop_job 内部完成（含异常），这里只收结果。
             results = run_workshop_job(job)
+            _raise_if_cancelled(job)
             results = _attach_execution_report(job, results, spec=job.pipeline)
             results = _materialize(job, results)
             JOB_STORE.set_results(job, results)
@@ -2874,6 +2942,7 @@ def execute_job(job: Job) -> None:
             # 加载耗时由 run_mesh3d_job 在 pop 前自行 record_loaded；这里再按产物提取
             # 只会读到已被移除的字段并把正确的值覆盖成 0。
             results = run_mesh3d_job(job)
+            _raise_if_cancelled(job)
             _record_job_resources(job)
             results = _attach_execution_report(job, results, spec=job.pipeline)
             results = _materialize(job, results)
@@ -2888,6 +2957,7 @@ def execute_job(job: Job) -> None:
             _release_video_backends_if_loaded()
             # 已有网格的 PBR 烘焙：只加载 Paint 段，产出与 mesh3d 同形的二进制 .glb。
             results = run_mesh3d_paint_job(job)
+            _raise_if_cancelled(job)
             _record_job_resources(job)
             results = _attach_execution_report(job, results, spec=job.pipeline)
             results = _materialize(job, results)
@@ -2901,6 +2971,7 @@ def execute_job(job: Job) -> None:
         if job.tool == VIDEO_TOOL:
             # 开源视频生成（WP2/WP3）：独立执行分支，先卸生图底座再调度 VideoBackendRegistry。
             results = run_video_job(job)
+            _raise_if_cancelled(job)
             JOB_STORE.record_loaded(job, _extract_result_load_seconds(results))
             _record_job_resources(job)
             results = _attach_execution_report(job, results, spec=job.pipeline)
@@ -2976,6 +3047,7 @@ def execute_job(job: Job) -> None:
             )
         _release_video_backends_if_loaded()
         pipe, load_seconds = ensure_pipeline(job.pipeline)
+        _raise_if_cancelled(job)
         JOB_STORE.record_loaded(job, load_seconds)
         _record_job_resources(job)
         _set_job_phase(job, "running")
@@ -3020,6 +3092,7 @@ def execute_job(job: Job) -> None:
                 on_progress=lambda partial: _update_job_progress(job, partial),
                 on_step=report_step,
                 on_preview=preview,
+                cancel_check=lambda: _cancel_requested(job),
                 **hires_fix_kwargs,
             )
         else:
@@ -3038,8 +3111,10 @@ def execute_job(job: Job) -> None:
                 control_invert=control_invert,
                 on_step=report_step,
                 on_preview=preview,
+                cancel_check=lambda: _cancel_requested(job),
                 **hires_fix_kwargs,
             )
+        _raise_if_cancelled(job)
         _set_job_phase(job, "finalizing")
         results = _attach_execution_report(job, results, spec=job.pipeline)
         results = _materialize(job, results)
@@ -3053,6 +3128,23 @@ def execute_job(job: Job) -> None:
         )
         _finish_job(job, JOB_STATUS_DONE)
     except Exception as exc:  # noqa: BLE001 - 后台线程必须收住所有常规异常
+        # 取消不是失败：保留已完成的图片，跳过错误分类 / 瞬态重试与 last_error 记账。
+        if isinstance(exc, JobCancelled) or _cancel_requested(job):
+            partial = list(job.results)
+            if partial:
+                try:
+                    partial = _attach_execution_report(job, partial, spec=job.pipeline)
+                    partial = _materialize(job, partial)
+                    JOB_STORE.set_results(job, partial)
+                except Exception:  # noqa: BLE001 - 取消收尾不能因为编码失败变成失败
+                    partial = list(job.results)
+            try:
+                free_cuda_cache()
+            except Exception:  # noqa: BLE001
+                pass
+            log(f"[job] {job.job_id} 已取消：提前中止当前张")
+            _finish_job(job, JOB_STATUS_CANCELLED)
+            return
         # GPU 算子（工坊后处理 / 图生 3D）的差异集中在可选依赖 / HF 权重加载：
         # 单独归因，文案写清缺什么、怎么装。
         if job.tool in GPU_OP_TOOLS:
@@ -3067,6 +3159,14 @@ def execute_job(job: Job) -> None:
         log(traceback.format_exc())
         _finish_job(job, JOB_STATUS_FAILED, {"code": code, "message": message})
     finally:
+        # 取消会在采样回调里置 pipe._interrupt；下一任务复用同一管线前必须清零，
+        # 否则 diffusers 会在第一步就停住。
+        try:
+            active_pipe = STATE.pipe
+            if active_pipe is not None and getattr(active_pipe, "_interrupt", False):
+                setattr(active_pipe, "_interrupt", False)
+        except Exception:  # noqa: BLE001
+            pass
         if reference_image is not None:
             close_fn = getattr(reference_image, "close", None)
             if callable(close_fn):
@@ -3385,6 +3485,7 @@ HTTP_API = HttpApi(
     get_job=lambda job_id: JOB_STORE.get(job_id),
     job_payload=lambda job: JOB_STORE.payload(job),
     submit_job=lambda *args, **kwargs: JOB_STORE.submit(*args, **kwargs),
+    cancel_job=lambda job_id: JOB_STORE.cancel(job_id),
     validate_generate_spec=lambda spec: validate_generate_spec(spec),
     parse_reference_spec=lambda raw, pipeline_spec: parse_reference_spec(raw, pipeline_spec),
     parse_reference_images=lambda raw, pipeline_spec: parse_reference_images(raw, pipeline_spec),

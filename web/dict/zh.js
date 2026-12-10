@@ -608,6 +608,7 @@ export const zh = {
   'error.code.model_gated': '模型需要 Hugging Face 授权',
   'error.code.invalid_request': '请求参数不符合远端要求',
   'error.code.generation_failed': '生成失败',
+  'error.code.cancelled': '任务已取消',
   'error.code.timeout': '检查超时',
   'error.code.invalid_prompt': '提示词不符合远端要求',
   'error.code.queue_full': '云端队列已满',

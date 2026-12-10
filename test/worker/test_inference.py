@@ -707,6 +707,7 @@ class ExecuteJobReferenceTest(DaemonUnitTest):
             control_invert=None,
             on_step=None,
             on_preview=None,
+            **_kwargs,
         ):
             captured.update(
                 reference_image=reference_image,
@@ -749,6 +750,7 @@ class ExecuteJobReferenceTest(DaemonUnitTest):
             control_invert=None,
             on_step=None,
             on_preview=None,
+            **_kwargs,
         ):
             captured["reference_strength"] = reference_strength
             return []
@@ -846,6 +848,7 @@ class ExecuteJobMaskTest(DaemonUnitTest):
             control_invert=None,
             on_step=None,
             on_preview=None,
+            **_kwargs,
         ):
             captured.update(
                 reference_image=reference_image,
@@ -912,6 +915,7 @@ class ExecuteJobMaskTest(DaemonUnitTest):
             control_invert=None,
             on_step=None,
             on_preview=None,
+            **_kwargs,
         ):
             captured["mask_image"] = mask_image
             return []
@@ -970,6 +974,7 @@ class ExecuteJobMaskTest(DaemonUnitTest):
             control_invert=None,
             on_step=None,
             on_preview=None,
+            **_kwargs,
         ):
             captured["reference_strength"] = reference_strength
             return []
@@ -1009,6 +1014,7 @@ class ExecuteJobMaskTest(DaemonUnitTest):
             control_invert=None,
             on_step=None,
             on_preview=None,
+            **_kwargs,
         ):
             captured["mask_image"] = mask_image
             return []

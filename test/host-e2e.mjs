@@ -1072,7 +1072,7 @@ async function main() {
     assert.match((await tool.execute({ jobId: 'dequeued' })).text, /已取消任务 dequeued（已从队列移除）/)
     assert.match(
       (await tool.execute({ jobId: 'cooperative' })).text,
-      /已向任务 cooperative 发送合作式取消请求：当前正在生成的单张完成后将停止.*已出图像仍保留/,
+      /已向任务 cooperative 发送取消请求：将尽快中止当前张.*已出图像仍保留/,
     )
     assert.match((await tool.execute({ jobId: 'finished' })).text, /已处于终态（cancelled），无需取消/)
     assert.match((await tool.execute({ jobId: 'failed' })).text, /已处于终态（failed），无需取消/)

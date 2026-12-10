@@ -20,6 +20,14 @@ class QueueFullError(RuntimeError):
     """任务队列达到上限 → HTTP 429 queue_full。"""
 
 
+class JobCancelled(RuntimeError):
+    """任务被 `/cancel` 中止 → 收尾为 cancelled，不是 failed。
+
+    与 ``RequestError`` 分开：取消是正常的用户动作，不写 ``last_error``、
+    不参与失败分类，也不让 Host 触发瞬态重试。
+    """
+
+
 class ArtifactMemoryError(RuntimeError):
     """产物池内存预算耗尽 → HTTP 500 artifact_memory_exhausted。
 

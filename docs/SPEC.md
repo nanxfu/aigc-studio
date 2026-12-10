@@ -224,6 +224,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `load_failed` | 依赖安装 / 模型加载失败 |
 | `model_gated` | Hugging Face 受限模型（gated repo）未获访问权限：需要先在模型页同意许可，再配置有该仓库权限的 HF Token |
 | `generation_failed` | 推理过程异常 |
+| `cancelled` | 任务已取消（远端 Worker 或本机 GPU 引擎受理取消后中止当前张并返回） |
 | `oom` | CUDA 显存不足（远端会先 `torch.cuda.empty_cache()` 再回错） |
 | `gpu_unavailable` | 远端容器没有拿到 GPU（`torch.cuda.is_available()` 为 `False`）。Kaggle 账号未完成手机号验证时会静默降级 CPU，远端在启动阶段就明确报错并把该码写入 `/health.last_error_code` 与 ntfy `error` 事件，宿主透传到前端会话指引卡，不再用 CPU 硬跑出模糊的 CUDA 错误 |
 | `unknown_job` | 任务 id 不存在或已过期（`/job`、`/artifact` 共用） |

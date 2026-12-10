@@ -275,7 +275,7 @@ class HiresFixRuntimeTests(unittest.TestCase):
             image.save(buffer, format="PNG")
             return base64.b64encode(buffer.getvalue()).decode("ascii")
 
-        def fake_run_task(_pipe, task, reference_image=None, reference_strength=None, on_step=None, on_preview=None):
+        def fake_run_task(_pipe, task, reference_image=None, reference_strength=None, on_step=None, on_preview=None, **_kwargs):
             if on_preview is not None:
                 preview_stages.append(task["name"])
             sub_total = 4 if reference_image is None else 2
