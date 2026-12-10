@@ -182,6 +182,12 @@ jobs:
           assert doc['capabilities']['worker_profile'] == '3d-devel', doc
           assert doc['capabilities']['mesh3d']['geometry'] is True, doc
           assert doc['capabilities']['mesh3d']['pbr'] is True, doc
+          # 零落盘与 E2EE 是镜像必须自带的能力：缺 cryptography 时 auto 模式会
+          # 静默降级为明文，这里把它变成构建期失败。
+          assert doc['capabilities'].get('zero_disk') is True, doc
+          assert doc['capabilities'].get('artifact_delete') is True, doc
+          assert doc['capabilities'].get('e2ee') == 'v1', doc
+          assert (doc.get('e2ee') or {}).get('version') == 'v1', doc
           PY
 
       - name: Cleanup smoke container

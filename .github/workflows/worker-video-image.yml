@@ -237,6 +237,14 @@ jobs:
           expect("diffusers", versions.get("diffusers"), "0.43.0")
           expect("transformers", versions.get("transformers"), "5.23.0")
           expect("last_error_code", health.get("last_error_code"), "gpu_unavailable")
+          # 零落盘与 E2EE 是镜像必须自带的能力：缺 cryptography 时 auto 模式会
+          # 静默降级为明文，这里把它变成构建期失败。
+          caps = health.get("capabilities") or {}
+          expect("capabilities.zero_disk", caps.get("zero_disk"), True)
+          expect("capabilities.artifact_delete", caps.get("artifact_delete"), True)
+          expect("capabilities.e2ee", caps.get("e2ee"), "v1")
+          advert = health.get("e2ee") or {}
+          expect("e2ee.version", advert.get("version"), "v1")
           if token in raw:
               errors.append("Token 出现在 /health 响应里")
           if health.get("phase") != "error":
