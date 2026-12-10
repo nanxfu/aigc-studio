@@ -46,8 +46,11 @@ export interface VideoCheckpointsState {
 
 export interface VideoAudioState {
   enabled: boolean
+  preset: string
   prompt: string
+  negativePrompt: string
   checkpoint: string
+  seed: string
 }
 
 export interface Mesh3dCutoutPreview {
@@ -173,7 +176,7 @@ export const INITIAL_FORM_VALUES: FormValues = {
   videoMode: '',
   videoLoras: { highNoise: [], lowNoise: [] },
   videoCheckpoints: { highNoise: '', lowNoise: '' },
-  videoAudio: { enabled: false, prompt: '', checkpoint: '' },
+  videoAudio: { enabled: false, preset: 'generic', prompt: '', negativePrompt: '', checkpoint: '', seed: '' },
   mesh3dModel: '',
   mesh3dResolution: null,
   mesh3dSeed: '',
@@ -192,7 +195,7 @@ function freshInitialForm(): FormValues {
     negativeLayers: { ...INITIAL_FORM_VALUES.negativeLayers },
     videoLoras: { highNoise: [], lowNoise: [] },
     videoCheckpoints: { highNoise: '', lowNoise: '' },
-    videoAudio: { enabled: false, prompt: '', checkpoint: '' },
+    videoAudio: { enabled: false, preset: 'generic', prompt: '', negativePrompt: '', checkpoint: '', seed: '' },
     references: [],
   }
 }
@@ -335,7 +338,7 @@ export const useFormStore = create<FormStoreState>((set, get) => ({
         hiresFix: null,
         videoLoras: { highNoise: [], lowNoise: [] },
         videoCheckpoints: { highNoise: '', lowNoise: '' },
-        videoAudio: { enabled: false, prompt: '', checkpoint: '' },
+        videoAudio: { enabled: false, preset: 'generic', prompt: '', negativePrompt: '', checkpoint: '', seed: '' },
         styleLora: state.form.styleLocked ? state.form.styleLora : null,
       },
     })),

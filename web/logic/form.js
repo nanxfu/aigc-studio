@@ -28,8 +28,10 @@ import { negativePromptActive } from '../../shared/models-guide.js'
 import { hintOf } from './preset.js'
 import { controlFingerprintOf } from './control.js'
 import {
+  emptyVideoAudio,
   emptyVideoCheckpoints,
   emptyVideoLoras,
+  hasVideoAudio,
   hasVideoCheckpoints,
   hasVideoLoras,
   isHardIncompatibleStyleLora,
@@ -95,8 +97,11 @@ export function formSnapshotOf(form) {
   snapshot.videoAudio = input.videoAudio && typeof input.videoAudio === 'object'
     ? JSON.stringify({
         enabled: input.videoAudio.enabled === true,
+        preset: textOf(input.videoAudio.preset),
         prompt: textOf(input.videoAudio.prompt),
+        negativePrompt: textOf(input.videoAudio.negativePrompt),
         checkpoint: textOf(input.videoAudio.checkpoint),
+        seed: textOf(input.videoAudio.seed),
       })
     : ''
   // 原生参考图槽（Phase C2）：挂载 / 移除都算未提交修改，只比较有序路径指纹。
@@ -238,9 +243,7 @@ export function newCreationPatch(form, preset) {
     hiresFix: null,
     ...(hasVideoLoras(input.videoLoras) ? { videoLoras: emptyVideoLoras() } : {}),
     ...(hasVideoCheckpoints(input.videoCheckpoints) ? { videoCheckpoints: emptyVideoCheckpoints() } : {}),
-    ...(input.videoAudio?.enabled || input.videoAudio?.prompt || input.videoAudio?.checkpoint
-      ? { videoAudio: { enabled: false, prompt: '', checkpoint: '' } }
-      : {}),
+    ...(hasVideoAudio(input.videoAudio) ? { videoAudio: emptyVideoAudio() } : {}),
     // 未锁定风格时随「新建创作」清空；显式锁定时仅在与当前预设兼容的情况下跨新建保留。
     ...(dropLockedStyle
       ? { styleLora: null, styleLocked: false }

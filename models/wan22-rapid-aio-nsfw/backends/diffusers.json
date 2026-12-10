@@ -6,7 +6,7 @@
     "lora": null,
     "scheduler": null,
     "variant": null,
-    "downloadGb": 13.45,
+    "downloadGb": 17.2,
     "deviceMap": null,
     "videoAssets": {
       "backend": "wan22",
@@ -26,6 +26,24 @@
         "file": "wan2.2-i2v-rapid-aio-v10-nsfw-Q4_K_S.gguf",
         "sha256": "5e2d1506fcf581ec8ce0ef884d89340acc322b9a1644e17c74f6eac6c12a9b49"
       },
+      "quantTiers": [
+        {
+          "id": "q4_k_s",
+          "label": "Q4_K_S (16GB)",
+          "minVramMb": 0,
+          "repo": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+          "file": "wan2.2-i2v-rapid-aio-v10-nsfw-Q4_K_S.gguf",
+          "sha256": "5e2d1506fcf581ec8ce0ef884d89340acc322b9a1644e17c74f6eac6c12a9b49"
+        },
+        {
+          "id": "q6_k",
+          "label": "Q6_K (24GB+)",
+          "minVramMb": 22528,
+          "repo": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+          "file": "wan2.2-i2v-rapid-aio-v10-nsfw-Q6_K.gguf",
+          "sha256": "0b0180e2fb46e8ded9af200c7670fedc5eacf5ad679d9b63e177bc56fab8d880"
+        }
+      ],
       "textEncoder": {
         "repo": "city96/umt5-xxl-encoder-gguf",
         "file": "umt5-xxl-encoder-Q4_K_M.gguf",

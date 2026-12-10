@@ -34,6 +34,7 @@ import { familiesCompatible } from '../../shared/lora-card.js'
 import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { FULL_VARIANT_ID, resolveVariant, validateVariantSampling } from '../../shared/variants.js'
 import { normalizeSaladSelection } from '../../shared/salad-preflight.js'
+import { resolveV2aAudioConfig, V2A_AUDIO_PRESETS } from '../../shared/video-audio.js'
 import { normalizeVastOfferSelection } from '../../shared/vast-preflight.js'
 import { workshopCloudProvider, workshopComputeProfileOf } from '../../shared/workshop-compute.js'
 import { normalizeSaveTo, workspaceRoot } from '../paths.js'
@@ -260,24 +261,44 @@ function normalizeNativeVideoAudio(request) {
     }
   }
 
+  const requestedPreset = String(raw.preset || '').trim().toLowerCase()
+  if (requestedPreset && !V2A_AUDIO_PRESETS.some((item) => item.id === requestedPreset)) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `videoAudio.preset=${requestedPreset} 不受支持（支持 ${V2A_AUDIO_PRESETS.map((item) => item.id).join(', ')}）`,
+    }
+  }
+  const resolved = resolveV2aAudioConfig({
+    preset: requestedPreset,
+    variant,
+    checkpoint,
+    negativePrompt: String(raw.negativePrompt || raw.negative_prompt || '').trim(),
+  })
+
   const stepsRaw = raw.steps != null ? Number(raw.steps) : 25
   const steps = Number.isInteger(stepsRaw) ? Math.min(50, Math.max(4, stepsRaw)) : 25
   const cfgRaw = raw.cfgStrength ?? raw.cfg_strength ?? 4.5
   const cfgStrength = Number.isFinite(Number(cfgRaw))
     ? Math.round(Math.min(10, Math.max(1, Number(cfgRaw))) * 100) / 100
     : 4.5
+  const rawSeed = raw.seed
+  const seed =
+    Number.isInteger(rawSeed) && rawSeed >= 0 && rawSeed <= 2147483647 ? rawSeed : null
 
   return {
     ok: true,
     audio: {
       enabled: true,
       backend,
-      variant,
+      preset: resolved.preset,
+      variant: resolved.variant,
       prompt: String(raw.prompt || '').trim().slice(0, 500),
-      negativePrompt: String(raw.negativePrompt || raw.negative_prompt || '').trim().slice(0, 300),
+      negativePrompt: resolved.negativePrompt.slice(0, 300),
       steps,
       cfgStrength,
-      ...(checkpoint ? { checkpoint } : {}),
+      ...(seed !== null ? { seed } : {}),
+      ...(resolved.checkpoint ? { checkpoint: resolved.checkpoint } : {}),
     },
   }
 }
@@ -503,6 +524,9 @@ export function validateVideoSubmission({
       ...(nsfwRoute ? { nsfwRoute } : {}),
       loras: loraResult.loras,
       ...(checkpointResult.checkpoints ? { checkpoints: checkpointResult.checkpoints } : {}),
+      ...(typeof request.quantTier === 'string' && request.quantTier.trim()
+        ? { quantTier: request.quantTier.trim().toLowerCase() }
+        : {}),
       ...(audioResult.audio ? { videoAudio: audioResult.audio } : {}),
       privacyMode: request.privacyMode === true,
       nsfw: Boolean(

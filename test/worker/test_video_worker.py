@@ -99,10 +99,9 @@ class TestVideoArtifacts(unittest.TestCase):
     def test_video_bytes_materializes_mp4_in_binary_mode(self) -> None:
         raw_mp4 = b"\x00\x00\x00\x18ftypmp42" + b"\x01\x02\x03\x04" * 64
         job = SimpleNamespace(job_id="job-video-bin-1", result_mode="binary", artifact_dir=None, results=[])
-        # 这条用例验的是磁盘后端（文件名 + 读回字节）；零落盘是默认值，必须显式关掉。
         with tempfile.TemporaryDirectory() as tmpdir, mock.patch.dict(
-            "os.environ", {"AIGC_WORKER_ARTIFACT_DIR": tmpdir, "AIGC_WORKER_ZERO_DISK": "0"}
-        ):
+                "os.environ", {"AIGC_WORKER_ARTIFACT_DIR": tmpdir, "AIGC_WORKER_ZERO_DISK": "0"}
+            ):
             try:
                 out = materialize_results(job, [{"video_bytes": raw_mp4, "width": 832, "height": 480, "fps": 16}])
                 self.assertEqual(len(out), 1)
@@ -637,6 +636,189 @@ class TestWan22PathAOptimization(unittest.TestCase):
             _select_wan22_weight_format(DEFAULT_WAN22_ASSETS, caps_4090, {"quantization": "gguf"}),
             "gguf",
         )
+
+    def test_rapid_quant_tier_follows_vram_and_explicit_override(self) -> None:
+        from worker.inference.video_wan22 import resolve_wan22_quant_tier
+
+        assets = {
+            "quantTiers": [
+                {
+                    "id": "q4_k_s",
+                    "minVramMb": 0,
+                    "repo": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+                    "file": "wan2.2-i2v-rapid-aio-v10-nsfw-Q4_K_S.gguf",
+                    "sha256": "5e2d1506fcf581ec8ce0ef884d89340acc322b9a1644e17c74f6eac6c12a9b49",
+                },
+                {
+                    "id": "q6_k",
+                    "minVramMb": 22528,
+                    "repo": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
+                    "file": "wan2.2-i2v-rapid-aio-v10-nsfw-Q6_K.gguf",
+                    "sha256": "0b0180e2fb46e8ded9af200c7670fedc5eacf5ad679d9b63e177bc56fab8d880",
+                },
+            ]
+        }
+        tier_16g = resolve_wan22_quant_tier(assets, {"vram_mb": 16384})
+        self.assertIsNotNone(tier_16g)
+        assert tier_16g is not None
+        self.assertEqual(tier_16g["id"], "q4_k_s")
+        self.assertTrue(tier_16g["file"].endswith("Q4_K_S.gguf"))
+
+        for vram in (22528, 24564, 32607):
+            tier = resolve_wan22_quant_tier(assets, {"vram_mb": vram})
+            self.assertIsNotNone(tier)
+            assert tier is not None
+            self.assertEqual(tier["id"], "q6_k", f"vram={vram}MB 应走 Q6_K")
+            self.assertEqual(
+                tier["sha256"],
+                "0b0180e2fb46e8ded9af200c7670fedc5eacf5ad679d9b63e177bc56fab8d880",
+            )
+
+        # 显式降档允许在 24GB 卡上做 Q4 对照；显式升档不被显存限制。
+        self.assertEqual(resolve_wan22_quant_tier(assets, {"vram_mb": 24564}, {"quant_tier": "q4_k_s"})["id"], "q4_k_s")
+        self.assertEqual(resolve_wan22_quant_tier(assets, {"vram_mb": 16384}, {"quant_tier": "q6_k"})["id"], "q6_k")
+        self.assertEqual(resolve_wan22_quant_tier(assets, {"vram_mb": 16384}, {"quantization": "auto"})["id"], "q4_k_s")
+
+        with self.assertRaises(RequestError) as caught:
+            resolve_wan22_quant_tier(assets, {"vram_mb": 24564}, {"quant_tier": "q8_0"})
+        self.assertIn("q8_0", str(caught.exception))
+
+        # 没有 quantTiers（双专家 Wan 2.2）时不介入权重选择。
+        self.assertIsNone(resolve_wan22_quant_tier(DEFAULT_WAN22_ASSETS, {"vram_mb": 24564}))
+
+    def test_rapid_single_transformer_uses_direct_cuda_and_offloads_to_cpu_after_run(self) -> None:
+        """单主干 Rapid 绕开 diffusers 0.43 enable_model_cpu_offload 漏挂缺陷：整管上卡并在 finally 卸回 CPU。"""
+        import sys
+        import types
+        from typing import Any
+        from unittest.mock import patch
+
+        from worker.inference import video_wan22 as mod
+
+        to_calls: list[str] = []
+        offload_calls: list[bool] = []
+        tiling_calls: list[bool] = []
+        embed_devices: list[str] = []
+
+        class _FakeTensor:
+            def __init__(self, device: str = "cpu") -> None:
+                self.device = device
+
+            def to(self, device: str) -> "_FakeTensor":
+                return _FakeTensor(device)
+
+        class _FakeVae:
+            def enable_tiling(self) -> None:
+                tiling_calls.append(True)
+
+        class _FakePipe:
+            def __init__(self) -> None:
+                self.vae = _FakeVae()
+
+            def enable_model_cpu_offload(self) -> None:
+                offload_calls.append(True)
+
+            def to(self, device: str) -> "_FakePipe":
+                to_calls.append(device)
+                return self
+
+            def __call__(self, **kwargs: Any) -> Any:
+                pe = kwargs.get("prompt_embeds")
+                embed_devices.append(getattr(pe, "device", "unknown"))
+                return types.SimpleNamespace(frames=[["frame0", "frame1"]])
+
+        fake_pipe = _FakePipe()
+
+        class _FakeGenerator:
+            def __init__(self, device: str = "cpu") -> None:
+                self.device = device
+
+            def manual_seed(self, seed: int) -> "_FakeGenerator":
+                self.seed = seed
+                return self
+
+        fake_torch = types.ModuleType("torch")
+        fake_torch.bfloat16 = "bfloat16"  # type: ignore[attr-defined]
+        fake_torch.cuda = types.SimpleNamespace(is_available=lambda: True)  # type: ignore[attr-defined]
+        fake_torch.Generator = _FakeGenerator  # type: ignore[attr-defined]
+
+        class _FakeGGUFConfig:
+            def __init__(self, compute_dtype: Any = None) -> None:
+                self.compute_dtype = compute_dtype
+
+        class _FakeTransformer:
+            @classmethod
+            def from_single_file(cls, *args: Any, **kwargs: Any) -> object:
+                return object()
+
+        class _FakePipelineCls:
+            @classmethod
+            def from_pretrained(cls, *args: Any, **kwargs: Any) -> _FakePipe:
+                return fake_pipe
+
+        fake_diffusers = types.ModuleType("diffusers")
+        fake_diffusers.GGUFQuantizationConfig = _FakeGGUFConfig  # type: ignore[attr-defined]
+        fake_diffusers.WanImageToVideoPipeline = _FakePipelineCls  # type: ignore[attr-defined]
+        fake_diffusers.WanTransformer3DModel = _FakeTransformer  # type: ignore[attr-defined]
+
+        fake_pil = types.ModuleType("PIL")
+        fake_pil.Image = types.SimpleNamespace()  # type: ignore[attr-defined]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ckpt = Path(tmp) / "wan2.2-i2v-rapid-aio-v10-nsfw-Q6_K.gguf"
+            ckpt.write_bytes(b"gguf")
+            backend = mod.Wan22VideoBackend(cache_root=tmp)
+            job = types.SimpleNamespace(reference=None)
+            task = {"seed": 42}
+            video_cfg = {"width": 832, "height": 480, "num_frames": 49, "mode": "fast"}
+            assets = {"singleTransformer": True, "rapidCfg": 1.0}
+
+            with (
+                patch.dict(
+                    sys.modules,
+                    {"torch": fake_torch, "diffusers": fake_diffusers, "PIL": fake_pil},
+                ),
+                patch.object(mod, "_read_cond_bytes", return_value={"prompt_embeds": _FakeTensor("cpu")}),
+                patch.object(mod, "probe_accel_capabilities", return_value={"vram_mb": 24126}),
+                patch.object(mod, "download_file_chunked", return_value=ckpt),
+                patch.object(backend, "_detect_gguf_has_img_emb", return_value=True),
+                patch.object(mod, "_free_torch_cuda"),
+            ):
+                # 首次冷载
+                out1 = backend._run_native_single_transformer_rapid(
+                    job=job,
+                    task=task,
+                    video_cfg=video_cfg,
+                    assets=assets,
+                    cond_bytes=b"cond",
+                    progress_cb=None,
+                    cancel_check=None,
+                    log=lambda _msg: None,
+                )
+                self.assertEqual(len(out1["frames"]), 2)
+                self.assertEqual(offload_calls, [])
+                self.assertEqual(tiling_calls, [True])
+                self.assertEqual(embed_devices, ["cuda"])
+                self.assertEqual(to_calls, ["cuda", "cpu"])
+
+                # 第二次命中缓存：重新上卡，跑完再次卸回 CPU
+                out2 = backend._run_native_single_transformer_rapid(
+                    job=job,
+                    task=task,
+                    video_cfg=video_cfg,
+                    assets=assets,
+                    cond_bytes=b"cond",
+                    progress_cb=None,
+                    cancel_check=None,
+                    log=lambda _msg: None,
+                )
+                self.assertTrue(out2["expertsCacheHit"])
+                self.assertEqual(embed_devices, ["cuda", "cuda"])
+                self.assertEqual(to_calls, ["cuda", "cpu", "cuda", "cpu"])
+
+                # release_vram 也会确保 direct_cuda 缓存停在 CPU 上
+                backend.release_vram()
+                self.assertEqual(to_calls[-1], "cpu")
 
     @unittest.skipUnless(HAS_TORCH and HAS_SAFETENSORS, "需要 torch 与 safetensors")
     def test_load_fp8_scaled_state_dict_dequantizes_and_strips_scales(self) -> None:
@@ -1897,6 +2079,67 @@ class TestWan22PathAOptimization(unittest.TestCase):
 class VideoAudioV2ATest(unittest.TestCase):
     """验证 MMAudio 离线配音校验、自定义权重解析与 run_video_job 后处理挂钩。"""
 
+    def test_nsfw_mm_preset_binds_large_44k_and_default_negative(self) -> None:
+        from worker.inference.video_audio_v2a import (
+            V2A_AUDIO_PRESETS,
+            resolve_v2a_audio_config,
+            resolve_v2a_checkpoint_path,
+        )
+
+        preset = V2A_AUDIO_PRESETS["nsfw_mm"]
+        self.assertEqual(preset["variant"], "large_44k")
+        self.assertEqual(preset["negative_prompt"], "singing, music, talking")
+        self.assertEqual(preset["checkpoint"]["repo"], "GiorgioV/NSFW_MM")
+        self.assertEqual(
+            preset["checkpoint"]["sha256"],
+            "f30ab5d3aa0add25fa6c5894a00fa72bad28673125a1618e1c082b70ed7b573a",
+        )
+
+        resolved = resolve_v2a_audio_config(
+            {
+                "preset": "nsfw_mm",
+                # 请求里带了错误 variant 也必须被预设纠正到 large_44k
+                "variant": "large_44k_v2",
+                "checkpoint": {"path": "/weights/wrong_arch.safetensors"},
+            }
+        )
+        self.assertEqual(resolved["variant"], "large_44k")
+        self.assertEqual(resolved["negative_prompt"], "singing, music, talking")
+        self.assertEqual(resolved["checkpoint"]["repo"], "GiorgioV/NSFW_MM")
+        self.assertNotIn("path", resolved["checkpoint"])
+
+        # 用户手填负面词优先于预设默认值
+        custom_negative = resolve_v2a_audio_config(
+            {"preset": "nsfw_mm", "negative_prompt": "singing"}
+        )
+        self.assertEqual(custom_negative["negative_prompt"], "singing")
+
+        generic = resolve_v2a_audio_config({"enabled": True})
+        self.assertEqual(generic["preset"], "generic")
+        self.assertEqual(generic["variant"], "large_44k_v2")
+        self.assertIsNone(generic["checkpoint"])
+
+        custom = resolve_v2a_audio_config(
+            {"checkpoint": {"url": "https://huggingface.co/a/b/resolve/main/c.safetensors"}}
+        )
+        self.assertEqual(custom["preset"], "custom")
+        self.assertEqual(custom["checkpoint"]["url"], "https://huggingface.co/a/b/resolve/main/c.safetensors")
+
+        # SHA256 校验用真实哈希路径：错误哈希必须拒绝，空文件不通过。
+        with tempfile.TemporaryDirectory() as tmp:
+            weight = Path(tmp) / "nsfw_mm.safetensors"
+            weight.write_bytes(b"not-the-real-weights")
+            with self.assertRaises(RequestError) as caught:
+                resolve_v2a_checkpoint_path(
+                    {"path": str(weight), "sha256": preset["checkpoint"]["sha256"]},
+                    log=lambda _m: None,
+                )
+            self.assertIn("sha256", str(caught.exception))
+            self.assertEqual(
+                resolve_v2a_checkpoint_path({"path": str(weight)}, log=lambda _m: None),
+                weight,
+            )
+
     def test_validator_normalizes_video_audio_and_rejects_bad_checkpoint_ext(self) -> None:
         pipeline, _model_id, _tasks = validate_video_spec(
             {
@@ -1949,6 +2192,103 @@ class VideoAudioV2ATest(unittest.TestCase):
                 },
                 limits_for=_video_limits,
             )
+
+    def test_validator_accepts_nsfw_mm_preset_and_rejects_variant_mismatch(self) -> None:
+        # UI 只发 preset、不带 variant：校验器必须把默认的 large_44k_v2 纠正回 large_44k，
+        # 否则 NSFW_MM 权重会以错误架构加载。
+        implicit_variant, _m, _t = validate_video_spec(
+            {
+                "tool": "video",
+                "modelId": "wan22-rapid-aio-nsfw",
+                "prompt": "close-up portrait",
+                "video": {"backend": "wan22", "audio": {"enabled": True, "preset": "nsfw_mm"}},
+            },
+            limits_for=_video_limits,
+        )
+        self.assertEqual(implicit_variant["video"]["audio"]["variant"], "large_44k")
+
+        pipeline, _model_id, _tasks = validate_video_spec(
+            {
+                "tool": "video",
+                "modelId": "wan22-rapid-aio-nsfw",
+                "prompt": "close-up portrait, slow movement",
+                "video": {
+                    "backend": "wan22",
+                    "mode": "fast",
+                    "width": 832,
+                    "height": 480,
+                    "fps": 16,
+                    "num_frames": 49,
+                    "audio": {
+                        "enabled": True,
+                        "preset": "nsfw_mm",
+                        "variant": "large_44k",
+                        "negative_prompt": "singing, music, talking",
+                        "seed": 1234,
+                    },
+                },
+            },
+            limits_for=_video_limits,
+        )
+        audio = pipeline["video"]["audio"]
+        self.assertEqual(audio["preset"], "nsfw_mm")
+        self.assertEqual(audio["variant"], "large_44k")
+        self.assertEqual(audio["seed"], 1234)
+
+        with self.assertRaises(RequestError):
+            validate_video_spec(
+                {
+                    "tool": "video",
+                    "modelId": "wan22-rapid-aio-nsfw",
+                    "prompt": "test",
+                    "video": {
+                        "backend": "wan22",
+                        "audio": {"enabled": True, "preset": "nsfw_mm", "variant": "large_44k_v2"},
+                    },
+                },
+                limits_for=_video_limits,
+            )
+
+        with self.assertRaises(RequestError):
+            validate_video_spec(
+                {
+                    "tool": "video",
+                    "modelId": "wan22-rapid-aio-nsfw",
+                    "prompt": "test",
+                    "video": {"backend": "wan22", "audio": {"enabled": True, "preset": "nope"}},
+                },
+                limits_for=_video_limits,
+            )
+
+    def test_validator_passes_quant_tier_through_to_pipeline(self) -> None:
+        pipeline, _model_id, _tasks = validate_video_spec(
+            {
+                "tool": "video",
+                "modelId": "wan22-rapid-aio-nsfw",
+                "prompt": "portrait, slow push-in",
+                "video": {
+                    "backend": "wan22",
+                    "mode": "fast",
+                    "width": 832,
+                    "height": 480,
+                    "num_frames": 49,
+                    "quant_tier": "Q4_K_S",
+                },
+            },
+            limits_for=_video_limits,
+        )
+        self.assertEqual(pipeline["video"]["quant_tier"], "q4_k_s")
+
+        defaulted, _m, _t = validate_video_spec(
+            {
+                "tool": "video",
+                "modelId": "wan22-rapid-aio-nsfw",
+                "prompt": "portrait",
+                "video": {"backend": "wan22", "num_frames": 49},
+            },
+            limits_for=_video_limits,
+        )
+        self.assertNotIn("quant_tier", defaulted["video"])
 
     def test_run_video_job_invokes_v2a_foley_after_vram_release(self) -> None:
         from worker.inference.video_runner import VideoBackendRegistry, run_video_job

@@ -56,6 +56,8 @@ VIDEO_BACKENDS = ("wan22", "ltx25", "minimax_h3")
 VIDEO_MODES = ("fast", "balanced", "quality")
 # LTX-2.5 NSFW 双路线：B1 主干 + LoRA，B2 预融合 4–8 步一体化底模。
 VIDEO_NSFW_ROUTES = ("lora_on_base", "fp8_scaled_turbo")
+# 离线配音预设：generic=官方 large_44k_v2；nsfw_mm=社区 large_44k 微调；custom=用户自备权重。
+VIDEO_AUDIO_PRESETS = ("generic", "nsfw_mm", "custom")
 # 与 worker/inference/video_wan22.py 的 OFFLOAD_MODES 保持一致（由 test/worker 交叉校验）。
 VIDEO_OFFLOAD_MODES = ("auto", "model", "group", "none", "sequential")
 VIDEO_ALLOWED_LORA_HOSTS = (
@@ -1005,6 +1007,22 @@ def _normalize_video_audio(raw: object) -> dict | None:
     allowed_variants = ("small_16k", "small_44k", "medium_44k", "large_44k", "large_44k_v2")
     if variant not in allowed_variants:
         raise RequestError(f"video.audio.variant 不受支持：{variant!r}（支持 {', '.join(allowed_variants)}）")
+    preset = str(raw.get("preset") or "").strip().lower()
+    if preset and preset not in VIDEO_AUDIO_PRESETS:
+        raise RequestError(
+            f"video.audio.preset 不受支持：{preset!r}（支持 {', '.join(VIDEO_AUDIO_PRESETS)}）"
+        )
+    # NSFW_MM 预设必须落在 large_44k 架构上：权重来自 large_44k 微调，
+    # 与 large_44k_v2 的模块形状不兼容，混用会在 load_weights 时报键不匹配。
+    # 预设是权威：UI 只发 preset，缺省 variant 会被默认值填成 large_44k_v2，
+    # 这里必须纠正回预设架构；只有用户显式指定了另一种架构才报错。
+    if preset == "nsfw_mm":
+        raw_variant = str(raw.get("variant") or "").strip()
+        if raw_variant and raw_variant != "large_44k":
+            raise RequestError(
+                f"video.audio.preset=nsfw_mm 只能搭配 variant=large_44k（收到 {raw_variant}）"
+            )
+        variant = "large_44k"
     prompt = str(raw.get("prompt") or "").strip()[:500]
     negative_prompt = str(raw.get("negative_prompt") or raw.get("negativePrompt") or "").strip()[:300]
     raw_steps = raw.get("steps", 25)
@@ -1013,16 +1031,24 @@ def _normalize_video_audio(raw: object) -> dict | None:
     raw_cfg = raw.get("cfg_strength", raw.get("cfgStrength", 4.5))
     if isinstance(raw_cfg, bool) or not isinstance(raw_cfg, (int, float)) or float(raw_cfg) < 1.0 or float(raw_cfg) > 10.0:
         raise RequestError("video.audio.cfg_strength 必须是 1.0..10.0 的数字")
+    raw_audio_seed = raw.get("seed")
+    audio_seed = None
+    if raw_audio_seed is not None:
+        if isinstance(raw_audio_seed, bool) or not isinstance(raw_audio_seed, int) or raw_audio_seed < 0:
+            raise RequestError("video.audio.seed 必须是非负整数")
+        audio_seed = raw_audio_seed
     ckpt_raw = raw.get("checkpoint")
     checkpoint = _validate_video_audio_checkpoint(ckpt_raw) if ckpt_raw is not None else None
     return {
         "enabled": True,
         "backend": backend,
+        **({"preset": preset} if preset else {}),
         "variant": variant,
         "prompt": prompt,
         "negative_prompt": negative_prompt,
         "steps": raw_steps,
         "cfg_strength": round(float(raw_cfg), 2),
+        **({"seed": audio_seed} if audio_seed is not None else {}),
         **({"checkpoint": checkpoint} if checkpoint else {}),
     }
 
@@ -1201,6 +1227,14 @@ def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict
             else:
                 raise RequestError(f"video.preencode_prompts[{idx}] 必须是非空字符串或含 prompt 的对象")
 
+    # Rapid AIO 的 GGUF 显存分档：显式档位原样下传，后端按 quantTiers 校验并允许降档对照。
+    raw_quant_tier = block.get("quant_tier", block.get("quantTier"))
+    quant_tier = None
+    if raw_quant_tier is not None and raw_quant_tier != "":
+        if not isinstance(raw_quant_tier, str):
+            raise RequestError("video.quant_tier 必须是字符串")
+        quant_tier = raw_quant_tier.strip().lower()
+
     seed_max = int((limits_for("seed") or {}).get("max") or 2147483647)
     raw_seed = block.get("seed", spec.get("seed"))
     if raw_seed is None:
@@ -1230,6 +1264,7 @@ def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict
             "num_frames": raw_frames,
             "loras": loras,
             **({"checkpoints": checkpoints} if checkpoints else {}),
+            **({"quant_tier": quant_tier} if quant_tier else {}),
             **({"audio": audio} if audio else {}),
             "privacy_mode": raw_privacy,
             "preencode_prompts": preencode_prompts,

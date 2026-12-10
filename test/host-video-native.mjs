@@ -344,12 +344,36 @@ await check('WP5 前端纯逻辑：Wan 2.2 切档、双专家 LoRA 透传与脏�
   assert.deepEqual(body.videoAudio, {
     enabled: true,
     backend: 'mmaudio',
+    preset: 'custom',
     variant: 'large_44k_v2',
     prompt: 'soft breathing, fabric rustling',
     checkpoint: {
       url: 'https://huggingface.co/org/mmaudio-uncensored/resolve/main/v2a.safetensors',
     },
   })
+
+  const nsfwAudio = buildGenerateBody({
+    ...baseForm,
+    videoAudio: { enabled: true, preset: 'nsfw_mm', prompt: 'breathing' },
+  })
+  assert.equal(nsfwAudio.videoAudio.variant, 'large_44k')
+  assert.equal(nsfwAudio.videoAudio.negativePrompt, 'singing, music, talking')
+  assert.equal(nsfwAudio.videoAudio.checkpoint.repo, 'GiorgioV/NSFW_MM')
+  assert.equal(
+    nsfwAudio.videoAudio.checkpoint.sha256,
+    'f30ab5d3aa0add25fa6c5894a00fa72bad28673125a1618e1c082b70ed7b573a',
+  )
+
+  const audioSeed = buildGenerateBody({
+    ...baseForm,
+    videoAudio: { enabled: true, preset: 'generic', seed: '1234' },
+  })
+  assert.equal(audioSeed.videoAudio.seed, 1234)
+  const badSeed = buildGenerateBody({
+    ...baseForm,
+    videoAudio: { enabled: true, preset: 'generic', seed: '12x4' },
+  })
+  assert.equal(Object.hasOwn(badSeed.videoAudio, 'seed'), false)
 
   const ltx = PUBLIC_PRESETS.find((item) => item.id === 'ltx-2.5')
   assert.ok(ltx, 'PUBLIC_PRESETS 应包含 ltx-2.5')
@@ -484,9 +508,47 @@ await check('validateVideoSubmission 归一化 videoAudio 与无审查自定义 
   assert.equal(okRes.ok, true)
   assert.equal(okRes.params.videoAudio?.enabled, true)
   assert.equal(okRes.params.videoAudio?.backend, 'mmaudio')
+  assert.equal(okRes.params.videoAudio?.preset, 'custom')
   assert.equal(okRes.params.videoAudio?.variant, 'large_44k_v2')
   assert.equal(okRes.params.videoAudio?.checkpoint?.name, 'mmaudio-uncensored-v1')
   assert.equal(okRes.params.nsfw, true)
+
+  const nsfwPresetRes = validateVideoSubmission({
+    queue: fakeQueue,
+    preset,
+    request: {
+      prompt: 'close-up portrait',
+      videoAudio: { enabled: true, preset: 'nsfw_mm', prompt: 'soft breathing' },
+    },
+    tool: 'video',
+    prompt: 'close-up portrait',
+    saveTo: 'workspace',
+    seed: 7,
+    isCloud: false,
+  })
+  assert.equal(nsfwPresetRes.ok, true, nsfwPresetRes.message)
+  assert.equal(nsfwPresetRes.params.videoAudio?.preset, 'nsfw_mm')
+  assert.equal(nsfwPresetRes.params.videoAudio?.variant, 'large_44k')
+  assert.equal(nsfwPresetRes.params.videoAudio?.negativePrompt, 'singing, music, talking')
+  assert.equal(nsfwPresetRes.params.videoAudio?.checkpoint?.repo, 'GiorgioV/NSFW_MM')
+  assert.equal(
+    nsfwPresetRes.params.videoAudio?.checkpoint?.sha256,
+    'f30ab5d3aa0add25fa6c5894a00fa72bad28673125a1618e1c082b70ed7b573a',
+  )
+  assert.equal(nsfwPresetRes.params.nsfw, true)
+
+  const bogusPresetRes = validateVideoSubmission({
+    queue: fakeQueue,
+    preset,
+    request: { prompt: 'test', videoAudio: { enabled: true, preset: 'nope' } },
+    tool: 'video',
+    prompt: 'test',
+    saveTo: 'workspace',
+    seed: 1,
+    isCloud: false,
+  })
+  assert.equal(bogusPresetRes.ok, false)
+  assert.equal(bogusPresetRes.code, 'invalid_request')
 
   const badRes = validateVideoSubmission({
     queue: fakeQueue,

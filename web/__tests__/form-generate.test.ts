@@ -46,7 +46,7 @@ describe('web/logic/form & generate', () => {
     family: 'wan',
     mediaType: 'video',
     pipeline: { loader: 'video-wan22' },
-    video: { kind: 'native', supportsDualExpertLora: true, ratios: ['16:9', '9:16'] },
+    video: { kind: 'native', backend: 'wan22', supportsDualExpertLora: true, ratios: ['16:9', '9:16'] },
   }
   const presets = [fluxPreset, sdxlPreset, wanPreset]
 
@@ -150,6 +150,14 @@ describe('web/logic/form & generate', () => {
     expect(reconciled.styleLocked).toBe(false)
     expect(reconciled.videoLoras).toEqual({ highNoise: [], lowNoise: [] })
     expect(reconciled.videoCheckpoints).toEqual({ highNoise: '', lowNoise: '' })
+    expect(reconciled.videoAudio).toEqual({
+      enabled: false,
+      preset: 'generic',
+      prompt: '',
+      negativePrompt: '',
+      checkpoint: '',
+      seed: '',
+    })
   })
 
   it('recalls target job LoRA when switching to a job that has its own LoRA', () => {
@@ -280,6 +288,14 @@ describe('web/logic/form & generate', () => {
         lowNoise: [{ name: 'sdxl-leak', family: 'sdxl', repo: 'c/d' }],
       },
       videoCheckpoints: { highNoise: 'https://example.com/hi.safetensors', lowNoise: '' },
+      videoAudio: {
+        enabled: true,
+        preset: 'nsfw_mm',
+        prompt: 'soft breathing',
+        negativePrompt: 'singing, music, talking',
+        checkpoint: '',
+        seed: '',
+      },
     }
 
     const reconciledWan = reconcileFormForContext(mixedForm, wanPreset, { provider: 'local-gpu' })
@@ -288,6 +304,7 @@ describe('web/logic/form & generate', () => {
     expect(reconciledWan.hiresFix).toBeNull()
     expect(reconciledWan.videoLoras.highNoise).toHaveLength(1)
     expect(reconciledWan.videoLoras.lowNoise).toHaveLength(0)
+    expect(reconciledWan.videoAudio.preset).toBe('nsfw_mm')
 
     const reconciledFlux = reconcileFormForContext(reconciledWan, fluxPreset, {
       provider: 'local-gpu',
@@ -297,10 +314,26 @@ describe('web/logic/form & generate', () => {
     expect(reconciledFlux.duration).toBeNull()
     expect(reconciledFlux.videoLoras).toEqual({ highNoise: [], lowNoise: [] })
     expect(reconciledFlux.videoCheckpoints).toEqual({ highNoise: '', lowNoise: '' })
+    expect(reconciledFlux.videoAudio).toEqual({
+      enabled: false,
+      preset: 'generic',
+      prompt: '',
+      negativePrompt: '',
+      checkpoint: '',
+      seed: '',
+    })
 
     const created = newCreationPatch(mixedForm, sdxlPreset) as Record<string, unknown>
     expect(created.videoLoras).toEqual({ highNoise: [], lowNoise: [] })
     expect(created.videoCheckpoints).toEqual({ highNoise: '', lowNoise: '' })
+    expect(created.videoAudio).toEqual({
+      enabled: false,
+      preset: 'generic',
+      prompt: '',
+      negativePrompt: '',
+      checkpoint: '',
+      seed: '',
+    })
     expect(created.styleLora).toBeNull()
     expect(created.styleLocked).toBe(false)
   })

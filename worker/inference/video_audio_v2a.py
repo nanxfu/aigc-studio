@@ -38,6 +38,25 @@ DEFAULT_V2A_STEPS = 25
 DEFAULT_V2A_CFG_STRENGTH = 4.5
 DEFAULT_V2A_SAMPLE_RATE = 44100
 
+# 与 shared/video-audio.js 的 V2A_AUDIO_PRESETS 同口径：preset → variant / checkpoint / 默认负面词。
+# Worker 独立于 Host 部署，不能 import JS，这里保留一份最小副本。
+V2A_AUDIO_PRESETS: dict[str, dict[str, Any]] = {
+    "generic": {"variant": "large_44k_v2", "checkpoint": None, "negative_prompt": ""},
+    "nsfw_mm": {
+        "variant": "large_44k",
+        "checkpoint": {
+            "name": "NSFW_MM · large_44k",
+            "repo": "GiorgioV/NSFW_MM",
+            "file": "mmaudio_large_44k_nsfw_gold_8.5k_final_fp16.safetensors",
+            "sha256": "f30ab5d3aa0add25fa6c5894a00fa72bad28673125a1618e1c082b70ed7b573a",
+            "nsfw": True,
+        },
+        "negative_prompt": "singing, music, talking",
+    },
+    "custom": {"variant": "large_44k_v2", "checkpoint": None, "negative_prompt": ""},
+}
+
+
 def _v2a_cache_dir() -> Path:
     root = Path(os.environ.get("AIGC_V2A_CACHE_DIR") or (Path.home() / ".cache" / "aigc-studio" / "v2a"))
     root.mkdir(parents=True, exist_ok=True)
@@ -114,6 +133,38 @@ def resolve_v2a_checkpoint_path(
         return dest
 
     return None
+
+
+def resolve_v2a_audio_config(audio_cfg: dict[str, Any]) -> dict[str, Any]:
+    """把请求里的配音配置收敛成「预设 → variant / checkpoint / 负面词」。
+
+    `nsfw_mm` 固定绑定 `large_44k`：社区权重是 large_44k 架构的微调，
+    与 `large_44k_v2` 的模块形状不兼容，混用会在 `load_weights` 时键不匹配。
+    用户手填的负面词优先于预设默认值；`custom` 沿用请求自带的权重与 variant。
+    """
+    preset_id = str(audio_cfg.get("preset") or "").strip().lower()
+    preset = V2A_AUDIO_PRESETS.get(preset_id)
+    requested_variant = str(audio_cfg.get("variant") or "").strip()
+    raw_checkpoint = audio_cfg.get("checkpoint")
+    checkpoint = raw_checkpoint if isinstance(raw_checkpoint, dict) else None
+    if preset is None:
+        preset_id = "custom" if checkpoint else "generic"
+        preset = V2A_AUDIO_PRESETS[preset_id]
+    if preset_id == "nsfw_mm":
+        variant = "large_44k"
+        checkpoint = dict(preset["checkpoint"] or {})
+    else:
+        variant = requested_variant or str(preset["variant"])
+    if variant not in SUPPORTED_V2A_VARIANTS:
+        raise RequestError(f"MMAudio 不支持变体 {variant!r}（支持 {', '.join(SUPPORTED_V2A_VARIANTS)}）")
+    user_negative = str(audio_cfg.get("negative_prompt") or audio_cfg.get("negativePrompt") or "").strip()
+    negative_prompt = user_negative or str(preset["negative_prompt"] or "")
+    return {
+        "preset": preset_id,
+        "variant": variant,
+        "checkpoint": checkpoint,
+        "negative_prompt": negative_prompt,
+    }
 
 
 def _resolve_ffmpeg_exe() -> str:
@@ -438,11 +489,14 @@ def apply_v2a_foley_to_results(
     first_task = tasks[0] if tasks and isinstance(tasks[0], dict) else {}
     fallback_prompt = str(first_task.get("prompt") or "").strip()
     audio_prompt = str(audio_cfg.get("prompt") or fallback_prompt).strip()
-    audio_negative = str(audio_cfg.get("negative_prompt") or "").strip()
-    variant = str(audio_cfg.get("variant") or DEFAULT_V2A_VARIANT).strip()
+    resolved = resolve_v2a_audio_config(audio_cfg)
+    audio_negative = resolved["negative_prompt"]
+    variant = resolved["variant"]
     steps = int(audio_cfg.get("steps") or DEFAULT_V2A_STEPS)
     cfg_strength = float(audio_cfg.get("cfg_strength") or DEFAULT_V2A_CFG_STRENGTH)
-    checkpoint = audio_cfg.get("checkpoint") if isinstance(audio_cfg.get("checkpoint"), dict) else None
+    checkpoint = resolved["checkpoint"]
+    raw_audio_seed = audio_cfg.get("seed")
+    audio_seed = int(raw_audio_seed) if isinstance(raw_audio_seed, int) and not isinstance(raw_audio_seed, bool) else None
 
     backend = v2a_backend or get_default_v2a_backend()
     mux = mux_fn or mux_audio_into_mp4_bytes
@@ -464,7 +518,7 @@ def apply_v2a_foley_to_results(
             fps = max(1, int(item.get("fps") or video_cfg.get("fps") or 16))
             num_frames = max(1, int(item.get("num_frames") or video_cfg.get("num_frames") or 81))
             duration = round(num_frames / float(fps), 3)
-            seed = int(item.get("seed") or first_task.get("seed") or 42)
+            seed = audio_seed if audio_seed is not None else int(item.get("seed") or first_task.get("seed") or 42)
 
             t0 = time.time()
             log(f"[v2a] 正在为第 {idx + 1}/{len(results)} 条视频合成 MMAudio ({variant}) 音轨（约 {duration:.2f}s）")
@@ -502,6 +556,7 @@ def apply_v2a_foley_to_results(
             report = dict(next_item.get("report") or {}) if isinstance(next_item.get("report"), dict) else {}
             report["v2a"] = {
                 "backend": DEFAULT_V2A_BACKEND,
+                "preset": resolved["preset"],
                 "variant": variant,
                 "sample_rate": sample_rate,
                 "elapsed_seconds": v2a_elapsed,

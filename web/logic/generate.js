@@ -24,6 +24,7 @@ import { normalizeLoraSpec } from '../../shared/game-styles.js'
 import { normalizeHiresFix } from '../../shared/hires-fix.js'
 import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { effectivePresetForVariant } from '../../shared/variants.js'
+import { resolveV2aAudioConfig } from '../../shared/video-audio.js'
 import { runConditionsOf } from './runConditions.js'
 import { clampInt, clampNumber, clampSize, parseSeed } from './clamp.js'
 import { positiveSize } from './format.js'
@@ -44,8 +45,10 @@ import {
   supportsControlNetOf,
 } from './control.js'
 import {
+  emptyVideoAudio,
   emptyVideoCheckpoints,
   emptyVideoLoras,
+  hasVideoAudio,
   hasVideoCheckpoints,
   hasVideoLoras,
   isHardIncompatibleStyleLora,
@@ -164,12 +167,24 @@ export function buildGenerateBody(form, options = {}) {
       } else if (rawCkpt && typeof rawCkpt === 'object' && (rawCkpt.path || rawCkpt.url || rawCkpt.repo)) {
         audioCheckpoint = rawCkpt
       }
+      // 预设选 NSFW_MM 时 checkpoint 由后端按需绑定，这里不再要求用户手填。
+      const resolved = resolveV2aAudioConfig({
+        preset: videoAudio.preset,
+        variant: videoAudio.variant,
+        checkpoint: audioCheckpoint,
+        negativePrompt: videoAudio.negativePrompt,
+      })
+      const audioSeed = String(videoAudio.seed ?? '').trim()
+      const parsedAudioSeed = /^\d+$/.test(audioSeed) ? Number(audioSeed) : null
       body.videoAudio = {
         enabled: true,
         backend: 'mmaudio',
-        variant: String(videoAudio.variant || 'large_44k_v2').trim() || 'large_44k_v2',
+        preset: resolved.preset,
+        variant: resolved.variant,
         prompt: String(videoAudio.prompt || '').trim(),
-        ...(audioCheckpoint ? { checkpoint: audioCheckpoint } : {}),
+        ...(resolved.negativePrompt ? { negativePrompt: resolved.negativePrompt } : {}),
+        ...(resolved.checkpoint ? { checkpoint: resolved.checkpoint } : {}),
+        ...(parsedAudioSeed !== null && parsedAudioSeed <= 2147483647 ? { seed: parsedAudioSeed } : {}),
       }
     }
   }
@@ -475,11 +490,17 @@ function recallOf(entry, presets) {
     params && params.videoAudio && typeof params.videoAudio === 'object' && params.videoAudio.enabled === true
       ? {
           enabled: true,
+          preset: String(params.videoAudio.preset || '').trim(),
           prompt: String(params.videoAudio.prompt || '').trim(),
+          negativePrompt: String(params.videoAudio.negativePrompt || '').trim(),
           checkpoint:
             typeof params.videoAudio.checkpoint === 'string'
               ? params.videoAudio.checkpoint.trim()
               : String(params.videoAudio.checkpoint?.url || params.videoAudio.checkpoint?.path || '').trim(),
+          seed:
+            params.videoAudio.seed === null || params.videoAudio.seed === undefined
+              ? ''
+              : String(params.videoAudio.seed),
         }
       : null
   const mediaType = item?.mediaType === 'video' || params?.mediaType === 'video' ? 'video' : ''
@@ -967,6 +988,11 @@ export function iteratePatch(entry, form, presets, items) {
     patch.videoCheckpoints = recall.videoCheckpoints
   } else if (hasVideoCheckpoints(form?.videoCheckpoints)) {
     patch.videoCheckpoints = emptyVideoCheckpoints()
+  }
+  if (recall.videoAudio) {
+    patch.videoAudio = recall.videoAudio
+  } else if (hasVideoAudio(form?.videoAudio)) {
+    patch.videoAudio = emptyVideoAudio()
   }
   if (recall.control) {
     patch.control = recall.control

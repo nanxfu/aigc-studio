@@ -28,6 +28,7 @@ import contextlib
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import wave
@@ -315,6 +316,82 @@ def _select_wan22_weight_format(
     if has_fp8_assets and bool((hw or {}).get("fp8_tensor_core")) and vram_ok:
         return "fp8"
     return "gguf"
+
+
+def _coerce_vram_mb(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        vram = int(float(value))
+    except (TypeError, ValueError):
+        return None
+    return vram if vram > 0 else None
+
+
+def resolve_wan22_quant_tier(
+    assets: dict[str, Any],
+    capabilities: dict[str, Any],
+    video_cfg: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    """解析 Rapid AIO 单主干 GGUF 显存分档；显式 ``quant_tier`` 永远优先于自动推断。
+
+    返回带 ``id / repo / file / sha256`` 的档位描述。以下情况返回 ``None``：
+    - 资产没有声明 ``quantTiers``（双专家 Wan 2.2 走 fp8Fallback 自有路径）；
+    - 显式档位为 ``auto`` / 空且当前显存为 0 或探测失败（保留声明的默认单文件）。
+
+    显式档位不受当前显存限制：用户可以在 24GB 卡上手动降回 Q4 做对照，
+    但档位必须存在于 ``quantTiers`` 中，拼写错误直接报错而不是静默回落到默认档。
+    """
+    raw_tiers = assets.get("quantTiers")
+    if not isinstance(raw_tiers, list):
+        return None
+    tiers: list[dict[str, Any]] = []
+    for item in raw_tiers:
+        if not isinstance(item, dict):
+            continue
+        tier_id = str(item.get("id") or "").strip().lower()
+        filename = str(item.get("file") or "").strip()
+        if not tier_id or not filename:
+            continue
+        min_vram = _coerce_vram_mb(item.get("minVramMb")) or 0
+        tiers.append(
+            {
+                "id": tier_id,
+                "label": str(item.get("label") or tier_id).strip(),
+                "minVramMb": min_vram,
+                "repo": str(item.get("repo") or "").strip(),
+                "file": filename,
+                "sha256": str(item.get("sha256") or "").strip() or None,
+            }
+        )
+    if not tiers:
+        return None
+    tiers.sort(key=lambda entry: entry["minVramMb"])
+
+    cfg = video_cfg if isinstance(video_cfg, dict) else {}
+    requested = str(
+        cfg.get("quant_tier")
+        or cfg.get("quantTier")
+        or cfg.get("quantization")
+        or "auto"
+    ).strip().lower()
+    # 这些是 Wan 2.2 的权重格式开关，不是 Rapid 的 GGUF 分档；
+    # 单主干 Rapid 只有 GGUF，遇到它们按 auto 处理，保持改造前的行为。
+    if requested in ("", "auto", "gguf", "bf16", "diffusers", "official", "fp8", "fp8_layerwise", "fp8_scaled"):
+        requested = "auto"
+    if requested != "auto":
+        for tier in tiers:
+            if tier["id"] == requested:
+                return tier
+        raise RequestError(
+            f"不支持的 Wan Rapid 量化档位：{requested!r}（支持 {', '.join(t['id'] for t in tiers)}）"
+        )
+
+    vram_mb = _coerce_vram_mb(capabilities.get("vram_mb") if isinstance(capabilities, dict) else None)
+    if vram_mb is None:
+        return None
+    eligible = [tier for tier in tiers if vram_mb >= tier["minVramMb"]]
+    return eligible[-1] if eligible else tiers[0]
 
 
 _COMPILED_FP8_QUANT_FN: Any = None
@@ -2586,17 +2663,27 @@ class Wan22VideoBackend:
             custom_entry = raw_ckpts.get("high_noise") or raw_ckpts.get("low_noise")
         custom_id = _checkpoint_cache_id(custom_entry)
         hi_cfg = assets.get("highNoiseTransformer") or {}
-        repo = str(hi_cfg.get("repo") or "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10")
-        filename = str(hi_cfg.get("file") or "wan2.2-i2v-rapid-aio-v10-nsfw-Q4_K_S.gguf")
+        caps = probe_accel_capabilities()
+        quant_tier = resolve_wan22_quant_tier(assets, caps, video_cfg)
+        tier_cfg: dict[str, Any] = quant_tier or {}
+        repo = str(tier_cfg.get("repo") or hi_cfg.get("repo") or "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10")
+        filename = str(tier_cfg.get("file") or hi_cfg.get("file") or "wan2.2-i2v-rapid-aio-v10-nsfw-Q4_K_S.gguf")
+        sha256 = tier_cfg.get("sha256") or hi_cfg.get("sha256")
         ckpt_id = custom_id or f"{repo}/{filename}"
 
         if custom_entry and custom_id:
             local_path = resolve_custom_checkpoint_path(custom_entry, cache_dir=self.cache_root, log=log)
         else:
+            if quant_tier:
+                vram_mb = caps.get("vram_mb") if isinstance(caps, dict) else None
+                log(
+                    f"[wan22:rapid] 显存分档={quant_tier['id']}（vram={vram_mb}MB），"
+                    f"加载 {filename}"
+                )
             local_path = download_file_chunked(
                 _hf_resolve_url(repo, filename),
                 self.cache_root / "models" / Path(filename).name,
-                sha256=hi_cfg.get("sha256"),
+                sha256=sha256,
                 log=log,
             )
 
@@ -2649,13 +2736,21 @@ class Wan22VideoBackend:
                 from_pretrained_kwargs["transformer_2"] = None
                 from_pretrained_kwargs["boundary_ratio"] = None
             pipe = WanImageToVideoPipeline.from_pretrained(base_repo, **from_pretrained_kwargs)
-            if hasattr(pipe, "enable_model_cpu_offload"):
-                pipe.enable_model_cpu_offload()
+            # diffusers 0.43 + GGUF + text_encoder=None 下 enable_model_cpu_offload() 会漏挂
+            # condition_embedder.time_proj 导致 cuda:0/cpu 设备错位；单主干 Rapid 此时已释放
+            # UMT5（Q6_K+CLIP+VAE 约 15.4 GB / Q4_K_S 约 11.7 GB），直接整管上卡 + VAE 分块，
+            # 推理结束后在 finally 卸回 CPU 内存，既避开 offload hook 缺陷又为后续 V2A 腾空显存。
+            vae = getattr(pipe, "vae", None)
+            if vae is not None and hasattr(vae, "enable_tiling"):
+                vae.enable_tiling()
+            elif hasattr(pipe, "enable_vae_tiling"):
+                pipe.enable_vae_tiling()
             self._expert_cache[cache_key] = {
                 "pipe": pipe,
                 "high_transformer": transformer,
                 "low_transformer": None,
                 "vae_dtype": "float32",
+                "direct_cuda": True,
             }
         load_seconds = round(time.time() - t_load, 3)
 
@@ -2687,12 +2782,21 @@ class Wan22VideoBackend:
                 progress_cb(step_idx + 1, total_steps, "denoise")
             return cb_kwargs
 
+        exec_device = "cuda" if torch.cuda.is_available() else "cpu"
         try:
+            if hasattr(pipe, "to"):
+                pipe.to(exec_device)
+            run_prompt_embeds = prompt_embeds.to(exec_device) if hasattr(prompt_embeds, "to") else prompt_embeds
+            run_negative_embeds = (
+                negative_embeds.to(exec_device)
+                if cfg > 1.05 and negative_embeds is not None and hasattr(negative_embeds, "to")
+                else (negative_embeds if cfg > 1.05 else None)
+            )
             generator = torch.Generator(device="cpu").manual_seed(seed)
             pipe_kwargs: dict[str, Any] = {
                 "image": first_frame,
-                "prompt_embeds": prompt_embeds,
-                "negative_prompt_embeds": negative_embeds if cfg > 1.05 else None,
+                "prompt_embeds": run_prompt_embeds,
+                "negative_prompt_embeds": run_negative_embeds,
                 "width": width,
                 "height": height,
                 "num_frames": num_frames,
@@ -2709,6 +2813,11 @@ class Wan22VideoBackend:
         finally:
             detach_runtime_lora_hooks(self._active_handles)
             self._active_handles = []
+            if exec_device == "cuda" and hasattr(pipe, "to"):
+                try:
+                    pipe.to("cpu")
+                except Exception:
+                    pass
             _free_torch_cuda()
 
         if progress_cb:
@@ -2716,6 +2825,7 @@ class Wan22VideoBackend:
         return {
             "frames": frames,
             "weightFormat": "rapid-gguf",
+            "quantTier": quant_tier["id"] if quant_tier else None,
             "singleTransformer": True,
             "hasImgEmb": has_img_emb,
             "baseRepo": base_repo,
@@ -2909,6 +3019,7 @@ class Wan22VideoBackend:
             for key in (
                 "execution_report",
                 "weightFormat",
+                "quantTier",
                 "expertsCacheHit",
                 "loadSeconds",
                 "magcache",
@@ -2965,6 +3076,14 @@ class Wan22VideoBackend:
         if self._active_handles:
             detach_runtime_lora_hooks(self._active_handles)
             self._active_handles = []
+        for entry in list(self._expert_cache.values()):
+            if entry.get("direct_cuda"):
+                pipe = entry.get("pipe")
+                if pipe is not None and hasattr(pipe, "to"):
+                    try:
+                        pipe.to("cpu")
+                    except Exception:
+                        pass
         _free_torch_cuda()
 
     def unload(self) -> None:

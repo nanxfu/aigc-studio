@@ -30,6 +30,22 @@ export function emptyVideoCheckpoints() {
   return { highNoise: '', lowNoise: '' }
 }
 
+export function emptyVideoAudio() {
+  return { enabled: false, preset: 'generic', prompt: '', negativePrompt: '', checkpoint: '', seed: '' }
+}
+
+export function hasVideoAudio(value) {
+  if (!value || typeof value !== 'object') return false
+  return Boolean(
+    value.enabled === true
+      || value.prompt
+      || value.negativePrompt
+      || value.checkpoint
+      || value.seed
+      || (value.preset && value.preset !== 'generic'),
+  )
+}
+
 export function hasVideoLoras(value) {
   if (!value || typeof value !== 'object') return false
   return (
@@ -112,6 +128,24 @@ function normalizeVideoCheckpointsInput(raw) {
   }
 }
 
+function normalizeVideoAudioInput(raw) {
+  if (!raw || typeof raw !== 'object' || raw.enabled !== true) {
+    return { enabled: false, preset: 'generic', prompt: '', negativePrompt: '', checkpoint: '', seed: '' }
+  }
+  const preset = String(raw.preset || '').trim() || 'generic'
+  return {
+    enabled: true,
+    preset,
+    prompt: String(raw.prompt || '').trim(),
+    negativePrompt: String(raw.negativePrompt || raw.negative_prompt || '').trim(),
+    checkpoint:
+      typeof raw.checkpoint === 'string'
+        ? raw.checkpoint.trim()
+        : String(raw.checkpoint?.url || raw.checkpoint?.path || '').trim(),
+    seed: raw.seed === null || raw.seed === undefined ? '' : String(raw.seed),
+  }
+}
+
 /**
  * 按目标预设裁剪视频双专家 LoRA 与自定义视频底模覆盖槽：
  *  - 非自托管双专家视频模型：清空两个槽位；
@@ -121,8 +155,14 @@ function reconcileVideoSlots(form, preset) {
   const supportsDual = Boolean(
     preset && preset.mediaType === 'video' && preset.video?.supportsDualExpertLora === true,
   )
+  // 离线配音只接在无声开源视频后端（当前为 wan22）上；切到其他模型时槽位整体清空，
+  // 避免把 MMAudio 参数带进不支持它的请求体。
+  const supportsAudio = Boolean(
+    preset && preset.mediaType === 'video' && preset.video?.backend === 'wan22',
+  )
   let nextLoras = form.videoLoras
   let nextCheckpoints = form.videoCheckpoints
+  let nextAudio = form.videoAudio
   let changed = false
 
   if (!supportsDual) {
@@ -151,7 +191,14 @@ function reconcileVideoSlots(form, preset) {
     }
   }
 
-  return changed ? { ...form, videoLoras: nextLoras, videoCheckpoints: nextCheckpoints } : form
+  if (!supportsAudio && hasVideoAudio(form.videoAudio)) {
+    nextAudio = emptyVideoAudio()
+    changed = true
+  }
+
+  return changed
+    ? { ...form, videoLoras: nextLoras, videoCheckpoints: nextCheckpoints, videoAudio: nextAudio }
+    : form
 }
 
 /**
@@ -163,7 +210,7 @@ function reconcileVideoSlots(form, preset) {
  *  3. `control`：目标预设不支持 ControlNet 时清空；
  *  4. `hiresFix`：目标预设为视频或不支持 HiresFix 时清空；
  *  5. `styleLora` / `styleLocked`：存在跨模型/跨家族/残缺硬冲突时清空；
- *  6. `videoLoras` / `videoCheckpoints`：按双专家视频模型能力与家族裁剪；
+ *  6. `videoLoras` / `videoCheckpoints` / `videoAudio`：按双专家视频模型能力、家族与 V2A 后端裁剪；
  *  7. 非视频模型时清理残留视频专属字段（`mediaType / ratio / duration / resolution / videoMode`）。
  */
 export function reconcileFormForContext(
@@ -286,6 +333,7 @@ export function jobParamsToFormPatch(job, presets = []) {
     styleLocked: false,
     videoLoras: normalizeVideoLorasInput(params.loras),
     videoCheckpoints: normalizeVideoCheckpointsInput(params.checkpoints),
+    videoAudio: normalizeVideoAudioInput(params.videoAudio),
   }
 
   const width = positiveInt(params.requestedWidth) ?? positiveInt(params.width)

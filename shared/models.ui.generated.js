@@ -2571,8 +2571,8 @@ export const PUBLIC_PRESETS = [
     "family": "Wan",
     "short": "Wan Rapid",
     "description": {
-      "zh": "社区预调优 NSFW 单主干 4 步极速图生视频（Q4_K_S 仅 9.95 GB，16GB 显存/RTX 3090 可跑），内置 4 步蒸馏与 NSFW 动作微调，支持首尾帧与 Wan 2.1 / Wan 2.2 Low-Noise LoRA",
-      "en": "Community pre-tuned NSFW single-transformer 4-step rapid I2V model (9.95 GB Q4_K_S, runs on 16GB VRAM / RTX 3090) with baked-in distillation, first-last frame support, and Wan 2.1 / Wan 2.2 low-noise LoRA compatibility"
+      "zh": "社区预调优 NSFW 单主干 4 步极速图生视频，按显存自动选档（16GB 用 Q4_K_S 9.95 GB，22GB+ 用 Q6_K 13.7 GB），内置 4 步蒸馏与 NSFW 动作微调，支持首尾帧与 Wan 2.1 / Wan 2.2 Low-Noise LoRA",
+      "en": "Community pre-tuned NSFW single-transformer 4-step rapid I2V model with VRAM-aware quantization (9.95 GB Q4_K_S on 16GB, 13.7 GB Q6_K on 22GB+), baked-in distillation, first-last frame support, and Wan 2.1 / Wan 2.2 low-noise LoRA compatibility"
     },
     "repo": "desirel/WAN2.2-14B-Rapid-AllInOne-GGUF-NSFW-v10",
     "params": "14B Rapid 4-step",
@@ -2580,7 +2580,7 @@ export const PUBLIC_PRESETS = [
     "licenseKind": "open",
     "gated": false,
     "gpus": 1,
-    "downloadGb": 13.45,
+    "downloadGb": 17.2,
     "size": 832,
     "sizeStep": 16,
     "sizeRange": {
