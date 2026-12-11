@@ -28,6 +28,7 @@ const defaultLog = createLogger({ scope: 'prompt-causal-scorer' })
 export const MAX_ABLATED_CLAUSES = 8
 
 const DEFAULT_TIMEOUT_MS = 30_000
+const LOCAL_SD_SERVER_TIMEOUT_MS = 180_000
 const WORKER_PROVIDERS = new Set(['kaggle', 'colab', 'worker', 'salad', 'vast'])
 const NON_WHITEBOX_PROVIDERS = new Set(['image-api', 'import'])
 const STEP_INDEX_RE = /\.step(\d+)\.latents\.bin$/i
@@ -323,6 +324,7 @@ export function createCausalScorer({
   shouldYield = () => false,
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  localTimeoutMs = Math.max(timeoutMs, LOCAL_SD_SERVER_TIMEOUT_MS),
   logger = defaultLog,
 } = {}) {
   function resolveWorkerConnection() {
@@ -450,17 +452,24 @@ export function createCausalScorer({
       })
       const res = await postJsonSafe(`${baseUrl}/sdcpp/v1/attribution/delta`, {
         body,
-        timeoutMs,
+        timeoutMs: localTimeoutMs,
         fetchImpl,
       })
       if (!res.ok || !res.data) {
+        const detail = typeof res.data?.error === 'string' ? res.data.error : ''
         if (res.status === 404 || res.status === 400) {
-          logger?.debug?.(`本机 sd-server 不支持 /sdcpp/v1/attribution/delta（HTTP ${res.status}），跳过因果差分`)
+          logger?.debug?.(`本机 sd-server 不支持 /sdcpp/v1/attribution/delta（HTTP ${res.status}）${detail ? `: ${detail}` : ''}`)
+        } else {
+          logger?.warn?.(`本机 sd-server 归因差分失败（HTTP ${res.status}）${detail ? `: ${detail}` : ''}`)
         }
-        return null
+        if (snapshots.length === 0) return null
+        break
       }
       const parsed = parseSdCppDglResponse(res.data, targets)
-      if (!parsed) return null
+      if (!parsed) {
+        if (snapshots.length === 0) return null
+        break
+      }
       snapshots.push(parsed)
     }
 

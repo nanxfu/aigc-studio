@@ -359,7 +359,7 @@ index 0000000..d544943
 +            if (!in) {
 +                return false;
 +            }
-+            out = sd::Tensor<float>(std::vector<int64_t>{width, height, channels});
++            out = sd::Tensor<float>(std::vector<int64_t>{width, height, channels, 1});
 +            for (size_t i = 0; i < half.size(); ++i) {
 +                const uint16_t h = half[i];
 +                const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
