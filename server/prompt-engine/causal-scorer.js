@@ -9,6 +9,7 @@
  *    2. 本机 `sd-server`：检查探针潜变量文件是否存在，存在时调用 `POST /sdcpp/v1/attribution/delta`
  *       执行单步因果差分（底层复用 DGL 组件缓存与 `attribution::causal_delta` 算子）；
  *  - 复用 `shouldYield` 显存让路机制：生图队列运行中时直接跳过并返回 `null`；
+ *  - 支持外部 `AbortSignal`：客户端断开后停止发起下一步，并丢弃在途响应；
  *  - 任何不可用情况（`LatentsUnavailable`、快照缺失/过期、Worker 离线、未打补丁 `sd-server`、
  *    HTTP/网络异常、分母退化）均优雅返回 `null`，由 `post-eval.js` 自动回退热力图峰值或跳过。
  *
@@ -26,6 +27,20 @@ const defaultLog = createLogger({ scope: 'prompt-causal-scorer' })
 
 /** Worker 与 sd.cpp 补丁共同约定的单次删词上限。 */
 export const MAX_ABLATED_CLAUSES = 8
+
+/**
+ * 本机 `sd-server`（尤其 Intel/AMD 核显 + `--params-backend disk`）单次归因预算。
+ *
+ * 每个探针步都会先编码 P / P\c_i，再为每条删词各跑一次完整 UNet 前向；
+ * 2 步 × 8 段在核显上就是 3–6 分钟的后台计算。默认只取离成品最近的一个探针步、
+ * 最多 4 段从句，把单次点击压到可取消、可等待的量级；需要更细粒度时由调用方显式提高。
+ *
+ * 断开 HTTP 只能让 Host 停止等待并丢弃结果；已经进入 DGL 算子的当前单步仍会跑完，
+ * 因为 C++ `run_causal_delta` 内部没有协作取消点。预算缩小后，最坏残留从“多步 × 8 段”
+ * 降为“单步 × 4 段”；要提前中断当前单步，需要在补丁里轮询取消标志并重编 `sd-server`。
+ */
+export const LOCAL_SD_SERVER_PROBE_STEPS = 1
+export const LOCAL_MAX_ABLATED_CLAUSES = 4
 
 const DEFAULT_TIMEOUT_MS = 30_000
 const LOCAL_SD_SERVER_TIMEOUT_MS = 180_000
@@ -272,11 +287,23 @@ function mergeStepSnapshots(snapshots) {
   return merged.length > 0 ? merged : null
 }
 
-/** 带超时的 JSON POST，任何网络/超时/非 2xx 错误统一返回 `{ ok: false }`。 */
-async function postJsonSafe(url, { body, headers = {}, timeoutMs = DEFAULT_TIMEOUT_MS, fetchImpl = globalThis.fetch } = {}) {
+/** 带超时与外部取消的 JSON POST；任何网络/超时/非 2xx 错误统一返回 `{ ok: false }`。 */
+async function postJsonSafe(
+  url,
+  {
+    body,
+    headers = {},
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    fetchImpl = globalThis.fetch,
+    signal = null,
+  } = {},
+) {
   if (typeof fetchImpl !== 'function') return { ok: false, status: 0, data: null }
+  if (signal?.aborted) return { ok: false, status: 0, data: null, aborted: true }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(new Error('causal_delta_timeout')), timeoutMs)
+  const forwardAbort = () => controller.abort(signal.reason ?? new Error('causal_delta_aborted'))
+  signal?.addEventListener('abort', forwardAbort, { once: true })
   try {
     const response = await fetchImpl(url, {
       method: 'POST',
@@ -297,9 +324,10 @@ async function postJsonSafe(url, { body, headers = {}, timeoutMs = DEFAULT_TIMEO
     }
     return { ok: response.ok, status: response.status, data }
   } catch {
-    return { ok: false, status: 0, data: null }
+    return { ok: false, status: 0, data: null, aborted: Boolean(signal?.aborted) }
   } finally {
     clearTimeout(timer)
+    signal?.removeEventListener('abort', forwardAbort)
   }
 }
 
@@ -313,6 +341,8 @@ async function postJsonSafe(url, { body, headers = {}, timeoutMs = DEFAULT_TIMEO
  *   shouldYield?: () => (string | boolean),
  *   fetchImpl?: typeof fetch,
  *   timeoutMs?: number,
+ *   localProbeSteps?: number,
+ *   localMaxAblatedClauses?: number,
  *   logger?: object,
  * }} options
  */
@@ -325,6 +355,8 @@ export function createCausalScorer({
   fetchImpl = globalThis.fetch,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   localTimeoutMs = Math.max(timeoutMs, LOCAL_SD_SERVER_TIMEOUT_MS),
+  localProbeSteps = LOCAL_SD_SERVER_PROBE_STEPS,
+  localMaxAblatedClauses = LOCAL_MAX_ABLATED_CLAUSES,
   logger = defaultLog,
 } = {}) {
   function resolveWorkerConnection() {
@@ -333,7 +365,7 @@ export function createCausalScorer({
     return null
   }
 
-  async function scoreViaWorker({ meta, taskIndex, prompt, negativePrompt, cfgScale, targets }) {
+  async function scoreViaWorker({ meta, taskIndex, prompt, negativePrompt, cfgScale, targets, signal }) {
     const jobId = typeof meta?.jobId === 'string' ? meta.jobId.trim() : ''
     if (!jobId) return null
     const conn = resolveWorkerConnection()
@@ -383,7 +415,9 @@ export function createCausalScorer({
       headers,
       timeoutMs,
       fetchImpl,
+      signal,
     })
+    if (res.aborted || signal?.aborted) return null
 
     let data = res.data
     if (e2eeSession && data?.e2ee === 'v1') {
@@ -426,21 +460,51 @@ export function createCausalScorer({
     return mapped.length > 0 ? mapped : null
   }
 
-  async function scoreViaSdServer({ imagePath, meta, prompt, negativePrompt, cfgScale, targets }) {
+  function yieldNow() {
+    return typeof shouldYield === 'function' ? shouldYield() : false
+  }
+
+  async function scoreViaSdServer({
+    imagePath,
+    meta,
+    prompt,
+    negativePrompt,
+    cfgScale,
+    targets,
+    signal,
+  }) {
     const latentFiles = await findSdCppProbeLatents(imagePath, meta)
     if (latentFiles.length === 0) return null
+    if (signal?.aborted) return null
 
     const rawBase = typeof getLocalGpuEndpoint === 'function' ? getLocalGpuEndpoint() : null
     const baseUrl = typeof rawBase === 'string' ? rawBase.trim().replace(/\/+$/, '') : ''
     if (!baseUrl) return null
 
+    const stepBudget = Number.isFinite(Number(localProbeSteps))
+      ? Math.max(1, Math.min(latentFiles.length, Math.floor(Number(localProbeSteps))))
+      : LOCAL_SD_SERVER_PROBE_STEPS
+    const clauseBudget = Number.isFinite(Number(localMaxAblatedClauses))
+      ? Math.max(1, Math.min(MAX_ABLATED_CLAUSES, Math.floor(Number(localMaxAblatedClauses))))
+      : LOCAL_MAX_ABLATED_CLAUSES
+    // 单步取离成品最近的探针（排序后的最后一个），比早期步更接近最终构图。
+    const probeFiles = latentFiles.slice(-stepBudget)
+    const localTargets = targets.slice(0, clauseBudget)
+    if (localTargets.length === 0) return null
+
     const { record } = locateImageRecord(imagePath, meta)
     const width = Number(record?.width ?? meta?.params?.width) || 1024
     const height = Number(record?.height ?? meta?.params?.height) || 1024
-    const ablatedPrompts = targets.map((item) => item.ablatedPrompt)
+    const ablatedPrompts = localTargets.map((item) => item.ablatedPrompt)
     const snapshots = []
 
-    for (const latentsPath of latentFiles) {
+    for (const latentsPath of probeFiles) {
+      if (signal?.aborted) return null
+      const yieldReason = yieldNow()
+      if (yieldReason) {
+        logger?.info?.(`归因差分让路（${yieldReason}），停止后续探针步`)
+        break
+      }
       const body = buildSdCppDglRequest({
         prompt,
         negativePrompt,
@@ -454,7 +518,9 @@ export function createCausalScorer({
         body,
         timeoutMs: localTimeoutMs,
         fetchImpl,
+        signal,
       })
+      if (res.aborted || signal?.aborted) return null
       if (!res.ok || !res.data) {
         const detail = typeof res.data?.error === 'string' ? res.data.error : ''
         if (res.status === 404 || res.status === 400) {
@@ -465,23 +531,30 @@ export function createCausalScorer({
         if (snapshots.length === 0) return null
         break
       }
-      const parsed = parseSdCppDglResponse(res.data, targets)
+      const parsed = parseSdCppDglResponse(res.data, localTargets)
       if (!parsed) {
         if (snapshots.length === 0) return null
         break
       }
       snapshots.push(parsed)
+      if (signal?.aborted) return null
+      const afterYield = yieldNow()
+      if (afterYield) {
+        logger?.info?.(`归因差分让路（${afterYield}），停止后续探针步`)
+        break
+      }
     }
 
     return mergeStepSnapshots(snapshots)
   }
 
   /**
-   * 契约：`causalScorer({ imagePath, clauses, allClauses })` →
+   * 契约：`causalScorer({ imagePath, clauses, allClauses, signal })` →
    * `[{ index, causalScore, earlyScore, midScore, map_b64 }]` 或 `null`。
    */
-  async function scoreCausal({ imagePath, clauses, allClauses = [] } = {}) {
-    const yieldReason = typeof shouldYield === 'function' ? shouldYield() : false
+  async function scoreCausal({ imagePath, clauses, allClauses = [], signal = null } = {}) {
+    if (signal?.aborted) return null
+    const yieldReason = yieldNow()
     if (yieldReason) {
       logger?.info?.(`跳过白盒因果差分（${yieldReason}）`)
       return null
@@ -489,6 +562,7 @@ export function createCausalScorer({
     if (!imagePath || !Array.isArray(clauses) || clauses.length === 0) return null
 
     const meta = await readImageMeta(imagePath)
+    if (signal?.aborted) return null
     const sourceKind = detectSourceKind(meta)
     if (sourceKind === 'none') return null
 
@@ -509,9 +583,25 @@ export function createCausalScorer({
 
     try {
       if (sourceKind === 'local-gpu') {
-        return await scoreViaSdServer({ imagePath, meta, prompt, negativePrompt, cfgScale, targets })
+        return await scoreViaSdServer({
+          imagePath,
+          meta,
+          prompt,
+          negativePrompt,
+          cfgScale,
+          targets,
+          signal,
+        })
       }
-      return await scoreViaWorker({ meta, taskIndex, prompt, negativePrompt, cfgScale, targets })
+      return await scoreViaWorker({
+        meta,
+        taskIndex,
+        prompt,
+        negativePrompt,
+        cfgScale,
+        targets,
+        signal,
+      })
     } catch (error) {
       logger?.warn?.(`白盒因果差分异常，已跳过：${error?.message ?? error}`)
       return null

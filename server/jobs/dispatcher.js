@@ -718,6 +718,8 @@ export function taskPayload(queue, job, preset, index, reference = null, referen
   }
   // M3 轨道 A：云端 Diffusers 默认开启白盒像素级词归因（显存保护由 Worker 按分辨率自动降级关闭）。
   payload.returnAttribution = true
+  // M5.2：开启轻量潜变量快照，使复盘时可直接执行单步因果差分（零落盘模式下驻留内存 LRU）。
+  payload.probeLatents = true
   // 协议 v2：binary 时远端只回元数据，Host 用 GET /artifact 下载；旧 daemon 忽略该字段。
   if (resultMode === 'binary') payload.result_mode = 'binary'
   return payload

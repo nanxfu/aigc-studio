@@ -496,12 +496,21 @@
 
 /* 插件自身有新版本：胶囊内的小圆点；详情与更新说明在弹层里，不打断出图。 */
 .ofs-update-dot {
+  position: relative;
   width: 7px;
   height: 7px;
   flex: 0 0 auto;
   border-radius: 50%;
   background: var(--ofs-warn);
-  animation: ofs-warn-pulse 2.4s ease-out infinite;
+}
+
+.ofs-update-dot::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: color-mix(in oklab, var(--ofs-warn) 34%, transparent);
+  animation: ofs-dot-ripple 2.4s ease-out infinite;
 }
 
 /* ── 顶栏独立更新入口 + 弹层（M2.8 阶段 B） ─────────────────────── */

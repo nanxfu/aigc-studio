@@ -259,7 +259,6 @@ describe('PromptSection CodeMirror 6 editor, CLIP 3-segment meter, and telemetry
         attribution={{ grid: 64, tokens }}
         activeTokenIndex={0}
         inspectMode={true}
-        onPickTokens={vi.fn()}
       />,
     )
     expect(container.querySelector('canvas.ofs-attribution-overlay.is-inspect')).not.toBeNull()
@@ -383,6 +382,9 @@ describe('PromptSection CodeMirror 6 editor, CLIP 3-segment meter, and telemetry
       inspectMode: true,
     })
 
+    // 写入归因结果且 inspectMode=true 时默认高亮 peak 最高的词（不再留 -1 空白）
+    expect(useAttributionStore.getState().activeTokenIndex).toBe(0)
+
     useAttributionStore.getState().setActiveCaretPos(13)
     expect(useAttributionStore.getState().activeTokenIndex).toBe(2)
 
@@ -401,8 +403,52 @@ describe('PromptSection CodeMirror 6 editor, CLIP 3-segment meter, and telemetry
     })
     expect(useAttributionStore.getState().attribution?.method).toBe('causal_delta')
     expect(useAttributionStore.getState().attribution?.tokens).toHaveLength(2)
+    expect(useAttributionStore.getState().activeTokenIndex).toBe(0)
     useAttributionStore.getState().setActiveCaretPos(10)
     expect(useAttributionStore.getState().activeTokenIndex).toBe(1)
+
+    // 优先选出有有效 map 且 peak 最高的词；inspectMode=false 时保持 -1
+    useAttributionStore.getState().setInspectResult({
+      imagePath: 'out/d.png',
+      sourcePrompt: '1girl, red dress, neon city',
+      attribution: {
+        v: 1,
+        method: 'daam',
+        grid: 64,
+        width: 512,
+        height: 512,
+        stepsUsed: 20,
+        prompt: '1girl, red dress, neon city',
+        tokens: [
+          { text: '1girl', from: 0, to: 5, peak: 0.95, map: '' },
+          { text: 'red dress', from: 7, to: 16, peak: 0.42, map: 'AAEC' },
+          { text: 'neon city', from: 18, to: 27, peak: 0.88, map: 'AwQF' },
+        ],
+      },
+      postAnnotations: [],
+      mode: 'whitebox_only',
+      inspectMode: true,
+    })
+    expect(useAttributionStore.getState().activeTokenIndex).toBe(2)
+
+    useAttributionStore.getState().setInspectResult({
+      imagePath: 'out/e.png',
+      sourcePrompt: '1girl',
+      attribution: {
+        v: 1,
+        method: 'daam',
+        grid: 64,
+        width: 512,
+        height: 512,
+        stepsUsed: 20,
+        prompt: '1girl',
+        tokens: [{ text: '1girl', from: 0, to: 5, peak: 0.95, map: 'AAEC' }],
+      },
+      postAnnotations: [],
+      mode: 'whitebox_only',
+      inspectMode: false,
+    })
+    expect(useAttributionStore.getState().activeTokenIndex).toBe(-1)
     useAttributionStore.getState().reset()
   })
 

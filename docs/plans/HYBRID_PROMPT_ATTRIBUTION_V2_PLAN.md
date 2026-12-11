@@ -279,3 +279,12 @@ $$\Delta_i(h, w) = \text{downsample}_{64 \times 64}\!\left(\|\varepsilon_\theta(
     并明确标注「默认 4B，2B 会确认不存在的物体」。
   - `web/studio/onboarding/Onboarding.jsx`：预取默认档三件套。
   - `web/dict/*.js`：清理 FG-CLIP 文案，新增 VLM 引导与 3 个错误码文案。
+
+### M5.6 — 归因取消链路、本机预算收敛与空闲性能治理（2026-12-11 落地）
+- **改动范围（已落地并通过离线测试）**：
+  - **前端状态锁与显式取消**（`web/studio/Stage.jsx`、`web/query/useStageQueries.ts`、`web/api/core.ts`、`web/dict/{zh,en}.js`）：修复 `useEffect` 依赖 `evaluatingAttribution` 导致点击后立刻解锁的问题，改为仅在 `currentImageRelPath` 变化或卸载时中止并清理；进行中保持 `disabled`、`aria-busy` 与旋转状态，新增显式取消按钮并向请求透传 `AbortSignal`。
+  - **宿主断线检测与 `AbortSignal` 透传**（`server/routes/attribution.js`、`server/prompt-engine/post-eval.js`、`server/prompt-engine/causal-scorer.js`）：使用 `req 'aborted'` + `res 'close'`（配合 `!res.writableEnded`）监听客户端断开，避免 `req 'close'` 在请求体读完时误触发；`causal-scorer.js` 在每个探针步前后检查 `signal?.aborted` 与 `shouldYield()`。
+  - **本机 `sd-server` 计算预算收敛**（`server/prompt-engine/causal-scorer.js`）：`local-gpu` 路径默认收敛为单探针步（最新探针）× 最多 4 段删词（第 5 段起保留 `unknown`，Worker 路径维持 8 段），大幅压缩核显 / `--params-backend disk` 场景的单次归因耗时与最坏残留。
+  - **补丁独占锁修正**（`patches/sd-cpp/0002-attribution-delta-endpoint.patch`）：在 `run_causal_delta` 中通过局部作用域逐次析构 `PredictionExecution`，避免 `Model::ExecutionScope` 非重入独占锁冲突。
+  - **测试覆盖**：新增 `web/__tests__/stage-attribution.test.tsx` 与 `test/attribution-host.mjs`（`test:client` 40 文件 / 229 用例、`test:host` 82/82、`check:fast` 10/10 全通过）。
+- **已知边界**：HTTP 断开后宿主会立刻停止等待并阻断后续探针步，但已进入 C++ `run_causal_delta` 的当前单步仍需跑完（DGL 算子内部暂无协作取消点）；后续如需提前打断单步，可在 `0002-attribution-delta-endpoint.patch` 的 `run_causal_delta` 循环内轮询取消标志并重编 `sd-server`。

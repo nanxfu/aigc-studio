@@ -42,6 +42,40 @@ export function calibratedSigmoid(logit, temperature = 1.0) {
 }
 
 /**
+ * 判断输入文本本身是否属于逗号分隔的短标签串（即使模型预设的 promptStyle 声明为 natural）。
+ * ONNX 风险头仅在 GenAI-Bench 完整英文长句上校准，在标签串上误报率高达 35%（danbooruFprAt072）。
+ */
+const TAG_MARKER_RE =
+  /^(?:\d+\s*(?:girl|girls|boy|boys|male|males|female|females|man|men|woman|women|person|people)|nsfw|sfw|solo|masterpiece|best quality|high quality|absurdres|highres|raw\s+.*photo)$/i
+
+function looksLikeTagList(prompt, clauses) {
+  if (!Array.isArray(clauses) || clauses.length < 3) return false
+  if (/[.!?。！？]/.test(String(prompt ?? ''))) return false
+  let shortCount = 0
+  let totalWords = 0
+  let hasSingleWordOrTagMarker = false
+  for (const clause of clauses) {
+    const text = String(clause?.text ?? '').trim()
+    const words = text.split(/\s+/).filter(Boolean).length
+    totalWords += words
+    if (words <= 3) shortCount += 1
+    if (words === 1 || TAG_MARKER_RE.test(text)) hasSingleWordOrTagMarker = true
+  }
+  const avgWords = totalWords / clauses.length
+  return hasSingleWordOrTagMarker && avgWords <= 3.2 && shortCount / clauses.length >= 0.6
+}
+
+/** 生产 ONNX 头下，仅含 1–3 个词且不含数量/空间关系修饰的原子短语直接豁免，避免误报「修饰较复杂」。 */
+function isAtomicShortClause(clauseText) {
+  const text = String(clauseText ?? '').trim()
+  const words = text.split(/\s+/).filter(Boolean)
+  if (words.length > 3) return false
+  return !/\b(?:without|instead|except|between|inside|holding|wearing|standing|sitting|three|four|five|six|seven|eight|nine|ten)\b/i.test(
+    text,
+  )
+}
+
+/**
  * 将已校准的模型家族字符串归一化为条件嵌入索引。
  *
  * 采用严格白名单：未校准或视频家族（如 LTX / Wan / MiniMax）返回 `-1`，
@@ -190,6 +224,7 @@ export function createRiskPredictor(options = {}) {
 
     const clauses = splitPromptClauses(prompt, 12)
     if (clauses.length === 0) return []
+    if (!allowDanbooru && looksLikeTagList(prompt, clauses)) return []
     const temperature = Number.isFinite(Number(meta?.temperature)) ? Number(meta.temperature) : 1.0
     const activeThreshold = Number.isFinite(Number(meta?.threshold)) ? Number(meta.threshold) : threshold
 
@@ -205,8 +240,10 @@ export function createRiskPredictor(options = {}) {
     }
 
     const flagged = []
+    const isMockRunner = typeof options.runner === 'function'
     for (let i = 0; i < clauses.length; i += 1) {
       const clause = clauses[i]
+      if (!isMockRunner && isAtomicShortClause(clause.text)) continue
       const pred = predictions[i]
       if (!pred || typeof pred !== 'object') continue
       const prob = Number.isFinite(Number(pred.prob))

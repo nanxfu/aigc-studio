@@ -1221,9 +1221,16 @@ export const zh = {
   'studio.editor.badgeVideo': '视频',
   'studio.editor.acShortcuts': '↑↓ 选择 · Tab 插入 · Esc 收起',
   'studio.attribution.inspect': '检视白盒热力归因',
+  'studio.attribution.evaluating': '正在分析白盒归因，可取消',
+  'studio.attribution.cancel': '取消归因分析',
   'studio.attribution.unavailable':
     '当前作品暂无白盒归因数据（仅支持 Diffusers / 本机模型出图的热力图与因果差分）。',
+  'studio.attribution.localGpuOffline':
+    '检测到本机探针快照，但本地推理引擎未启动；请先启动本机 GPU 会话后再分析归因。',
   'studio.attribution.evaluated': '归因分析完成：检测到 {missed} 处低响应从句，已在左侧编辑器标出。',
+  'studio.attribution.hudHint': '点击定位到左侧提示词 · 左键点击画面放大 · Alt+点击像素反查',
+  'studio.attribution.hudLabel': '归因高亮：{token}（{score}），点击定位到左侧提示词',
+  'studio.attribution.rerun': '重新计算白盒归因',
   'studio.negative': '排除项',
   'studio.negativePlaceholder': '画面中不希望出现的元素（如模糊、文字）',
   'studio.negativeTooltip':

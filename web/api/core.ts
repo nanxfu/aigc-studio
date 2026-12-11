@@ -318,11 +318,11 @@ export function controlSemanticTags(
   return request(path, { method: 'POST', body: JSON.stringify(body) })
 }
 
-export function fetchOutputAttribution(relPath: string) {
+export function fetchOutputAttribution(relPath: string, signal?: AbortSignal) {
   const path = optionalRoutePath('outputAttribution')
   if (!path) return missingRoute('outputAttribution')
   const params = new URLSearchParams({ path: relPath })
-  return request(`${path}?${params.toString()}`, { method: 'GET' })
+  return request(`${path}?${params.toString()}`, { method: 'GET', signal })
 }
 
 export function evaluateOutputPrompt({
@@ -330,21 +330,27 @@ export function evaluateOutputPrompt({
   prompt,
   family,
   presetId,
+  force,
+  signal,
 }: {
   path: string
   prompt?: string
   family?: string
   presetId?: string
+  force?: boolean
+  signal?: AbortSignal
 }) {
   const endpoint = optionalRoutePath('outputEvaluate')
   if (!endpoint) return missingRoute('outputEvaluate')
   return request(endpoint, {
     method: 'POST',
+    signal,
     body: JSON.stringify({
       path: relPath,
       prompt: typeof prompt === 'string' ? prompt : '',
       family: typeof family === 'string' ? family : '',
       presetId: typeof presetId === 'string' ? presetId : '',
+      ...(force ? { force: true } : {}),
     }),
   })
 }

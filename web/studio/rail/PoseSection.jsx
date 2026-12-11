@@ -35,8 +35,6 @@ import {
 const ACCEPT = 'image/png,image/jpeg,image/webp'
 const FEATURED_LIMIT = 8
 const SKELETON_COUNT = 4
-const AUTOPLAY_SPEED_PX = 24
-const AUTOPLAY_EDGE_PAUSE_MS = 900
 
 const ADHERENCE_KEYS = {
   loose: 'studio.pose.adherence.loose',
@@ -79,7 +77,6 @@ export function PoseSection({
   const [processing, setProcessing] = React.useState(false)
   const [pendingKey, setPendingKey] = React.useState('')
   const [error, setError] = React.useState('')
-  const [carouselPaused, setCarouselPaused] = React.useState(false)
   const [navState, setNavState] = React.useState({
     canPrev: false,
     canNext: false,
@@ -239,65 +236,6 @@ export function PoseSection({
       observer?.disconnect()
     }
   }, [enabled, syncTrackNav, animateScrollTo])
-
-  React.useEffect(() => {
-    if (
-      !enabled ||
-      carouselPaused ||
-      modalOpen ||
-      Boolean(current) ||
-      featuredGroups.length <= 3 ||
-      prefersReducedMotion()
-    ) {
-      return undefined
-    }
-    let rafId = 0
-    let lastTime = performance.now()
-    let floatLeft = trackRef.current ? trackRef.current.scrollLeft : 0
-    let pauseUntil = 0
-    let returning = false
-
-    const tick = (now) => {
-      const el = trackRef.current
-      const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000))
-      lastTime = now
-
-      if (
-        el &&
-        !(typeof document !== 'undefined' && document.hidden) &&
-        scrollTargetRef.current === null
-      ) {
-        const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth)
-        if (maxScroll > 4 && now >= pauseUntil) {
-          if (Math.abs(el.scrollLeft - floatLeft) > 2) {
-            floatLeft = el.scrollLeft
-          }
-          if (returning) {
-            const factor = 1 - Math.exp(-7 * dt)
-            floatLeft += (0 - floatLeft) * factor
-            if (floatLeft <= 0.8) {
-              floatLeft = 0
-              returning = false
-              pauseUntil = now + AUTOPLAY_EDGE_PAUSE_MS
-            }
-            el.scrollLeft = floatLeft
-          } else {
-            floatLeft += AUTOPLAY_SPEED_PX * dt
-            if (floatLeft >= maxScroll - 0.5) {
-              floatLeft = maxScroll
-              returning = true
-              pauseUntil = now + AUTOPLAY_EDGE_PAUSE_MS
-            }
-            el.scrollLeft = floatLeft
-          }
-        }
-      }
-      rafId = window.requestAnimationFrame(tick)
-    }
-
-    rafId = window.requestAnimationFrame(tick)
-    return () => window.cancelAnimationFrame(rafId)
-  }, [enabled, carouselPaused, modalOpen, current, featuredGroups.length])
 
   React.useEffect(() => {
     if (!enabled) return undefined
@@ -529,14 +467,6 @@ export function PoseSection({
         ) : (
           <div
             className={`ofs-pose-carousel${navState.canPrev ? ' has-prev' : ''}${navState.canNext ? ' has-next' : ''}`}
-            onMouseEnter={() => setCarouselPaused(true)}
-            onMouseLeave={() => setCarouselPaused(false)}
-            onFocusCapture={() => setCarouselPaused(true)}
-            onBlurCapture={(event) => {
-              if (!event.currentTarget.contains(event.relatedTarget)) {
-                setCarouselPaused(false)
-              }
-            }}
           >
             <button
               type="button"

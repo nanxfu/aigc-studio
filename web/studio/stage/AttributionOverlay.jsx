@@ -20,7 +20,7 @@ export function decodeHeatmapBase64(b64) {
 }
 
 /** 计算归一化画布坐标 `(nx, ny) ∈ [0, 1]^2` 上响应最高的 Top-K 词。 */
-export function topTokensAtPoint(tokens, nx, ny, grid = 64, limit = 3) {
+export function topTokensAtPoint(tokens, nx, ny, grid = 64, limit = 3, minScore = 0.05) {
   if (!Array.isArray(tokens) || tokens.length === 0) return []
   const gx = Math.max(0, Math.min(grid - 1, Math.floor(nx * grid)))
   const gy = Math.max(0, Math.min(grid - 1, Math.floor(ny * grid)))
@@ -30,30 +30,34 @@ export function topTokensAtPoint(tokens, nx, ny, grid = 64, limit = 3) {
     const tok = tokens[i]
     const buf = tok?._decoded || decodeHeatmapBase64(tok?.map)
     if (!buf || idx >= buf.length) continue
-    const val = buf[idx] / 255
-    if (val <= 0.05) continue
+    // 乘以该词的相对响应权重，避免低贡献词的独立归一化噪声抢占高命中词。
+    const weight = Number.isFinite(Number(tok?.peak)) ? Math.max(0.1, Math.min(1, Number(tok.peak))) : 1
+    const val = (buf[idx] / 255) * weight
+    if (val <= minScore) continue
     scored.push({ token: tok, index: i, score: val })
   }
   scored.sort((a, b) => b.score - a.score)
   return scored.slice(0, limit)
 }
 
+/** 预解码 `attribution.tokens` 的 base64 热力图，供叠层绘制与画布 hover 查询复用。 */
+export function decodeAttributionTokens(attribution) {
+  const list = Array.isArray(attribution?.tokens) ? attribution.tokens : []
+  return list.map((tok) => ({
+    ...tok,
+    _decoded: decodeHeatmapBase64(tok?.map),
+  }))
+}
+
 export function AttributionOverlay({
   attribution,
   activeTokenIndex = -1,
   inspectMode = false,
-  onPickTokens,
   className = '',
 }) {
   const canvasRef = React.useRef(null)
   const grid = Number(attribution?.grid) || 64
-  const tokens = React.useMemo(() => {
-    const list = Array.isArray(attribution?.tokens) ? attribution.tokens : []
-    return list.map((tok) => ({
-      ...tok,
-      _decoded: decodeHeatmapBase64(tok?.map),
-    }))
-  }, [attribution])
+  const tokens = React.useMemo(() => decodeAttributionTokens(attribution), [attribution])
 
   React.useEffect(() => {
     const canvas = canvasRef.current
@@ -62,15 +66,20 @@ export function AttributionOverlay({
     if (!ctx) return
 
     ctx.clearRect(0, 0, canvas.width, canvas.height)
-    if (activeTokenIndex < 0 || activeTokenIndex >= tokens.length) return
-    const buf = tokens[activeTokenIndex]?._decoded
+    if (!inspectMode || activeTokenIndex < 0 || activeTokenIndex >= tokens.length) return
+    const activeToken = tokens[activeTokenIndex]
+    const buf = activeToken?._decoded
     if (!buf || buf.length < grid * grid) return
+    const strength = Number.isFinite(Number(activeToken?.peak))
+      ? Math.max(0.28, Math.min(1, Number(activeToken.peak)))
+      : 1
     const imageData = ctx.createImageData(grid, grid)
     const data = imageData.data
-    // 安全灯橙 `#e6613e` = rgb(230, 97, 62)，低阈值以下透明保持画面干净。
+    // 安全灯橙 `#e6613e` = rgb(230, 97, 62)：对主分布做伽马提亮，避免个别极值像素压暗大片主体热力区。
     for (let i = 0; i < grid * grid; i += 1) {
       const v = buf[i] / 255
-      const alpha = v < 0.22 ? 0 : Math.min(185, Math.round(((v - 0.22) / 0.78) * 185))
+      const norm = v < 0.14 ? 0 : Math.pow((v - 0.14) / 0.86, 0.65)
+      const alpha = norm <= 0 ? 0 : Math.min(200, Math.round(norm * 200 * strength))
       const o = i * 4
       data[o] = 230
       data[o + 1] = 97
@@ -78,22 +87,9 @@ export function AttributionOverlay({
       data[o + 3] = alpha
     }
     ctx.putImageData(imageData, 0, 0)
-  }, [activeTokenIndex, grid, tokens])
+  }, [activeTokenIndex, grid, inspectMode, tokens])
 
   if (tokens.length === 0) return null
-
-  function handlePointer(event) {
-    if (!inspectMode && !event.altKey) return
-    event.stopPropagation()
-    event.preventDefault()
-    if (typeof onPickTokens !== 'function') return
-    const rect = event.currentTarget.getBoundingClientRect()
-    if (!rect.width || !rect.height) return
-    const nx = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
-    const ny = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
-    const hits = topTokensAtPoint(tokens, nx, ny, grid, 3)
-    if (hits.length > 0) onPickTokens(hits)
-  }
 
   return (
     <canvas
@@ -101,8 +97,7 @@ export function AttributionOverlay({
       width={grid}
       height={grid}
       className={`ofs-attribution-overlay${inspectMode ? ' is-inspect' : ''}${className ? ` ${className}` : ''}`}
-      onClick={handlePointer}
-      aria-hidden={!inspectMode}
+      aria-hidden="true"
     />
   )
 }

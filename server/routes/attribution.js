@@ -54,15 +54,34 @@ export function createAttributionRoutes({ ctx, log, modelsDir, causal } = {}) {
         }
         const prompt = typeof body?.prompt === 'string' ? body.prompt.slice(0, 16000) : ''
         const imagePath = found.absolute
-        const result = await evaluatePostGeneration({
-          imagePath,
-          prompt,
-          family: typeof body?.family === 'string' ? body.family : '',
-          presetId: typeof body?.presetId === 'string' ? body.presetId : '',
-          modelsDir,
-          causalScorer: typeof causal === 'function' ? (input) => causal({ ...input, imagePath }) : null,
-        })
-        sendJson(res, 200, { ok: true, ...result })
+        // `req` 的 'close' 在请求体读完后就会触发，不能当断线信号；响应流关闭且尚未
+        // 正常结束时，才是客户端真的走了。取消要传到打分器，才能停掉后续探针步。
+        const controller = new AbortController()
+        const onClientGone = () => {
+          if (!res.writableEnded) controller.abort(new Error('client_closed'))
+        }
+        req.once('aborted', onClientGone)
+        res.once('close', onClientGone)
+        try {
+          const result = await evaluatePostGeneration({
+            imagePath,
+            prompt,
+            family: typeof body?.family === 'string' ? body.family : '',
+            presetId: typeof body?.presetId === 'string' ? body.presetId : '',
+            modelsDir,
+            force: body?.force === true,
+            signal: controller.signal,
+            causalScorer:
+              typeof causal === 'function'
+                ? (input) => causal({ ...input, imagePath })
+                : null,
+          })
+          if (controller.signal.aborted || res.writableEnded) return
+          sendJson(res, 200, { ok: true, ...result })
+        } finally {
+          req.off('aborted', onClientGone)
+          res.off('close', onClientGone)
+        }
       },
     },
   ]

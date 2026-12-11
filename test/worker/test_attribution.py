@@ -444,6 +444,65 @@ class TestValueNormAggregation(unittest.TestCase):
         gz_bytes = collector.export_sidecar()
         self.assertLess(len(gz_bytes), 80 * 1024)
 
+    def test_daam_peak_above_one_is_not_clamped_before_relative_norm(self) -> None:
+        """Value-Norm 原始峰值 > 1.0 时不得提前钳成 1.0，否则相对归一化全员变 1.0。"""
+        collector = DaamAttributionCollector(None, "hero, shadow", total_steps=4, width=512, height=512)
+        collector.current_step = 0
+        # 直接喂入未裁剪前的浮点峰值差异（第一个词 4.0，第二个词 1.0）
+        collector._peaks = [4.0, 1.0]
+        collector._accum = [[4.0] * (GRID_SIZE * GRID_SIZE), [1.0] * (GRID_SIZE * GRID_SIZE)]
+        gz_bytes = collector.export_sidecar()
+        loaded = json.loads(gzip.decompress(gz_bytes).decode("utf-8"))
+        peaks = [tok["peak"] for tok in loaded["tokens"]]
+        self.assertEqual(peaks, [1.0, 0.25])
+
+    def test_estimate_token_groups_uses_real_tokenizer_offsets(self) -> None:
+        """有真实 tokenizer offset_mapping 时应按子词而非空格数切分。"""
+        from worker.attribution import estimate_token_groups
+
+        class FakeTokenizer:
+            def __call__(self, text: str, **kwargs):  # noqa: ANN003
+                if kwargs.get("return_offsets_mapping"):
+                    # 模拟 BOS(0,0), "1"(0,1), "girl"(1,5), ","(5,6), "red"(7,10), "dress"(11,16), EOS(0,0)
+                    return {
+                        "offset_mapping": [
+                            (0, 0),
+                            (0, 1),
+                            (1, 5),
+                            (5, 6),
+                            (7, 10),
+                            (11, 16),
+                            (0, 0),
+                        ]
+                    }
+                return {"input_ids": []}
+
+        class FakePipe:
+            tokenizer = FakeTokenizer()
+
+        prompt = "1girl, red dress"
+        spans = extract_prompt_spans(prompt)
+        groups = estimate_token_groups(FakePipe(), prompt, spans, has_bos=True)
+        self.assertEqual(groups, [(1, 3), (4, 6)])
+
+    def test_concept_attention_preserves_relative_intensity_and_stats(self) -> None:
+        collector = ConceptAttentionCollector(
+            None, "red dress, blue sky", total_steps=4, width=1024, height=1024
+        )
+        # step 0：第一词高响应，第二词零响应
+        collector.record_outputs(
+            [[1.0, 0.0], [0.0, 0.0], [0.0, 0.0], [0.0, 0.0]],
+            [[1.0, 0.0], [1.0, 0.0], [0.0, 0.0], [0.0, 1.0], [0.0, 1.0]],
+            spatial_h=2,
+            spatial_w=2,
+        )
+        collector.on_step_end(step_index=0)
+        gz_bytes = collector.export_sidecar()
+        loaded = json.loads(gzip.decompress(gz_bytes).decode("utf-8"))
+        self.assertIn("snr", loaded["tokens"][0])
+        self.assertIn("energyShare", loaded["tokens"][0])
+        self.assertGreater(loaded["tokens"][0]["energyShare"], loaded["tokens"][1]["energyShare"])
+
 
 if __name__ == "__main__":
     unittest.main()

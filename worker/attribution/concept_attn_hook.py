@@ -11,11 +11,14 @@ from typing import Any
 
 from . import (
     GRID_SIZE,
-    downsample_to_64x64_uint8,
+    downsample_to_grid_float,
+    estimate_token_groups,
     extract_prompt_spans,
+    quantize_normalized,
     serialize_attribution_sidecar,
     should_record_step,
 )
+from .daam_hook import spatial_snr
 
 
 def project_concept_saliency(
@@ -112,13 +115,7 @@ class ConceptAttentionCollector:
         self._hook_handles: list[Any] = []
 
     def _estimate_token_groups(self) -> list[tuple[int, int]]:
-        groups: list[tuple[int, int]] = []
-        cursor = 0
-        for span in self.spans:
-            words = max(1, len(span["text"].split()))
-            groups.append((cursor, cursor + words))
-            cursor += words + 1
-        return groups
+        return estimate_token_groups(self.pipe, self.prompt, self.spans, has_bos=False)
 
     def record_outputs(
         self,
@@ -131,13 +128,14 @@ class ConceptAttentionCollector:
             return
         grids = project_concept_saliency(img_out, txt_out, self._token_groups, spatial_h, spatial_w)
         for idx, grid in enumerate(grids):
-            raw_bytes = downsample_to_64x64_uint8(grid, self.grid)
-            peak = max((max(row) for row in grid), default=0.0)
+            # 与 DAAM 一致：跨层/跨步先累加未归一化浮点值，导出时再统一量化，保留绝对能量对比。
+            flat = downsample_to_grid_float(grid, self.grid)
+            peak = max(flat, default=0.0)
             if peak > self._peaks[idx]:
                 self._peaks[idx] = peak
             acc = self._accum[idx]
-            for pos, byte_val in enumerate(raw_bytes):
-                acc[pos] += byte_val / 255.0
+            for pos, value_at in enumerate(flat):
+                acc[pos] += value_at
 
     def on_step_end(self, _pipe: Any = None, step_index: int = 0, _timestep: Any = None, callback_kwargs: dict[str, Any] | None = None) -> dict[str, Any]:
         if should_record_step(step_index, self.total_steps):
@@ -212,20 +210,21 @@ class ConceptAttentionCollector:
         return None
 
     def export_sidecar(self) -> bytes:
+        total_energy = sum(sum(acc) for acc in self._accum)
         tokens: list[dict[str, Any]] = []
         for idx, span in enumerate(self.spans):
             acc = self._accum[idx]
-            grid_2d = [
-                acc[r * self.grid : (r + 1) * self.grid] for r in range(self.grid)
-            ]
-            map_bytes = downsample_to_64x64_uint8(grid_2d, self.grid)
+            map_bytes = quantize_normalized(acc, self.grid)
+            energy = sum(acc)
             tokens.append(
                 {
                     "text": span["text"],
                     "from": span["from"],
                     "to": span["to"],
-                    "peak": min(1.0, self._peaks[idx]),
+                    "peak": max(0.0, self._peaks[idx]),
                     "map_bytes": map_bytes,
+                    "snr": spatial_snr(acc),
+                    "energyShare": round(energy / total_energy, 4) if total_energy > 0 else 0.0,
                 }
             )
         return serialize_attribution_sidecar(

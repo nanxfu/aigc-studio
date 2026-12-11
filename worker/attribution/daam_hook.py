@@ -21,9 +21,10 @@ from typing import Any
 
 from . import (
     GRID_SIZE,
-    quantize_normalized,
     downsample_to_grid_float,
+    estimate_token_groups,
     extract_prompt_spans,
+    quantize_normalized,
     serialize_attribution_sidecar,
     should_record_step,
 )
@@ -230,14 +231,8 @@ class DaamAttributionCollector:
         self._token_groups: list[tuple[int, int]] = self._estimate_token_groups()
 
     def _estimate_token_groups(self) -> list[tuple[int, int]]:
-        """把提示词片段映射到 CLIP token 索引区间（索引 0 为 BOS）。"""
-        groups: list[tuple[int, int]] = []
-        cursor = 1
-        for span in self.spans:
-            words = max(1, len(span["text"].split()))
-            groups.append((cursor, cursor + words))
-            cursor += words + 1
-        return groups
+        """把提示词片段映射到 CLIP token 索引区间（优先使用真实 tokenizer 偏移）。"""
+        return estimate_token_groups(self.pipe, self.prompt, self.spans, has_bos=True)
 
     def _current_fraction(self) -> float:
         """当前步在**聚合窗口内**的相对位置（0 = 窗口起点，1 = 窗口终点）。
@@ -344,7 +339,7 @@ class DaamAttributionCollector:
         """该桶的峰值；桶内没有任何观测时返回 0.0（表示"这段窗口没采到样"）。"""
         if self._bucket_hits.get(bucket, 0) <= 0:
             return 0.0
-        return min(1.0, self._bucket_peaks[bucket][idx])
+        return max(0.0, self._bucket_peaks[bucket][idx])
 
     def export_sidecar(self) -> bytes:
         total_energy = sum(sum(acc) for acc in self._accum)
@@ -358,7 +353,7 @@ class DaamAttributionCollector:
                     "text": span["text"],
                     "from": span["from"],
                     "to": span["to"],
-                    "peak": min(1.0, self._peaks[idx]),
+                    "peak": max(0.0, self._peaks[idx]),
                     "map_bytes": map_bytes,
                     # SNR 与能量占比都在未量化的浮点累加图上算：uint8 归一化会抹掉
                     # 跨词的幅度差，中位数统计也就失去意义。

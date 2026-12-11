@@ -383,6 +383,7 @@
 
 /* ── 状态点 ─────────────────────────────────────────────────── */
 .ofs-dot {
+  position: relative;
   display: inline-block;
   width: 7px;
   height: 7px;
@@ -391,27 +392,50 @@
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--ofs-idle) 22%, transparent);
 }
 
+.ofs-dot::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  opacity: 0;
+  transform: scale(0.72);
+  pointer-events: none;
+}
+
 .ofs-dot.is-ok { background: var(--ofs-ok); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ofs-ok) 20%, transparent); }
 .ofs-dot.is-warn { background: var(--ofs-warn); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ofs-warn) 22%, transparent); }
 .ofs-dot.is-error { background: var(--ofs-error); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ofs-error) 20%, transparent); }
 .ofs-dot.is-idle { background: var(--ofs-idle); }
-.ofs-dot.is-live { animation: ofs-pulse 2.4s ease-out infinite; }
 
 .ofs-dot.is-pending {
   background: var(--ofs-ink-3);
   box-shadow: none;
 }
 
-.ofs-dot.is-pending.is-live { animation: ofs-pending-pulse 2.4s ease-out infinite; }
+.ofs-dot.is-pending.is-live::after {
+  background: color-mix(in oklab, var(--ofs-ink-3) 30%, transparent);
+  animation: ofs-dot-breathe 2.4s ease-out infinite;
+}
+
+/* 橙色只表达需要留意的状态，正常工作使用中性灰。 */
+.ofs-dot.is-warn.is-live::after {
+  background: color-mix(in oklab, var(--ofs-warn) 34%, transparent);
+  animation: ofs-dot-ripple 2.2s ease-out infinite;
+}
+
+@keyframes ofs-dot-ripple {
+  0% { opacity: .34; transform: scale(0.72); }
+  70%, 100% { opacity: 0; transform: scale(1.55); }
+}
+
+@keyframes ofs-dot-breathe {
+  0%, 100% { opacity: .22; transform: scale(0.8); }
+  50% { opacity: .5; transform: scale(1.25); }
+}
 
 @keyframes ofs-pending-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: .5; }
-}
-
-/* 橙色只表达需要留意的状态，正常工作使用中性灰。 */
-.ofs-dot.is-warn.is-live {
-  animation: ofs-warn-pulse 2.2s ease-out infinite;
 }
 
 @keyframes ofs-warn-pulse {
@@ -421,12 +445,6 @@
 }
 
 /* ── 动效 ───────────────────────────────────────────────────── */
-@keyframes ofs-pulse {
-  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--ofs-ok) 34%, transparent); }
-  70% { box-shadow: 0 0 0 6px color-mix(in oklab, var(--ofs-ok) 0%, transparent); }
-  100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--ofs-ok) 0%, transparent); }
-}
-
 @keyframes ofs-shimmer {
   0% { background-position: -220% 0; }
   100% { background-position: 220% 0; }

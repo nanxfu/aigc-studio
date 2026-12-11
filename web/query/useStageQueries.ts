@@ -11,6 +11,8 @@ export interface EvaluatePromptInput {
   prompt: string
   family?: string
   presetId?: string
+  force?: boolean
+  signal?: AbortSignal
 }
 
 export interface EvaluatePromptResult {
@@ -18,6 +20,7 @@ export interface EvaluatePromptResult {
   annotations: Record<string, unknown>[]
   clauses: Record<string, unknown>[]
   mode: string
+  reason?: string
 }
 
 function objectOf(value: unknown): Record<string, unknown> | null {
@@ -30,17 +33,18 @@ function objectOf(value: unknown): Record<string, unknown> | null {
  * 提示词归因复核（GET outputAttribution + POST outputEvaluate）。
  *
  * 一次点击要并发两个请求，并且结果只对「当时那张图」有效——这是典型的命令式动作，
- * 不是可缓存的服务端状态，所以走 mutation。竞态由调用方的图片路径守卫处理：
- * 结果回来时图片已经切走就丢弃，不再靠序号计数器。
+ * 不是可缓存的服务端状态，所以走 mutation。取消由调用方的 `AbortSignal` 直达 fetch，
+ * 结果回来时再用图片路径守卫丢弃已切走的响应。
  */
 export function useEvaluatePromptAttributionMutation() {
   return useMutation<EvaluatePromptResult, ApiError, EvaluatePromptInput>({
     scope: { id: 'studio:attribution' },
-    mutationFn: async ({ path, prompt, family, presetId }) => {
+    mutationFn: async ({ path, prompt, family, presetId, force, signal }) => {
       const [attrResult, evalResult] = await Promise.all([
-        fetchOutputAttribution(path),
-        evaluateOutputPrompt({ path, prompt, family, presetId }),
+        fetchOutputAttribution(path, signal),
+        evaluateOutputPrompt({ path, prompt, family, presetId, force, signal }),
       ])
+      if (signal?.aborted) throw new DOMException('attribution aborted', 'AbortError')
       if (!evalResult.ok) {
         throw new ApiError(evalResult.status, evalResult.code, evalResult.message)
       }
@@ -57,6 +61,7 @@ export function useEvaluatePromptAttributionMutation() {
           : [],
         clauses: Array.isArray(evalData?.clauses) ? (evalData.clauses as Record<string, unknown>[]) : [],
         mode: evalResult.ok ? String(evalData?.mode ?? 'unconfigured') : 'unconfigured',
+        reason: evalResult.ok && typeof evalData?.reason === 'string' ? evalData.reason : '',
       }
     },
   })

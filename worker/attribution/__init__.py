@@ -149,6 +149,87 @@ def extract_prompt_spans(prompt: str) -> list[dict[str, Any]]:
     return spans
 
 
+def _word_count_token_groups(
+    spans: list[dict[str, Any]], *, has_bos: bool = True
+) -> list[tuple[int, int]]:
+    groups: list[tuple[int, int]] = []
+    cursor = 1 if has_bos else 0
+    for span in spans:
+        words = max(1, len(str(span.get("text", "")).split()))
+        groups.append((cursor, cursor + words))
+        cursor += words + 1
+    return groups
+
+
+def estimate_token_groups(
+    pipe: Any,
+    prompt: str,
+    spans: list[dict[str, Any]],
+    *,
+    has_bos: bool = True,
+) -> list[tuple[int, int]]:
+    """把提示词字符区间映射到文本编码器 token 索引区间；无真实 tokenizer 时按词数回退。"""
+    if not spans:
+        return []
+    tokenizer = (
+        (getattr(pipe, "tokenizer", None) or getattr(pipe, "tokenizer_2", None))
+        if pipe is not None
+        else None
+    )
+    if callable(tokenizer):
+        try:
+            encoded = tokenizer(prompt, return_offsets_mapping=True, truncation=True)
+            offsets = encoded.get("offset_mapping") if hasattr(encoded, "get") else None
+            if isinstance(offsets, list) and offsets:
+                if isinstance(offsets[0], list) and offsets[0] and isinstance(offsets[0][0], (list, tuple)):
+                    offsets = offsets[0]
+                groups: list[tuple[int, int]] = []
+                for span in spans:
+                    seg_from = int(span.get("from", 0))
+                    seg_to = int(span.get("to", 0))
+                    matched = [
+                        idx
+                        for idx, pair in enumerate(offsets)
+                        if isinstance(pair, (list, tuple))
+                        and len(pair) >= 2
+                        and int(pair[1]) > int(pair[0])
+                        and int(pair[0]) < seg_to
+                        and int(pair[1]) > seg_from
+                    ]
+                    if matched:
+                        groups.append((matched[0], matched[-1] + 1))
+                    else:
+                        prev_end = groups[-1][1] if groups else (1 if has_bos else 0)
+                        groups.append((prev_end, prev_end + 1))
+                return groups
+        except Exception:
+            pass
+        try:
+            with_special = tokenizer(prompt, add_special_tokens=True)
+            without_special = tokenizer(prompt, add_special_tokens=False)
+            ids_with = with_special.get("input_ids") if hasattr(with_special, "get") else None
+            ids_without = without_special.get("input_ids") if hasattr(without_special, "get") else None
+            if isinstance(ids_with, list) and isinstance(ids_without, list) and ids_with:
+                bos = 1 if (not ids_without or ids_with[0] != ids_without[0]) else 0
+            else:
+                bos = 1 if has_bos else 0
+            groups = []
+            for span in spans:
+                seg_from = int(span.get("from", 0))
+                seg_to = int(span.get("to", 0))
+                pre = tokenizer(prompt[:seg_from], add_special_tokens=False)
+                cur = tokenizer(prompt[:seg_to], add_special_tokens=False)
+                pre_ids = pre.get("input_ids") if hasattr(pre, "get") else []
+                cur_ids = cur.get("input_ids") if hasattr(cur, "get") else []
+                start = bos + (len(pre_ids) if isinstance(pre_ids, list) else 0)
+                end = max(start + 1, bos + (len(cur_ids) if isinstance(cur_ids, list) else 0))
+                groups.append((start, end))
+            return groups
+        except Exception:
+            pass
+    return _word_count_token_groups(spans, has_bos=has_bos)
+
+
 def _finite_round(value: Any, digits: int) -> float:
     """把可选统计量归一成有限的 JSON 数值：非数字或 NaN/Inf 一律记 0.0。
 

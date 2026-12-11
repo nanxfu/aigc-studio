@@ -496,7 +496,7 @@ export function TopBar(props) {
               aria-controls="ofs-compute-popover"
               aria-label={computeStatusLabel}
             >
-              <i className={`ofs-dot is-${cloudBillingDesynced ? 'error' : computeTone}${computeTone === 'ok' || computeTone === 'pending' ? ' is-live' : ''}`} aria-hidden="true" />
+              <i className={`ofs-dot is-${cloudBillingDesynced ? 'error' : computeTone}${computeTone === 'pending' || computeTone === 'warn' ? ' is-live' : ''}`} aria-hidden="true" />
               {borrowedWorkshopSession || hasProviderBadge ? (
                 <ProviderIcon id={sessionViewProviderId} size={13} className="ofs-compute-provider" />
               ) : null}

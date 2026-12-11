@@ -85,8 +85,8 @@
   transform: translateY(0) scale(0.992);
 }
 
-/* 放大热区：铺满整张相纸，但垫在归因叠层下面。
-   归因检视时它是 pointer-events: none，由叠层接管点击。 */
+/* 放大热区：铺满整张相纸，位于归因热力叠层之下；归因叠层始终 pointer-events: none，
+   确保检视态下左键点击仍正常触发放大，仅 Alt+点击反查像素对应词。 */
 .ofs-print-open {
   appearance: none;
   position: absolute;
@@ -97,6 +97,10 @@
   border-radius: 3px;
   background: transparent;
   cursor: zoom-in;
+}
+
+.ofs-print-open.is-alt-pick {
+  cursor: crosshair;
 }
 
 .ofs-print:not(.is-developing):not(.is-preview-complete):not([data-no-swap="true"]):not([data-image-ready="true"]):not(.ofs-print--video) {
@@ -846,6 +850,20 @@
   color: var(--ofs-accent);
   background: var(--ofs-accent-soft);
   border-color: var(--ofs-accent-soft-border);
+}
+
+.ofs-glass-btn.is-busy {
+  color: var(--ofs-accent);
+  background: var(--ofs-accent-soft);
+  border-color: var(--ofs-accent-soft-border);
+}
+
+.ofs-glass-btn.is-busy .ofs-icon {
+  animation: ofs-spin 1.4s linear infinite;
+}
+
+.ofs-glass-btn.is-cancel {
+  color: var(--ofs-warn);
 }
 
 .ofs-glass-btn[data-copied="true"] {
@@ -2378,55 +2396,24 @@
   inset: -12%;
   z-index: 0;
   pointer-events: none;
-}
-
-.ofs-draft-backdrop span {
-  position: absolute;
-  display: block;
-  border-radius: 50%;
-  filter: blur(46px);
-  opacity: 0.5;
-  background: color-mix(in oklab, var(--ofs-ink) 16%, transparent);
-  animation: ofs-draft-drift 18s ease-in-out infinite alternate;
-}
-
-.ofs-draft-backdrop span:nth-child(1) {
-  top: 8%;
-  left: 12%;
-  width: 46%;
-  height: 42%;
-}
-
-.ofs-draft-backdrop span:nth-child(2) {
-  right: 6%;
-  bottom: 10%;
-  width: 42%;
-  height: 46%;
-  animation-delay: -6s;
-  animation-duration: 22s;
-  background: color-mix(in oklab, var(--ofs-ink) 11%, transparent);
-}
-
-.ofs-draft-backdrop span:nth-child(3) {
-  top: 34%;
-  left: 42%;
-  width: 34%;
-  height: 32%;
-  animation-delay: -12s;
-  animation-duration: 26s;
-  background: color-mix(in oklab, var(--ofs-ink) 8%, transparent);
-}
-
-@keyframes ofs-draft-drift {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  50% {
-    transform: translate3d(3%, -2.5%, 0) scale(1.06);
-  }
-  100% {
-    transform: translate3d(-2.5%, 3%, 0) scale(0.97);
-  }
+  /* 三团柔光用静态径向渐变叠出来：形状和层次与模糊光斑一致，
+     但不再让核显每帧重新做 46px 高斯模糊与合成。 */
+  background:
+    radial-gradient(
+      46% 42% at 35% 27%,
+      color-mix(in oklab, var(--ofs-ink) 14%, transparent) 0%,
+      transparent 72%
+    ),
+    radial-gradient(
+      42% 46% at 76% 78%,
+      color-mix(in oklab, var(--ofs-ink) 10%, transparent) 0%,
+      transparent 72%
+    ),
+    radial-gradient(
+      34% 32% at 58% 50%,
+      color-mix(in oklab, var(--ofs-ink) 8%, transparent) 0%,
+      transparent 72%
+    );
 }
 
 /* 取景框：虚线纸边 + 透明底，和空舞台的实心相纸区分开。 */
@@ -4512,14 +4499,208 @@
 }
 
 .ofs-attribution-overlay.is-inspect {
-  pointer-events: auto;
-  cursor: crosshair;
+  pointer-events: none;
+}
+
+.ofs-attribution-hud {
+  appearance: none;
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 20px);
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--ofs-window-border);
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ofs-card-solid) 84%, transparent);
+  box-shadow: var(--ofs-shadow-card);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--ofs-ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ofs-attribution-hud:hover {
+  border-color: color-mix(in oklab, var(--ofs-warn) 48%, var(--ofs-window-border));
+  background: color-mix(in oklab, var(--ofs-card-solid) 94%, transparent);
+  transform: translateY(-1px);
+}
+
+.ofs-attribution-hud:active {
+  transform: scale(0.97);
+}
+
+.ofs-attribution-hud:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--ofs-card-solid), 0 0 0 4px rgb(20 20 22 / 45%);
+}
+
+.ofs-attribution-hud-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 999px;
+  background: var(--ofs-warn);
+}
+
+.ofs-attribution-hud-text {
+  min-width: 0;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ofs-attribution-hud-score {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--ofs-ink-2);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ofs-attribution-overlay {
+  .ofs-attribution-overlay,
+  .ofs-attribution-hud,
+  .ofs-attribution-chip,
+  .ofs-attribution-strip-refresh {
     transition: none;
   }
+}
+
+.ofs-attribution-strip {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 10px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(760px, calc(100% - 24px));
+  margin: 0 auto;
+  padding: 5px 7px;
+  border: 1px solid var(--ofs-window-border);
+  border-radius: 14px;
+  background: color-mix(in oklab, var(--ofs-card-solid) 86%, transparent);
+  box-shadow: var(--ofs-shadow-card);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.ofs-attribution-strip-list {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.ofs-attribution-strip-list::-webkit-scrollbar {
+  display: none;
+}
+
+.ofs-attribution-chip {
+  appearance: none;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ofs-ink) 6%, transparent);
+  color: var(--ofs-ink);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.ofs-attribution-chip:hover {
+  background: color-mix(in oklab, var(--ofs-ink) 11%, transparent);
+}
+
+.ofs-attribution-chip.is-active {
+  border-color: color-mix(in oklab, var(--ofs-warn) 45%, var(--ofs-window-border));
+  background: color-mix(in oklab, var(--ofs-warn) 12%, var(--ofs-card-solid));
+}
+
+.ofs-attribution-chip.is-locked {
+  border-color: var(--ofs-warn);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--ofs-warn) 40%, transparent);
+}
+
+.ofs-attribution-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ofs-ink-4);
+}
+
+.ofs-attribution-chip.is-hit .ofs-attribution-chip-dot {
+  background: var(--ofs-ok, #3aa76d);
+}
+
+.ofs-attribution-chip.is-partial .ofs-attribution-chip-dot {
+  background: #e5a93b;
+}
+
+.ofs-attribution-chip.is-miss .ofs-attribution-chip-dot {
+  background: var(--ofs-warn);
+}
+
+.ofs-attribution-chip.is-unknown {
+  opacity: 0.62;
+}
+
+.ofs-attribution-chip-text {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ofs-attribution-chip-score {
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--ofs-ink-2);
+}
+
+.ofs-attribution-strip-refresh {
+  appearance: none;
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--ofs-window-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ofs-ink-2);
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.ofs-attribution-strip-refresh:hover {
+  color: var(--ofs-accent);
+  border-color: var(--ofs-accent-soft-border);
 }
 
 /* ── Phase 2.1 导入图快捷工作流入口 ──────────────────────────────── */

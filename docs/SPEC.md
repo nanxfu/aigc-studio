@@ -336,7 +336,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | GET | `/api/tags/affinity?presetId=` | L3 模型词表雷达：读取随包分发的 `tag-affinity.json`（强响应分 + 弱响应词） |
 | POST | `/api/tags/semantic` | L2-A 语义检索：按自然语言描述召回标签（纯本地向量，不依赖外部服务） |
 | GET | `/api/outputs/attribution` | 读取成图白盒/黑盒热力图 sidecar（`<stem>.attr.json.gz`，64×64 uint8） |
-| POST | `/api/outputs/evaluate` | 成图后提示词生效度复盘与交叉根因诊断（返回漏画从句 `annotations` 回流编辑器） |
+| POST | `/api/outputs/evaluate` | 成图后提示词生效度复盘与交叉根因诊断（支持客户端断线/取消 `AbortSignal` 透传；本机 `sd-server` 默认单探针步 × 最多 4 段删词，返回漏画从句 `annotations` 回流编辑器） |
 | GET | `/api/inspirations` | 代理拉取公开生图 / 视频灵感作品流与提示词元数据（按 `type=image\|video` 隔离缓存 + SFW 过滤；上游不可达回 `502 inspirations_upstream_failed`） |
 | GET | `/api/poses/catalog` | 代理并缓存姿势库中文索引（按姿势组聚合，默认 SFW 过滤；上游不可达回 `502 poses_upstream_failed`） |
 | GET | `/api/poses/asset` | 按姿势 ID 按需拉取并缓存素体白模缩略图（`thumb`）或高清深度图（`depth`）；上游不可达回 `502 poses_upstream_failed` |

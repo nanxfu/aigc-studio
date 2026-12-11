@@ -47,8 +47,8 @@ import { ToolSubmitBar } from './stage/ToolSubmitBar.jsx'
 import { Mesh3DStage } from './stage/Mesh3DStage.jsx'
 import { Mesh3DViewer } from './stage/Mesh3DViewer.jsx'
 import { useEvaluatePromptAttributionMutation } from '../query/useStageQueries.ts'
-import { useAttributionStore } from './editor/attributionStore.ts'
-import { AttributionOverlay } from './stage/AttributionOverlay.jsx'
+import { pickDefaultTokenIndex, useAttributionStore } from './editor/attributionStore.ts'
+import { AttributionOverlay, decodeAttributionTokens, topTokensAtPoint } from './stage/AttributionOverlay.jsx'
 import { ShotStrip } from './stage/ShotStrip.tsx'
 import { VideoDraftStage } from './stage/VideoDraftStage.jsx'
 import { VideoWaitingMonitor } from './stage/VideoWaitingMonitor.jsx'
@@ -380,37 +380,134 @@ export function Stage(props) {
   const developingImageRef = React.useRef({ key: '', value: false })
 
   const attributionImagePath = useAttributionStore((s) => s.imagePath)
+  const attributionSourcePrompt = useAttributionStore((s) => s.sourcePrompt)
   const attributionData = useAttributionStore((s) => s.attribution)
+  const attributionClauses = useAttributionStore((s) => s.clauses)
   const inspectAttribution = useAttributionStore((s) => s.inspectMode)
   const evaluatingAttribution = useAttributionStore((s) => s.evaluating)
   const activeAttrTokenIndex = useAttributionStore((s) => s.activeTokenIndex)
+  const lockedAttrTokenIndex = useAttributionStore((s) => s.lockedTokenIndex)
   const setAttributionResult = useAttributionStore((s) => s.setInspectResult)
   const setInspectAttribution = useAttributionStore((s) => s.setInspectMode)
   const setEvaluatingAttribution = useAttributionStore((s) => s.setEvaluating)
+  const setActiveAttrTokenIndex = useAttributionStore((s) => s.setActiveTokenIndex)
+  const setLockedAttrTokenIndex = useAttributionStore((s) => s.setLockedTokenIndex)
   const pickAttributionSpan = useAttributionStore((s) => s.pickSpan)
   const resetAttribution = useAttributionStore((s) => s.reset)
-
+  const attrGrid = Number(attributionData?.grid) || 64
+  const decodedAttrTokens = React.useMemo(
+    () => decodeAttributionTokens(attributionData),
+    [attributionData],
+  )
+  const defaultAttrTokenIndex = React.useMemo(
+    () => pickDefaultTokenIndex(attributionData?.tokens),
+    [attributionData],
+  )
+  const activeAttrTokenIndexRef = React.useRef(activeAttrTokenIndex)
+  activeAttrTokenIndexRef.current = activeAttrTokenIndex
+  const lockedAttrTokenIndexRef = React.useRef(lockedAttrTokenIndex)
+  lockedAttrTokenIndexRef.current = lockedAttrTokenIndex
+  const attrHoverRafRef = React.useRef(null)
+  const attrHoverPointRef = React.useRef(null)
+  const attrHoveringRef = React.useRef(false)
+  const attrPreHoverIndexRef = React.useRef(-1)
   const currentImageRelPath = image && typeof image.path === 'string' ? image.path : ''
   const currentImageRelPathRef = React.useRef(currentImageRelPath)
   currentImageRelPathRef.current = currentImageRelPath
-  const attributionMutation = useEvaluatePromptAttributionMutation()
+  const [attrAltPressed, setAttrAltPressed] = React.useState(false)
 
   React.useEffect(() => {
-    if (attributionImagePath && attributionImagePath !== currentImageRelPath) {
-      resetAttribution()
-    } else if (evaluatingAttribution) {
+    if (!inspectAttribution || attributionImagePath !== currentImageRelPath) {
+      setAttrAltPressed(false)
+      return undefined
+    }
+    const onKeyDown = (event) => {
+      if (event.key === 'Alt') setAttrAltPressed(true)
+    }
+    const onKeyUp = (event) => {
+      if (event.key === 'Alt') setAttrAltPressed(false)
+    }
+    const onBlur = () => setAttrAltPressed(false)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [inspectAttribution, attributionImagePath, currentImageRelPath])
+  const attributionMutation = useEvaluatePromptAttributionMutation()
+  const attributionRequestRef = React.useRef(null)
+  const attributionPathRef = React.useRef(currentImageRelPath)
+
+  React.useEffect(() => {
+    // 归因请求的存活期跟图片绑定：切图立刻中止在途请求。正在归因这件事本身
+    // 不能成为本 effect 的依赖，否则点击后的下一次渲染会把自己重新解锁。
+    const imageChanged = attributionPathRef.current !== currentImageRelPath
+    attributionPathRef.current = currentImageRelPath
+    if (imageChanged) {
+      attributionRequestRef.current?.abort()
+      attributionRequestRef.current = null
       setEvaluatingAttribution(false)
     }
-  }, [attributionImagePath, currentImageRelPath, evaluatingAttribution, resetAttribution, setEvaluatingAttribution])
+    if (attributionImagePath && attributionImagePath !== currentImageRelPath) {
+      resetAttribution()
+    }
+  }, [attributionImagePath, currentImageRelPath, resetAttribution, setEvaluatingAttribution])
 
-  async function togglePromptAttribution() {
+  React.useEffect(() => {
+    if (!inspectAttribution || attributionImagePath !== currentImageRelPath) {
+      if (attrHoverRafRef.current != null) {
+        window.cancelAnimationFrame(attrHoverRafRef.current)
+        attrHoverRafRef.current = null
+      }
+      attrHoverPointRef.current = null
+      attrHoveringRef.current = false
+      attrPreHoverIndexRef.current = -1
+    }
+  }, [inspectAttribution, attributionImagePath, currentImageRelPath])
+
+  React.useEffect(
+    () => () => {
+      attributionRequestRef.current?.abort()
+      attributionRequestRef.current = null
+      setEvaluatingAttribution(false)
+      if (attrHoverRafRef.current != null) {
+        window.cancelAnimationFrame(attrHoverRafRef.current)
+        attrHoverRafRef.current = null
+      }
+    },
+    [setEvaluatingAttribution],
+  )
+
+  function cancelPromptAttribution() {
+    const pending = attributionRequestRef.current
+    if (!pending) return
+    pending.abort()
+    attributionRequestRef.current = null
+    setEvaluatingAttribution(false)
+  }
+
+  async function togglePromptAttribution(force = false) {
     if (!currentImageRelPath || evaluatingAttribution) return
-    if (inspectAttribution && attributionImagePath === currentImageRelPath) {
+    const reqPath = currentImageRelPath
+    const reqPrompt = prompt
+    const hasCachedForImage =
+      attributionImagePath === reqPath
+      && attributionSourcePrompt === reqPrompt
+      && (Boolean(attributionData) || attributionClauses.length > 0)
+    if (!force && hasCachedForImage) {
+      setInspectAttribution(!inspectAttribution)
+      return
+    }
+    if (!force && inspectAttribution && attributionImagePath === reqPath) {
       setInspectAttribution(false)
       return
     }
-    const reqPath = currentImageRelPath
-    const reqPrompt = prompt
+    const controller = new AbortController()
+    attributionRequestRef.current?.abort()
+    attributionRequestRef.current = controller
     setEvaluatingAttribution(true)
     try {
       const result = await attributionMutation.mutateAsync({
@@ -418,11 +515,19 @@ export function Stage(props) {
         prompt: reqPrompt,
         family: typeof params?.family === 'string' ? params.family : '',
         presetId: typeof params?.presetId === 'string' ? params.presetId : '',
+        force: force === true,
+        signal: controller.signal,
       })
-      // 结果只对「发起时那张图」有效：图片已切走就整条丢弃（mutation 不负责取消）。
-      if (currentImageRelPathRef.current !== reqPath) return
+      // 结果只对「发起时那张图」有效：图片已切走或请求已取消就整条丢弃。
+      if (controller.signal.aborted || currentImageRelPathRef.current !== reqPath) return
       if (!result.sidecar && result.annotations.length === 0 && result.mode === 'unconfigured') {
-        ui?.showToast?.(t('studio.attribution.unavailable'))
+        ui?.showToast?.(
+          t(
+            result.reason === 'local_gpu_offline'
+              ? 'studio.attribution.localGpuOffline'
+              : 'studio.attribution.unavailable',
+          ),
+        )
         return
       }
       const hasCausalHeatmap = result.clauses.some(
@@ -441,11 +546,15 @@ export function Stage(props) {
         formatText(t('studio.attribution.evaluated'), { missed: result.annotations.length }),
       )
     } catch (error) {
+      if (controller.signal.aborted) return
       if (currentImageRelPathRef.current !== reqPath) return
       const normalized = error instanceof Error ? error.message : ''
       ui?.fail?.('attribution_failed', normalized)
     } finally {
-      setEvaluatingAttribution(false)
+      if (attributionRequestRef.current === controller) {
+        attributionRequestRef.current = null
+        setEvaluatingAttribution(false)
+      }
     }
   }
 
@@ -1275,11 +1384,7 @@ export function Stage(props) {
           </div>
         ) : (
         <div className="ofs-figure ofs-figure--draft">
-          <div className="ofs-draft-backdrop" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </div>
+          <div className="ofs-draft-backdrop" aria-hidden="true" />
           <div
             className={`ofs-frame ofs-frame--draft${isVideoDraft ? ' ofs-frame--video' : ''}`}
             data-exposing={stageJob || draftCard.pending ? 'true' : undefined}
@@ -1660,6 +1765,72 @@ export function Stage(props) {
                 className={arrivedPreview ? 'ofs-print is-preview-complete' : developing ? 'ofs-print is-developing' : 'ofs-print'}
                 data-no-swap={suppressSwap ? 'true' : undefined}
                 style={{ '--ofs-print-r': String(printRatio) }}
+                onPointerEnter={
+                  inspectAttribution
+                  && attributionImagePath === currentImageRelPath
+                  && decodedAttrTokens.length > 0
+                    ? () => {
+                        if (lockedAttrTokenIndexRef.current >= 0) return
+                        attrHoveringRef.current = true
+                        attrPreHoverIndexRef.current = activeAttrTokenIndexRef.current
+                      }
+                    : undefined
+                }
+                onPointerMove={
+                  inspectAttribution
+                  && attributionImagePath === currentImageRelPath
+                  && decodedAttrTokens.length > 0
+                    ? (event) => {
+                        if (lockedAttrTokenIndexRef.current >= 0) return
+                        if (event.target instanceof Element && event.target.closest('.ofs-attribution-hud')) {
+                          return
+                        }
+                        if (!attrHoveringRef.current) {
+                          attrHoveringRef.current = true
+                          attrPreHoverIndexRef.current = activeAttrTokenIndexRef.current
+                        }
+                        const rectEl = printImageRef.current || event.currentTarget
+                        const rect = rectEl.getBoundingClientRect()
+                        if (!rect.width || !rect.height) return
+                        const nx = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+                        const ny = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
+                        attrHoverPointRef.current = { nx, ny }
+                        if (attrHoverRafRef.current != null) return
+                        attrHoverRafRef.current = window.requestAnimationFrame(() => {
+                          attrHoverRafRef.current = null
+                          if (lockedAttrTokenIndexRef.current >= 0) return
+                          const pt = attrHoverPointRef.current
+                          if (!pt) return
+                          const hits = topTokensAtPoint(decodedAttrTokens, pt.nx, pt.ny, attrGrid, 1, 0.22)
+                          if (hits.length > 0 && hits[0].index !== activeAttrTokenIndexRef.current) {
+                            setActiveAttrTokenIndex(hits[0].index)
+                          }
+                        })
+                      }
+                    : undefined
+                }
+                onPointerLeave={
+                  inspectAttribution
+                  && attributionImagePath === currentImageRelPath
+                  && decodedAttrTokens.length > 0
+                    ? () => {
+                        if (attrHoverRafRef.current != null) {
+                          window.cancelAnimationFrame(attrHoverRafRef.current)
+                          attrHoverRafRef.current = null
+                        }
+                        attrHoverPointRef.current = null
+                        if (!attrHoveringRef.current) return
+                        attrHoveringRef.current = false
+                        if (lockedAttrTokenIndexRef.current >= 0) return
+                        const fallback = attrPreHoverIndexRef.current >= 0
+                          ? attrPreHoverIndexRef.current
+                          : defaultAttrTokenIndex
+                        if (fallback >= 0 && fallback !== activeAttrTokenIndexRef.current) {
+                          setActiveAttrTokenIndex(fallback)
+                        }
+                      }
+                    : undefined
+                }
               >
                 {arrivedPreview ? <img src={arrivedPreview.url} alt="" aria-hidden="true" className="ofs-completion-preview" draggable={false} /> : null}
                 <img ref={printImageRef} src={image.url} alt={prompt || image.file || t('studio.image.alt')} className="ofs-image" draggable={false}
@@ -1680,8 +1851,35 @@ export function Stage(props) {
                   }} />
                 <button
                   type="button"
-                  className="ofs-print-open"
-                  onClick={openZoom}
+                  className={`ofs-print-open${attrAltPressed ? ' is-alt-pick' : ''}`}
+                  onClick={(event) => {
+                    if (
+                      event.altKey
+                      && attributionImagePath === currentImageRelPath
+                      && decodedAttrTokens.length > 0
+                    ) {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      const rectEl = printImageRef.current || event.currentTarget
+                      const rect = rectEl.getBoundingClientRect()
+                      if (!rect.width || !rect.height) return
+                      const nx = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
+                      const ny = Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height))
+                      let hits = topTokensAtPoint(decodedAttrTokens, nx, ny, attrGrid, 1, 0.22)
+                      if (hits.length === 0) {
+                        hits = topTokensAtPoint(decodedAttrTokens, nx, ny, attrGrid, 1, 0.05)
+                      }
+                      if (hits.length > 0) {
+                        const hit = hits[0]
+                        attrPreHoverIndexRef.current = hit.index
+                        setLockedAttrTokenIndex(-1)
+                        setActiveAttrTokenIndex(hit.index)
+                        pickAttributionSpan({ from: hit.token.from, to: hit.token.to })
+                      }
+                      return
+                    }
+                    openZoom()
+                  }}
                   title={t('studio.stage.zoom')}
                   aria-label={t('studio.stage.zoom')}
                 />
@@ -1690,27 +1888,165 @@ export function Stage(props) {
                     attribution={attributionData}
                     activeTokenIndex={activeAttrTokenIndex}
                     inspectMode={inspectAttribution}
-                    onPickTokens={(hits) => {
-                      const top = hits[0]?.token
-                      if (top) pickAttributionSpan({ from: top.from, to: top.to })
-                    }}
                   />
+                ) : null}
+                {inspectAttribution
+                && attributionImagePath === currentImageRelPath
+                && activeAttrTokenIndex >= 0
+                && Array.isArray(attributionData?.tokens)
+                && attributionData.tokens[activeAttrTokenIndex] ? (
+                  (() => {
+                    const activeToken = attributionData.tokens[activeAttrTokenIndex]
+                    const scoreText = Number.isFinite(activeToken.peak)
+                      ? activeToken.peak.toFixed(2)
+                      : '0.00'
+                    return (
+                      <button
+                        type="button"
+                        className="ofs-attribution-hud"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          pickAttributionSpan({ from: activeToken.from, to: activeToken.to })
+                        }}
+                        title={t('studio.attribution.hudHint')}
+                        aria-label={formatText(t('studio.attribution.hudLabel'), {
+                          token: activeToken.text,
+                          score: scoreText,
+                        })}
+                      >
+                        <span className="ofs-attribution-hud-dot" aria-hidden="true" />
+                        <span className="ofs-attribution-hud-text">{activeToken.text}</span>
+                        <span className="ofs-attribution-hud-score">{scoreText}</span>
+                      </button>
+                    )
+                  })()
                 ) : null}
               </div>
             )}
+
+            {inspectAttribution
+            && attributionImagePath === currentImageRelPath
+            && (attributionClauses.length > 0 || decodedAttrTokens.length > 0) ? (
+              <div
+                className="ofs-attribution-strip"
+                role="toolbar"
+                aria-label={t('studio.attribution.inspect')}
+              >
+                <div className="ofs-attribution-strip-list">
+                  {(attributionClauses.length > 0
+                    ? attributionClauses.map((clause, idx) => {
+                        const tokenIdx = decodedAttrTokens.findIndex(
+                          (tok) => tok.from <= clause.to && tok.to >= clause.from,
+                        )
+                        const scoreVal =
+                          typeof clause.score === 'number' && Number.isFinite(clause.score)
+                            ? clause.score
+                            : null
+                        const status = clause.visualStatus || 'unknown'
+                        return {
+                          key: `${clause.from}-${clause.to}-${idx}`,
+                          text: clause.text,
+                          from: clause.from,
+                          to: clause.to,
+                          tokenIdx,
+                          status,
+                          scoreText: scoreVal !== null ? scoreVal.toFixed(2) : '—',
+                          detail: clause.detail || clause.text,
+                        }
+                      })
+                    : decodedAttrTokens.map((tok, idx) => {
+                        const scoreVal =
+                          typeof tok.peak === 'number' && Number.isFinite(tok.peak)
+                            ? tok.peak
+                            : null
+                        const status =
+                          scoreVal === null
+                            ? 'unknown'
+                            : scoreVal >= 0.72
+                              ? 'hit'
+                              : scoreVal >= 0.45
+                                ? 'partial'
+                                : 'miss'
+                        return {
+                          key: `${tok.from}-${tok.to}-${idx}`,
+                          text: tok.text,
+                          from: tok.from,
+                          to: tok.to,
+                          tokenIdx: idx,
+                          status,
+                          scoreText: scoreVal !== null ? scoreVal.toFixed(2) : '—',
+                          detail: tok.text,
+                        }
+                      })
+                  ).map((chip) => {
+                    const isActive = chip.tokenIdx >= 0 && chip.tokenIdx === activeAttrTokenIndex
+                    const isLocked = chip.tokenIdx >= 0 && chip.tokenIdx === lockedAttrTokenIndex
+                    return (
+                      <button
+                        key={chip.key}
+                        type="button"
+                        className={`ofs-attribution-chip is-${chip.status}${isActive ? ' is-active' : ''}${isLocked ? ' is-locked' : ''}`}
+                        title={chip.detail}
+                        aria-pressed={isLocked}
+                        onClick={() => {
+                          if (chip.tokenIdx >= 0) {
+                            setLockedAttrTokenIndex(isLocked ? -1 : chip.tokenIdx)
+                          }
+                          pickAttributionSpan({ from: chip.from, to: chip.to })
+                        }}
+                      >
+                        <span className="ofs-attribution-chip-dot" aria-hidden="true" />
+                        <span className="ofs-attribution-chip-text">{chip.text}</span>
+                        <span className="ofs-attribution-chip-score">{chip.scoreText}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+                <button
+                  type="button"
+                  className="ofs-attribution-strip-refresh"
+                  onClick={() => void togglePromptAttribution(true)}
+                  disabled={evaluatingAttribution}
+                  title={t('studio.attribution.rerun')}
+                  aria-label={t('studio.attribution.rerun')}
+                >
+                  <Icon name="reroll" size={13} />
+                </button>
+              </div>
+            ) : null}
 
             <div className="ofs-figure-tools">
               {!isMesh3d && !isVideo && currentImageRelPath ? (
                 <button
                   type="button"
-                  className={inspectAttribution ? 'ofs-glass-btn is-on' : 'ofs-glass-btn'}
+                  className={`ofs-glass-btn${inspectAttribution ? ' is-on' : ''}${evaluatingAttribution ? ' is-busy' : ''}`}
                   onClick={() => void togglePromptAttribution()}
                   disabled={evaluatingAttribution}
-                  title={t('studio.attribution.inspect')}
-                  aria-label={t('studio.attribution.inspect')}
+                  title={
+                    evaluatingAttribution
+                      ? t('studio.attribution.evaluating')
+                      : t('studio.attribution.inspect')
+                  }
+                  aria-label={
+                    evaluatingAttribution
+                      ? t('studio.attribution.evaluating')
+                      : t('studio.attribution.inspect')
+                  }
+                  aria-busy={evaluatingAttribution || undefined}
                   aria-pressed={inspectAttribution}
                 >
                   <Icon name="scan" size={16} />
+                </button>
+              ) : null}
+              {!isMesh3d && !isVideo && evaluatingAttribution ? (
+                <button
+                  type="button"
+                  className="ofs-glass-btn is-cancel"
+                  onClick={cancelPromptAttribution}
+                  title={t('studio.attribution.cancel')}
+                  aria-label={t('studio.attribution.cancel')}
+                >
+                  <Icon name="close" size={14} />
                 </button>
               ) : null}
               {!isMesh3d && compareUrl && setCompareOpen ? (

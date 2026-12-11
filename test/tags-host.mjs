@@ -735,6 +735,17 @@ test('M4 pre-generation risk predictor gates danbooru, enforces >=0.72 threshold
   assert.equal(riskAnns.length, 1)
   assert.ok(riskAnns[0].title.includes('seven glass spheres'))
   assert.equal(analyzed.telemetry.engineStatus.prePredictorReady, true)
+
+  // 模型预设为 natural 但实际输入是逗号分隔短标签串时，必须自动跳过，避免对 "2 muscular male" 等短词误报
+  const alwaysHigh = createRiskPredictor({
+    runner: async ({ clauses }) => clauses.map(() => ({ prob: 0.9 })),
+  })
+  const tagListUnderNatural = await alwaysHigh.predict({
+    text: 'raw nsfw photo, 2 muscular male, gay, deepthroat, blowjob, water splash',
+    style: 'natural',
+    family: 'SDXL',
+  })
+  assert.deepEqual(tagListUnderNatural, [])
 })
 
 test('M4 production predictor runs the real ONNX head on L2-A sentence vectors', async () => {
@@ -1341,6 +1352,7 @@ test('M5 causalScorer: local sd-server DGL attribution::causal_delta request bui
   const requests = []
   const causalScorer = createCausalScorer({
     getLocalGpuEndpoint: () => 'http://127.0.0.1:18080',
+    localProbeSteps: 2,
     fetchImpl: async (url, init) => {
       const body = JSON.parse(init.body)
       requests.push({ url, body })
@@ -1444,6 +1456,7 @@ test('M5 sd-server probe persistence: saveJobOutput moves latentsPaths into attr
   const seenLatents = []
   const causalScorer = createCausalScorer({
     getLocalGpuEndpoint: () => 'http://127.0.0.1:18080',
+    localProbeSteps: 2,
     fetchImpl: async (_url, init) => {
       const body = JSON.parse(init.body)
       seenLatents.push(body.latents)

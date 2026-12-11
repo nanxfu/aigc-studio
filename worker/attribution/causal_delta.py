@@ -380,16 +380,20 @@ def _prompt_condition(pipe: Any, text: str, guidance_kwargs: dict[str, Any]) -> 
         result = (result,)
     embeds = None
     pooled = None
+    txt_ids = None
     for item in result:
         if not hasattr(item, "dim"):
             continue
         if item.dim() == 3 and embeds is None:
             embeds = item
-        elif item.dim() == 2 and pooled is None and str(item.dtype).startswith("torch.float"):
-            pooled = item
+        elif item.dim() == 2 and str(item.dtype).startswith("torch.float"):
+            if embeds is not None and item.shape[0] == embeds.shape[1] and item.shape[-1] == 3 and txt_ids is None:
+                txt_ids = item
+            elif pooled is None:
+                pooled = item
     if embeds is None:
         raise RuntimeError("encode_prompt 没有返回 3D 文本 embedding")
-    return {"embeds": embeds, "pooled": pooled}
+    return {"embeds": embeds, "pooled": pooled, "txt_ids": txt_ids}
 
 
 def _pack_latents(pipe: Any, latent: Any) -> Any:
@@ -397,7 +401,15 @@ def _pack_latents(pipe: Any, latent: Any) -> Any:
     for name in ("_pack_latents", "_patchify_latents"):
         helper = getattr(pipe, name, None)
         if callable(helper):
-            return helper(latent)
+            try:
+                sig = inspect.signature(helper)
+                if len(sig.parameters) == 1:
+                    return helper(latent)
+                if hasattr(latent, "ndim") and latent.ndim == 4 and len(sig.parameters) >= 5:
+                    b, c, h, w = latent.shape
+                    return helper(latent, b, c, h, w)
+            except (TypeError, ValueError):
+                return helper(latent)
     return latent
 
 
@@ -406,12 +418,14 @@ def _forward_epsilon(
     latent: Any,
     timestep: Any,
     condition: dict[str, Any],
+    *,
+    cfg_scale: float = 1.0,
 ) -> Any:
     """按架构做一次单步前向，返回预测噪声张量。
 
     - `pipe.unet`（SD / SDXL）：`unet(latent, t, encoder_hidden_states=cond).sample`；
-    - `pipe.transformer`（FLUX / SD3 等 MMDiT）：先 patch 化潜变量，再带 `timestep`
-      与可选的 `pooled_projections` 调 transformer。
+    - `pipe.transformer`（FLUX / SD3 等 MMDiT）：先 patch 化潜变量，再按签名补充
+      `pooled_projections` / `img_ids` / `txt_ids` / `guidance`。
     """
     unet = getattr(pipe, "unet", None)
     if unet is not None:
@@ -420,13 +434,32 @@ def _forward_epsilon(
     transformer = getattr(pipe, "transformer", None)
     if transformer is None:
         raise RuntimeError("该管线既没有 unet 也没有 transformer，无法做因果差分")
+    torch = _require_torch()
+    packed = _pack_latents(pipe, latent)
+    params = set(inspect.signature(transformer.forward).parameters) if hasattr(transformer, "forward") else set()
     kwargs: dict[str, Any] = {
         "encoder_hidden_states": condition["embeds"],
         "timestep": timestep,
     }
-    if condition.get("pooled") is not None:
+    if condition.get("pooled") is not None and (not params or "pooled_projections" in params):
         kwargs["pooled_projections"] = condition["pooled"]
-    output = transformer(_pack_latents(pipe, latent), **kwargs)
+    if "txt_ids" in params:
+        if condition.get("txt_ids") is not None:
+            kwargs["txt_ids"] = condition["txt_ids"]
+        else:
+            seq_len = int(condition["embeds"].shape[1])
+            kwargs["txt_ids"] = torch.zeros((seq_len, 3), device=latent.device, dtype=latent.dtype)
+    if "img_ids" in params and hasattr(latent, "ndim") and latent.ndim == 4:
+        b, _c, h, w = latent.shape
+        prep = getattr(pipe, "_prepare_latent_image_ids", None)
+        if callable(prep):
+            kwargs["img_ids"] = prep(b, h // 2, w // 2, latent.device, latent.dtype)
+    if "guidance" in params:
+        config = getattr(transformer, "config", None)
+        if getattr(config, "guidance_embeds", False):
+            b = int(latent.shape[0]) if hasattr(latent, "shape") else 1
+            kwargs["guidance"] = torch.full((b,), float(cfg_scale), device=latent.device, dtype=torch.float32)
+    output = transformer(packed, **kwargs)
     return output.sample if hasattr(output, "sample") else output
 
 
@@ -461,6 +494,7 @@ def _score_snapshot(
     negative_prompt: str,
     ablated_prompts: list[str],
     guidance_kwargs: dict[str, Any],
+    cfg_scale: float = 1.0,
 ) -> dict[str, Any]:
     """对一个 `x_t` 跑全套前向，返回 `{degenerate, scores[], maps[]}`。"""
     torch = _require_torch()
@@ -469,8 +503,8 @@ def _score_snapshot(
 
     cond = _prompt_condition(pipe, prompt, guidance_kwargs)
     null = _prompt_condition(pipe, negative_prompt or "", guidance_kwargs)
-    eps_p = _forward_epsilon(pipe, latent, timestep, cond)
-    eps_null = _forward_epsilon(pipe, latent, timestep, null)
+    eps_p = _forward_epsilon(pipe, latent, timestep, cond, cfg_scale=cfg_scale)
+    eps_null = _forward_epsilon(pipe, latent, timestep, null, cfg_scale=cfg_scale)
 
     difference = (eps_p - eps_null).detach()
     denominator = float(difference.float().pow(2).sum().sqrt().item())
@@ -481,7 +515,7 @@ def _score_snapshot(
     maps: list[str] = []
     for ablated in ablated_prompts:
         ablated_cond = _prompt_condition(pipe, ablated, guidance_kwargs)
-        eps_ablated = _forward_epsilon(pipe, latent, timestep, ablated_cond)
+        eps_ablated = _forward_epsilon(pipe, latent, timestep, ablated_cond, cfg_scale=cfg_scale)
         numerator, profile = _spatial_profile((eps_p - eps_ablated).detach())
         scores.append(numerator / denominator)
         maps.append(
@@ -566,6 +600,7 @@ def compute_causal_delta(
                         negative_prompt=negative_prompt,
                         ablated_prompts=ablated_prompts,
                         guidance_kwargs=merged,
+                        cfg_scale=cfg_scale,
                     )
                 )
 

@@ -2,6 +2,13 @@
 
 ## 未发布
 
+### 白盒归因取消链路、本机预算收敛与空闲 GPU/CPU 占用优化（2026-12-11）
+
+- **前端归因防重复触发与全链路取消**：修复 `web/studio/Stage.jsx` 中 `useEffect` 依赖 `evaluatingAttribution` 导致点击归因后 loading 态瞬间清零、允许重复触发排队的问题（改为仅在图片路径变化或组件卸载时中止并清理），进行中保持按钮 `disabled`、`aria-busy` 与旋转反馈并新增显式取消按钮；打通 `web/api/core.ts` → `web/query/useStageQueries.ts` → `server/routes/attribution.js`（改用 `req 'aborted'` + `res 'close'` 并以 `!res.writableEnded` 排除正常结束，避免 Node 读完请求体即触发 `req 'close'` 误杀长请求）→ `server/prompt-engine/post-eval.js` → `server/prompt-engine/causal-scorer.js` 的 `AbortSignal` 透传，切图、卸载或取消均会立即中止在途请求。
+- **本机 `sd-server` 归因预算收敛与让路检查**：`server/prompt-engine/causal-scorer.js` 的 `local-gpu` 路径默认收敛为单探针步（最新探针）与最多 4 段删词（第 5 段起保持 `unknown`，不再伪造分数；云端/私有 Worker 仍保留 8 段），每个探针步前后均检查 `signal?.aborted` 与 `shouldYield()`，新任务入队后不再发起下一步；同时修正 `patches/sd-cpp/0002-attribution-delta-endpoint.patch` 中 `PredictionExecution` 的 `ExecutionScope` 独占锁作用域。
+- **消除 Electron 前台空闲 GPU/CPU 持续占用**：移除 `web/studio/rail/PoseSection.jsx` 常驻 60fps `scrollLeft` 自动滚动 `rAF` 循环；`web/styles/base.css`、`web/styles/chat.css`、`web/styles/shell.css` 与 `web/studio/TopBar.jsx` 将状态点与更新角标动画从非合成 `box-shadow` 改为伪元素 `transform`/`opacity`，普通 `ok` 在线态不再持续脉动；`web/styles/stage.css` 将草稿舞台背景的三层 `filter: blur(46px)` 无限漂移动画替换为静态径向渐变。
+- 验证：新增 `web/__tests__/stage-attribution.test.tsx` 与 `test/attribution-host.mjs`；`npm run test:client`（40 文件 / 229 用例）、`npm run test:host`（82/82）、`npm run check:fast`（10/10）、`npm run build:web` 全部通过；AMD Radeon 880M 10 秒空闲复采确认 Electron 与 `sd-server` 均无持续 GPU 占用。
+
 ### 云端付费算力控制面同步、接管与退出硬门禁（2026-12-09）
 
 - **以云端控制面为唯一事实源（Cloud Inventory）**：新增 `server/cloud-inventory.js` 与 `server/routes/cloud-inventory.js`，直连 SaladCloud（`aigc-studio-*` 容器组）与 Vast.ai（`aigc-studio*` 实例）控制面 API 定期同步并在启动、会话失败/503 与停机后立即复核，结果随 `/api/state.cloudInventory` 下发；控制面同步失败时不清空已知计费条目并记入 `unverifiedProviders`，避免断网隐藏正在扣费的实例。新增 `GET /api/cloud/inventory`、`POST /api/cloud/inventory/sync`、`POST /api/cloud/inventory/destroy`（销毁后强制二次复核清零），同步更新 `shared/contract.js`、`worker/contract.json` 与 `docs/SPEC.md`。

@@ -1344,10 +1344,17 @@ export const en = {
   'studio.editor.badgeVideo': 'Video',
   'studio.editor.acShortcuts': '↑↓ Select · Tab Insert · Esc Close',
   'studio.attribution.inspect': 'Inspect whitebox attribution heatmap',
+  'studio.attribution.evaluating': 'Analyzing whitebox attribution (cancellable)',
+  'studio.attribution.cancel': 'Cancel attribution analysis',
   'studio.attribution.unavailable':
     'No whitebox attribution data is available for this output (requires Diffusers / local model heatmaps or causal delta).',
+  'studio.attribution.localGpuOffline':
+    'Probe latents found, but the local GPU engine is offline. Start a local GPU session to analyze attribution.',
   'studio.attribution.evaluated':
     'Attribution done: {missed} low-response clause(s) highlighted in the prompt editor.',
+  'studio.attribution.hudHint': 'Click to locate in prompt editor · Click image to zoom · Alt+Click to pick pixel',
+  'studio.attribution.hudLabel': 'Attribution focus: {token} ({score}). Click to locate in prompt editor.',
+  'studio.attribution.rerun': 'Re-run whitebox attribution',
   'studio.negative': 'Exclusions',
   'studio.negativePlaceholder': 'What should stay out of the picture (blur, text)',
   'studio.negativeTooltip':

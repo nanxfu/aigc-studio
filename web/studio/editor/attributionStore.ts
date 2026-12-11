@@ -64,10 +64,10 @@ function synthesizeSidecarFromClauses(
       from: clause.from,
       to: clause.to,
       peak:
-        typeof clause.causalScore === 'number'
-          ? clause.causalScore
-          : typeof clause.score === 'number'
-            ? clause.score
+        typeof clause.score === 'number'
+          ? clause.score
+          : typeof clause.causalScore === 'number'
+            ? clause.causalScore
             : 0.5,
       map: clause.map,
     })
@@ -85,6 +85,28 @@ function synthesizeSidecarFromClauses(
   }
 }
 
+/** 选出默认高亮词索引：优先在有有效热力图的词中取 `peak` 最高者，其次回退到全量词中 `peak` 最高者。 */
+export function pickDefaultTokenIndex(tokens: AttributionToken[] | undefined): number {
+  if (!Array.isArray(tokens) || tokens.length === 0) return -1
+  let bestMappedIdx = -1
+  let bestMappedPeak = -Infinity
+  let bestAnyIdx = 0
+  let bestAnyPeak = -Infinity
+  for (let i = 0; i < tokens.length; i += 1) {
+    const tok = tokens[i]
+    const peak = typeof tok?.peak === 'number' && Number.isFinite(tok.peak) ? tok.peak : -Infinity
+    if (peak > bestAnyPeak) {
+      bestAnyPeak = peak
+      bestAnyIdx = i
+    }
+    if (typeof tok?.map === 'string' && tok.map.length > 0 && peak > bestMappedPeak) {
+      bestMappedPeak = peak
+      bestMappedIdx = i
+    }
+  }
+  return bestMappedIdx >= 0 ? bestMappedIdx : bestAnyIdx
+}
+
 interface AttributionState {
   imagePath: string
   /** 归因与后评估对应的源提示词快照；与当前编辑器文本不一致时不叠加到左栏。 */
@@ -95,6 +117,7 @@ interface AttributionState {
   inspectMode: boolean
   evaluating: boolean
   activeTokenIndex: number
+  lockedTokenIndex: number
   pickedSpan: { from: number; to: number; seq: number } | null
   postAnnotations: PromptAnnotation[]
   setInspectResult: (payload: {
@@ -109,6 +132,7 @@ interface AttributionState {
   setInspectMode: (open: boolean) => void
   setEvaluating: (busy: boolean) => void
   setActiveTokenIndex: (index: number) => void
+  setLockedTokenIndex: (index: number) => void
   setActiveCaretPos: (pos: number) => void
   pickSpan: (span: { from: number; to: number } | null) => void
   reset: () => void
@@ -123,6 +147,7 @@ export const useAttributionStore = create<AttributionState>((set) => ({
   inspectMode: false,
   evaluating: false,
   activeTokenIndex: -1,
+  lockedTokenIndex: -1,
   pickedSpan: null,
   postAnnotations: [],
   setInspectResult: ({
@@ -142,20 +167,37 @@ export const useAttributionStore = create<AttributionState>((set) => ({
             ? attribution.prompt
             : ''
       const normalizedClauses = Array.isArray(clauses) ? clauses : []
+      const resolvedAttribution =
+        attribution ?? synthesizeSidecarFromClauses(normalizedClauses, resolvedPrompt)
+      const nextInspectMode = typeof inspectMode === 'boolean' ? inspectMode : state.inspectMode
       return {
         imagePath,
         sourcePrompt: resolvedPrompt,
-        attribution: attribution ?? synthesizeSidecarFromClauses(normalizedClauses, resolvedPrompt),
+        attribution: resolvedAttribution,
         clauses: normalizedClauses,
         mode: mode || 'unconfigured',
         postAnnotations,
-        inspectMode: typeof inspectMode === 'boolean' ? inspectMode : state.inspectMode,
-        activeTokenIndex: -1,
+        inspectMode: nextInspectMode,
+        lockedTokenIndex: -1,
+        activeTokenIndex: nextInspectMode ? pickDefaultTokenIndex(resolvedAttribution?.tokens) : -1,
       }
     }),
-  setInspectMode: (inspectMode) => set({ inspectMode }),
+  setInspectMode: (inspectMode) =>
+    set((state) => ({
+      inspectMode,
+      lockedTokenIndex: inspectMode ? state.lockedTokenIndex : -1,
+      activeTokenIndex:
+        inspectMode && state.activeTokenIndex < 0
+          ? pickDefaultTokenIndex(state.attribution?.tokens)
+          : state.activeTokenIndex,
+    })),
   setEvaluating: (evaluating) => set({ evaluating }),
   setActiveTokenIndex: (activeTokenIndex) => set({ activeTokenIndex }),
+  setLockedTokenIndex: (lockedTokenIndex) =>
+    set((state) => ({
+      lockedTokenIndex,
+      activeTokenIndex: lockedTokenIndex >= 0 ? lockedTokenIndex : state.activeTokenIndex,
+    })),
   setActiveCaretPos: (pos) =>
     set((state) => {
       const valid = Number.isFinite(pos) && pos >= 0
@@ -164,10 +206,10 @@ export const useAttributionStore = create<AttributionState>((set) => ({
         valid && Array.isArray(tokens) && tokens.length > 0
           ? tokens.findIndex((tok) => pos >= tok.from && pos <= tok.to)
           : -1
-      if (nextTokenIndex === state.activeTokenIndex) {
+      if (nextTokenIndex === state.activeTokenIndex && state.lockedTokenIndex < 0) {
         return state
       }
-      return { activeTokenIndex: nextTokenIndex }
+      return { activeTokenIndex: nextTokenIndex, lockedTokenIndex: -1 }
     }),
   pickSpan: (span) =>
     set((state) => ({
@@ -183,6 +225,7 @@ export const useAttributionStore = create<AttributionState>((set) => ({
       inspectMode: false,
       evaluating: false,
       activeTokenIndex: -1,
+      lockedTokenIndex: -1,
       pickedSpan: null,
       postAnnotations: [],
     }),
