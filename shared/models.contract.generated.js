@@ -45,7 +45,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": true,
-      "hiresFix": false,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -74,7 +74,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": true,
-      "hiresFix": false,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -103,7 +103,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": true,
-      "hiresFix": false,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -384,7 +384,7 @@ export const MODEL_CONTRACTS = {
     },
     "supportedOperations": {
       "img2img": true,
-      "hiresFix": false,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true

@@ -1320,6 +1320,9 @@ export async function generate(queue, job) {
       { code: 'capability_missing' },
     )
   }
+  if (job.control && job.reference && queue.remoteCapabilities()?.control_img2img !== true) {
+    throw Object.assign(new Error('当前后端未上报 ControlNet 整图重绘组合能力，请更新后端后重试'), { code: 'capability_missing' })
+  }
   if (job.runtimePlan && queue.remoteCapabilities()?.maintained_plans !== true) {
     throw Object.assign(new Error('当前 Worker 不支持固定执行方案，请更新 Worker 后重试'), { code: 'capability_missing' })
   }

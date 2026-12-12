@@ -5,7 +5,7 @@
  *
  * 0.13.0 布局（320px 单轨，自上而下）：
  *  1. 提示词：输入框 / 英译与润色 / 空白态灵感示例 / 润色建议。
- *  2. 参考图（阶段十五 Phase C2，仅当前模型支持原生参考生图或槽位非空时出现）。
+ *  2. 参考图（原生参考或槽位非空），无原生参考能力时提供单行垫图重绘入口。
  *  3. 画面设置：标题栏实时显示当前像素读数；5 个画幅比例 → 「自定义宽高」折叠。
  *  4. 高级设置（折叠）：排除项仅在当前模型/CFG 可用时出现；步数、CFG、随机种子。
  *  5. 页脚：生成张数 1~4 → 立即生成 → 规格摘要。
@@ -32,6 +32,7 @@ import { formSectionChangesOf, styleLoraChangedOf } from '../logic/form.js'
 import { formatText } from '../logic/format.js'
 import { presetLabelOf } from '../logic/generate.js'
 import { referenceListOf } from '../logic/reference.js'
+import { img2imgEntryAvailableOf } from '../logic/preset.js'
 import { controlFeatureEnabled, controlFingerprintOf, controlModesOf } from '../logic/control.js'
 import { Icon } from './icons.jsx'
 import { PanelModeTabs } from './PanelModeTabs.jsx'
@@ -413,14 +414,16 @@ export function Rail(props) {
         />
         </div>
 
-        {/* 阶段十五 Phase C2：原生参考图槽（提示词之后、画面设置之前）。
-            当前模型不支持且槽位为空时组件自己隐藏，不占左栏空间。 */}
+        {/* 原生参考图槽与单图舞台入口按模型能力择一展示；重绘参数属于舞台工具。 */}
         <ReferenceSection
           t={t}
           references={fields.references}
           referenceSupported={referenceSupported === true}
           referenceSwitchLabel={referenceSwitchLabel || ''}
           referenceMax={referenceMax}
+          img2imgAvailable={img2imgEntryAvailableOf(activePreset)}
+          img2imgBusy={Boolean(actions && actions.img2imgUploading)}
+          presetId={activePreset?.id}
           mode={isVideo ? 'video' : 'image'}
           works={library && Array.isArray(library.gallery) ? library.gallery : []}
           favorites={library && Array.isArray(library.favorites) ? library.favorites : []}

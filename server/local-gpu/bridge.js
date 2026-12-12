@@ -253,6 +253,9 @@ export function buildSdRequest(payload, {
       message: '本机 GPU 引擎暂不支持远端高清放大：请改用端侧放大，或切换到云端算力来源',
     }
   }
+  if (payload.hiresFix?.enabled !== false && payload.hiresFix) {
+    return { ok: false, status: 400, code: 'capability_missing', message: '本机 GPU 暂不支持两阶段 Hires Fix' }
+  }
   let controlImage = ''
   let controlType = ''
   let controlStrength = null
@@ -300,8 +303,8 @@ export function buildSdRequest(payload, {
     const rawStrength = finiteNumber(control.strength)
     const clamped = Math.min(spec.strength.max, Math.max(spec.strength.min, rawStrength === null ? spec.strength.default : rawStrength))
     controlStrength = Math.round(clamped * 100) / 100
-    if (payload.reference !== undefined && payload.reference !== null) {
-      return invalidRequest('ControlNet 与图生图/局部重绘不能同时使用')
+    if (payload.reference?.mask_b64 || (payload.tool && payload.tool !== 'generate')) {
+      return invalidRequest('ControlNet 只能与整图重绘组合，不能同时使用蒙版')
     }
     if (payload.referenceImages !== undefined && payload.referenceImages !== null) {
       return invalidRequest('ControlNet 与模型原生参考图不能同时使用')
@@ -757,6 +760,8 @@ export function localGpuHealthPayload({ info, health, config, idleTimeoutSec = 3
       reference: operations.reference === true,
       inpaint: operations.inpaint === true,
       control: operations.control === true,
+      control_img2img: operations.control === true && operations.img2img === true
+        && info?.controlImg2img === true,
       maintained_plans: true,
     },
   }

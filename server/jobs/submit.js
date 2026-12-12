@@ -1333,7 +1333,7 @@ export function submitValidated(queue, request = {}, meta = {}) {
   }
   const hasReferenceField =
     request.reference !== undefined && request.reference !== null && request.reference !== ''
-  if (control && (hasReferenceField || references)) {
+  if (control && (references || (hasReferenceField && tool !== 'generate'))) {
     queue.log.info(
       `enqueue_rejected code=invalid_request tool=${tool} control=mixed pending=${queue.pending.length}`,
     )
@@ -1341,7 +1341,7 @@ export function submitValidated(queue, request = {}, meta = {}) {
       ok: false,
       code: 'invalid_request',
       message:
-        'control（ControlNet 结构控制）与 reference / references（垫图或原生参考图）在 Phase 1 互斥：请只保留一条图像条件',
+        'ControlNet 只能与 SDXL 整图重绘组合，不能同时使用蒙版或原生多图参考',
     }
   }
   if (references && hasReferenceField) {
@@ -1388,6 +1388,9 @@ export function submitValidated(queue, request = {}, meta = {}) {
       return referenceResult
     }
     reference = referenceResult.value
+  }
+  if (control && reference?.maskB64) {
+    return { ok: false, code: 'invalid_request', message: 'ControlNet 不能与蒙版重绘同时使用' }
   }
 
   // 高清放大不走扩散预设：presetId / modelId 固定记超分模型标识（不进模型选择器）。
@@ -1473,9 +1476,7 @@ export function submitValidated(queue, request = {}, meta = {}) {
       operation:
         tool === 'outpaint'
           ? 'outpaint'
-          : control
-            ? 'generate'
-            : reference
+          : reference
               ? reference.maskB64
                 ? 'inpaint'
                 : 'img2img'
@@ -1559,6 +1560,13 @@ export function submitValidated(queue, request = {}, meta = {}) {
       message:
         '当前模型不支持 ControlNet 结构控制：请切换到 SDXL 模型（如 BigLust / WAI / RealVisXL）',
     }
+  }
+  if (control && reference && !['sdxl', 'sdxl-lora', 'sdxl-gguf'].includes(preset?.pipeline?.loader)) {
+    return { ok: false, code: 'capability_missing', message: 'ControlNet 整图重绘组合仅支持 SDXL' }
+  }
+  if (control && reference && queue.session?.snapshot?.()?.state === 'ready'
+    && queue.session.snapshot().provider === hostProvider && queue.remoteCapabilities()?.control_img2img !== true) {
+    return { ok: false, code: 'capability_missing', message: '当前后端未上报 ControlNet 整图重绘组合能力，请更新或重新连接后端' }
   }
   if (
     control &&

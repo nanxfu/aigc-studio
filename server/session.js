@@ -188,8 +188,11 @@ export class SessionManager {
     value.startedByWorkshopJob = this.startedByWorkshopJob
     value.workshopUsed = this.workshopUsedThisSession === true
     const publicCaps = publicCapabilitiesOf({ capabilities: this.remoteCapabilities })
-    // Expose only the 3D diagnostic whitelist used for model selection.
-    value.capabilities = publicCaps?.mesh3d ? { mesh3d: publicCaps.mesh3d } : null
+    value.capabilities = publicCaps ? {
+      ...(publicCaps.mesh3d ? { mesh3d: publicCaps.mesh3d } : {}),
+      control: publicCaps.control,
+      control_img2img: publicCaps.control_img2img,
+    } : null
     return value
   }
 

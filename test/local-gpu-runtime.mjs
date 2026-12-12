@@ -1451,6 +1451,21 @@ async function main() {
     depthInverted.ok === true && depthInverted.request.control_image === depthPngB64,
     depthInverted.ok ? 'unchanged' : depthInverted.message,
   )
+  const combined = buildSdRequest(payloadOf({
+    reference: { image_b64: depthPngB64, strength: 0.6 },
+    control: { mode: 'depth', image_b64: depthPngB64, strength: 0.65 },
+  }), { presetId: 'realvisxl-lightning', hasControlNet: true })
+  check('SDXL 整图重绘同时透传底图与结构控制图', combined.ok
+    && combined.request.init_image === depthPngB64 && combined.request.control_image === depthPngB64
+    && combined.request.strength === 0.6 && combined.request.control_strength === 0.65)
+  const combinedMask = buildSdRequest(payloadOf({
+    reference: { image_b64: depthPngB64, mask_b64: depthPngB64 },
+    control: { mode: 'depth', image_b64: depthPngB64 },
+  }), { presetId: 'realvisxl-lightning', hasControlNet: true })
+  check('结构控制与蒙版保持互斥', !combinedMask.ok && combinedMask.code === 'invalid_request')
+  const oldHealth = localGpuHealthPayload({ config: { defaultPreset: 'realvisxl-lightning' }, info: { controlImg2img: false } })
+  const newHealth = localGpuHealthPayload({ config: { defaultPreset: 'realvisxl-lightning' }, info: { controlImg2img: true } })
+  check('旧引擎不声明组合能力，已协商引擎声明组合能力', !oldHealth.capabilities.control_img2img && newHealth.capabilities.control_img2img)
   const controlWithoutWeight = buildSdRequest(
     payloadOf({
       control: { mode: 'depth', image_b64: depthPngB64 },
@@ -2435,6 +2450,36 @@ async function main() {
       }),
     })
     const cfgRoute = routes.find((r) => r.path === ROUTES.localGpuConfig.path)
+    let engineSupported = true
+    let weightReady = true
+    let freeMemoryMb = 32 * 1024
+    const editRoutes = createLocalGpuRoutes({
+      appConfig: { root: routeDir, whenReady: async () => {} },
+      controlEngineReady: async () => engineSupported,
+      setup: {
+        prepareControlNet: async () => ({}),
+        snapshotControlNet: async () => ({ available: true, ready: weightReady, path: join(routeDir, 'control.safetensors'), bytes: 2513342408 }),
+      },
+      probeImpl: async () => ({ ok: true, gpu: { name: 'Mock UMA', isIntegrated: true },
+        memory: { totalBytes: 32 * 1024 ** 3, freeBytes: freeMemoryMb * 1024 ** 2 } }),
+    })
+    const editRoute = editRoutes.find((r) => r.path === ROUTES.localGpuControlNet.path)
+    const editCheck = async () => {
+      const res = makeRes()
+      await editRoute.handler({ method: 'GET', url: '/api/local-gpu/controlnet?presetId=realvisxl-lightning&operation=img2img&width=1024&height=1024' }, res)
+      return res.state.body.controlNet
+    }
+    let editState = await editCheck()
+    check('组合预检复用现有换页预算并放行充足 UMA 内存', editState.controlImg2img && editState.runnable)
+    freeMemoryMb = 512
+    editState = await editCheck()
+    check('组合预检在提交前拦截内存不足', !editState.runnable && editState.blockedKey === 'studio.imageTool.controlMemory')
+    weightReady = false
+    editState = await editCheck()
+    check('组合预检在提交前提示准备共享权重', !editState.runnable && editState.blockedKey === 'studio.control.weightHint')
+    engineSupported = false
+    editState = await editCheck()
+    check('旧本机引擎不展示组合能力', !editState.controlImg2img && !editState.runnable)
     const getRes = makeRes()
     await cfgRoute.handler({ method: 'GET' }, getRes)
     check(

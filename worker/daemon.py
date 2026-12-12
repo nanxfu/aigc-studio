@@ -188,6 +188,7 @@ IMPORT_CHECK_MODULES = ("torch", "diffusers", "transformers", "accelerate", "pef
 # 维护：唯一真源是 `worker/inference/registry.py`，见下面的 `LOADERS`。
 from worker.inference.reference_codec import REFERENCE_IMAGE_FORMATS  # noqa: E402
 from worker.inference import hires_fix as hires_fix_runtime  # noqa: E402
+from worker.inference.sampling import control_guidance_end, img2img_steps, refinement_strength  # noqa: E402
 from worker.inference import quant_accel  # noqa: E402
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -1261,7 +1262,7 @@ def _controlnet_alias_dir(weights: dict) -> str:
     return alias
 
 
-def ensure_control_pipeline():
+def ensure_control_pipeline(*, img2img=False):
     """惰性创建 SDXL ControlNet Union 管线：复用底座组件，只额外加载 ControlNet。
 
     缓存按 ``STATE.base_key`` 失效；与 img2img / inpaint 一样随底座切换、Adapter
@@ -1269,7 +1270,7 @@ def ensure_control_pipeline():
     避免同一底座上下反复启用控制时重复读取 2.5GB 权重。
     """
     with STATE_LOCK:
-        pipe = STATE.control_pipe
+        pipe = STATE.control_img2img_pipe if img2img else STATE.control_pipe
         base_key = STATE.base_key
         if pipe is not None and STATE.control_pipe_base_key == base_key:
             return pipe
@@ -1280,10 +1281,12 @@ def ensure_control_pipeline():
         existing_key = STATE.controlnet_key
     if base_pipe is None:
         raise RequestError("ControlNet 需要先加载 SDXL 模型底座")
-    if not str(base_spec.get("loader") or "").startswith("sdxl"):
+    if base_spec.get("loader") not in ("sdxl", "sdxl-lora"):
         raise RequestError("ControlNet 仅支持 SDXL 模型")
 
     from diffusers import ControlNetUnionModel, StableDiffusionXLControlNetUnionPipeline
+    if img2img:
+        from diffusers import StableDiffusionXLControlNetUnionImg2ImgPipeline
     import torch
 
     limits = _limit_spec("control")
@@ -1331,10 +1334,12 @@ def ensure_control_pipeline():
 
     log("[load] 从已加载 SDXL 底座派生 ControlNet 管线（不复制 unet/vae/文本编码器）")
     try:
-        pipe = StableDiffusionXLControlNetUnionPipeline.from_pipe(
-            base_pipe,
-            controlnet=controlnet,
-        )
+        from worker.inference.loaders.diffusers import derive_shared_pipeline
+
+        factory = StableDiffusionXLControlNetUnionImg2ImgPipeline if img2img else StableDiffusionXLControlNetUnionPipeline
+        pipe = derive_shared_pipeline(factory, base_pipe, controlnet=controlnet)
+        # Shared modules cannot own two different Accelerate chains. Rebind the
+        # chain when entering another derived pipeline, including cached ones.
         if use_cpu_offload:
             offload = getattr(pipe, "enable_model_cpu_offload", None)
             if callable(offload):
@@ -1346,8 +1351,12 @@ def ensure_control_pipeline():
         raise LoadError(f"ControlNet 管线创建失败：{short(exc)}") from exc
     sig_params = pipe_signature_params(pipe)
     with STATE_LOCK:
-        STATE.control_pipe = pipe
-        STATE.control_sig_params = sig_params
+        if img2img:
+            STATE.control_img2img_pipe = pipe
+            STATE.control_img2img_sig_params = sig_params
+        else:
+            STATE.control_pipe = pipe
+            STATE.control_sig_params = sig_params
         STATE.control_pipe_base_key = base_key
         STATE.controlnet = controlnet
         STATE.controlnet_key = controlnet_key
@@ -1823,30 +1832,41 @@ def run_task(  # noqa: ANN001
     if use_reference_images and (use_reference or use_inpaint):
         # 防御性约束：单图垫图 / 局部重绘与原生参考生图是两条互斥路径（提交期已拦）。
         raise RequestError("原生参考生图与图生图 / 局部重绘不能同时使用")
-    if use_control and (use_reference or use_reference_images):
-        raise RequestError("ControlNet 与图生图 / 局部重绘 / 原生参考图不能同时使用")
+    if use_control and (use_inpaint or use_reference_images):
+        raise RequestError("ControlNet 与局部重绘 / 原生参考图不能同时使用")
     with STATE_LOCK:
         native_inpaint = bool(STATE.native_inpaint)
     if native_inpaint and not use_inpaint:
         # 专用 inpaint 底座不能文生图 / 纯图生图：少了蒙版就没有可重绘的区域。
         raise RequestError("该模型只支持局部重绘（需要参考图与蒙版），不能文生图或纯图生图")
     if use_control:
-        target_pipe = ensure_control_pipeline()
+        target_pipe = ensure_control_pipeline(img2img=True) if use_reference else ensure_control_pipeline()
         with STATE_LOCK:
-            sig = set(STATE.control_sig_params)
+            sig = set(STATE.control_img2img_sig_params if use_reference else STATE.control_sig_params)
+        strength = refinement_strength(task["steps"], _coerce_strength(reference_strength)) if use_reference else None
+        effective_steps = img2img_steps(task["steps"], strength) if strength is not None else int(task["steps"])
+        requested_control_end = float(control_end if control_end is not None else 0.8)
+        effective_control_end = control_guidance_end(requested_control_end, effective_steps)
+        if use_reference:
+            assert reference_image is not None
+            call_width, call_height = reference_image.size
+        else:
+            call_width, call_height = task["width"], task["height"]
         call_kwargs = {
             "prompt": task["prompt"],
             "control_image": [control_image],
             "control_mode": [int(control_mode or 0)],
             "controlnet_conditioning_scale": float(control_strength if control_strength is not None else 0.75),
             "control_guidance_start": 0.0,
-            "control_guidance_end": float(control_end if control_end is not None else 0.8),
+            "control_guidance_end": effective_control_end,
             "num_inference_steps": task["steps"],
             "guidance_scale": task["cfg"],
-            "width": task["width"],
-            "height": task["height"],
+            "width": call_width,
+            "height": call_height,
             "generator": generator,
         }
+        if use_reference:
+            call_kwargs.update({"image": reference_image, "strength": strength})
     elif use_inpaint:
         target_pipe = ensure_inpaint_pipeline()
         with STATE_LOCK:
@@ -1872,7 +1892,7 @@ def run_task(  # noqa: ANN001
         target_pipe = ensure_img2img_pipeline()
         with STATE_LOCK:
             sig = set(STATE.img2img_sig_params)
-        strength = _coerce_strength(reference_strength)
+        strength = refinement_strength(task["steps"], _coerce_strength(reference_strength))
         call_kwargs = {
             "prompt": task["prompt"],
             "image": reference_image,
@@ -1908,6 +1928,17 @@ def run_task(  # noqa: ANN001
             "height": task["height"],
             "generator": generator,
         }
+    actual_steps = img2img_steps(task["steps"], float(strength)) if use_reference and strength is not None else int(task["steps"])
+    with STATE_LOCK:
+        offload_active = STATE.cpu_offload_effective
+    shared_unet = getattr(target_pipe, "unet", None)
+    if shared_unet is not None and offload_active and callable(getattr(target_pipe, "enable_model_cpu_offload", None)):
+        import weakref
+
+        owner_ref = getattr(shared_unet, "_imagen_offload_owner", None)
+        if not isinstance(owner_ref, weakref.ReferenceType) or owner_ref() is not target_pipe:
+            target_pipe.enable_model_cpu_offload()
+            shared_unet._imagen_offload_owner = weakref.ref(target_pipe)
     guard_width, guard_height = (
         reference_image.size if reference_image is not None else (task["width"], task["height"])
     )
@@ -1963,7 +1994,7 @@ def run_task(  # noqa: ANN001
         or latent_probe is not None
         or cancel_check is not None
     ) and task.get("steps"):
-        total_steps = int(task["steps"])
+        total_steps = actual_steps
 
         def report(step_index, latents, timestep):
             step = int(step_index) + 1
@@ -2140,7 +2171,9 @@ def run_task(  # noqa: ANN001
             "control": True,
             "controlMode": int(control_mode or 0),
             "controlStrength": float(control_strength if control_strength is not None else 0.75),
-            "controlEnd": float(control_end if control_end is not None else 0.8),
+            "controlEnd": effective_control_end,
+            "controlEndRequested": requested_control_end,
+            "controlImg2img": use_reference,
             "controlInvert": bool(control_invert),
             "controlWidth": int(source[0]),
             "controlHeight": int(source[1]),
@@ -2151,6 +2184,7 @@ def run_task(  # noqa: ANN001
         result["strength"] = strength
         result["referenceWidth"] = int(reference_image.size[0])
         result["referenceHeight"] = int(reference_image.size[1])
+        result["effectiveSteps"] = actual_steps
     if use_inpaint:
         # 局部重绘再补三个标记：inpaint=true 让 Host 记 meta，maskWidth/maskHeight 是
         # 客户端导出的蒙版原始尺寸（执行期可能已被最近邻缩放到参考图宽高，便于排障）。
@@ -2212,7 +2246,7 @@ def run_hires_fix_task(
     if cancel_check is not None and cancel_check():
         raise JobCancelled()
     tiled = plan.get("tiledActive") is True
-    strength = float(plan["strength"])
+    strength = refinement_strength(int(task["steps"]), float(plan["strength"]))
     overlap = int(plan.get("tileOverlap") or 128)
     tile_size = int(plan.get("tileSize") or 1024)
     planned_boxes = (
@@ -2228,9 +2262,11 @@ def run_hires_fix_task(
     tile_count = len(planned_boxes) if planned_boxes is not None else 1
     base_steps = max(1, int(task.get("steps") or 1))
     stage1_budget = 0 if reference_image is not None else base_steps
-    tile_budget = max(1, int(round(base_steps * strength)))
+    tile_budget = img2img_steps(base_steps, strength)
     grand_total_steps = max(1, stage1_budget + tile_count * tile_budget)
     last_reported_step = 0
+    if on_step is not None:
+        on_step(0, grand_total_steps)
 
     def make_stage_step_cb(offset: int, budget: int):
         if on_step is None:
@@ -2356,6 +2392,8 @@ def run_hires_fix_task(
             except Exception:
                 pass
     seconds = round(time.time() - total_started, 2)
+    if on_step is not None:
+        on_step(grand_total_steps, grand_total_steps)
     log(
         f"[hires] {task['name']} 完成，{seconds}s，"
         f"tiled={str(tiled).lower()} tiles={tile_count}"
@@ -2373,6 +2411,10 @@ def run_hires_fix_task(
         "hiresFix": {
             "scale": float(plan["scale"]),
             "strength": strength,
+            "requestedStrength": float(plan["strength"]),
+            "stage1Steps": stage1_budget,
+            "stage2Steps": tile_budget,
+            "totalSteps": grand_total_steps,
             "tiled": bool(tiled),
             "tiledMode": plan["tiled"],
             "tileSize": int(plan.get("tileSize") or 1024),
@@ -2425,10 +2467,11 @@ def run_tasks(
         task["task_index"] = index
         with STATE_LOCK:
             STATE.last_active = time.time()
-        if on_step is not None and task.get("steps"):
+        if on_step is not None and task.get("steps") and hires_fix is None:
             # 每张开始先把步数归零：多张出图时进度条不会停在上一张的 28/28。
             try:
-                on_step(0, int(task["steps"]))
+                budget = img2img_steps(task["steps"], refinement_strength(task["steps"], _coerce_strength(reference_strength, has_mask=mask_image is not None))) if reference_image is not None else int(task["steps"])
+                on_step(0, budget)
             except Exception:
                 pass
         if hires_fix is not None:
@@ -2984,8 +3027,8 @@ def execute_job(job: Job) -> None:
             _finish_job(job, JOB_STATUS_DONE)
             return
         reference_strength = None
-        if job.control is not None and (job.reference is not None or job.reference_images is not None):
-            raise RequestError("control 与 reference / referenceImages 不能同时使用")
+        if job.control is not None and (job.reference_images is not None or (job.reference is not None and job.reference.get("mask_bytes") is not None)):
+            raise RequestError("control 与蒙版 / referenceImages 不能同时使用")
         if job.reference is not None and job.reference_images is not None:
             # 防御性约束：提交期（validator._validate_reference_shapes）已拦掉同时给出，
             # 这里兜一层，避免绕过 HTTP 直接构造 job 的调用方得到意外的推理行为。
@@ -3032,7 +3075,7 @@ def execute_job(job: Job) -> None:
                     f"[gen] reference 参考图 {index} 解码完成："
                     f"{source[0]}x{source[1]} → {reference.size[0]}x{reference.size[1]}"
                 )
-        elif job.control is not None:
+        if job.control is not None:
             control_mode_label = job.control.get("mode")
             control_mode = job.control.get("mode_index")
             control_strength = job.control.get("strength")

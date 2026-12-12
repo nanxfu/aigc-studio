@@ -9,7 +9,7 @@
  * （SPEC §5.21 §3）。缩略图右上角是移除按钮，视觉 22px、热区 44px。
  *
  * 交互边界（SPEC §5.21）：
- *  - 当前预设 `supportsReference=false` 且槽位为空：整节隐藏，不占左栏空间；
+ *  - 当前预设不支持原生参考且槽位为空：支持整图重绘时展示单行舞台入口，否则隐藏；
  *  - 整节自身是 drop target：拖入 PNG / JPEG → 交给组合层走 `/import` 落盘后入槽；
  *  - 当前预设不支持但槽位非空：明确提示 + 两个动作（切到支持参考的模型 / 改用整图重绘），
  *    点生成由组合层前置拦下，不静默丢图。
@@ -32,6 +32,7 @@ import {
 import { Icon } from '../icons.jsx'
 import { WorkPickerModal } from '../WorkPickerModal.tsx'
 import { Fieldset } from './Fieldset.jsx'
+import { Img2imgEntry } from './Img2imgEntry.tsx'
 import { registerReferenceSlot } from '../studioDomRefs.js'
 
 /** 与契约 `IMPORT.mimeTypes` 对应的 accept 串（真正的格式校验在逻辑层）。 */
@@ -56,6 +57,9 @@ export function ReferenceSection(props) {
     onEndWorkDrag,
     actions,
     changed = false,
+    img2imgAvailable = false,
+    img2imgBusy = false,
+    presetId,
   } = props
   const items = referenceListOf(references)
   const [picking, setPicking] = React.useState(false)
@@ -74,8 +78,25 @@ export function ReferenceSection(props) {
   const addedPaths = new Set(items.map((item) => item.path))
   const isVideoMode = mode === 'video'
 
-  // 当前预设不支持且还没挂图：整节隐藏（Phase C2 交互边界）。
-  if (!referenceSupported && items.length === 0) return null
+  // 有旧参考槽时仍保留原生参考界面与降级引导；空槽才替换为单行舞台入口。
+  if (!referenceSupported && items.length === 0) {
+    return img2imgAvailable && !isVideoMode ? (
+      <Img2imgEntry
+        key={presetId}
+        t={t}
+        works={works}
+        favorites={favorites}
+        collections={collections}
+        hasMore={hasMore}
+        loadingMore={loadingMore}
+        onLoadMore={onLoadMore}
+        busy={img2imgBusy || busy}
+        draggingWork={draggingWork}
+        onEndWorkDrag={onEndWorkDrag}
+        actions={actions}
+      />
+    ) : null
+  }
 
   function openPicker() {
     // 满额时不再给文件框：界面上「添加」入口已被满额提示替代，这里只做防御。

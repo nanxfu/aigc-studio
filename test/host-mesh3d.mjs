@@ -431,7 +431,8 @@ async function main() {
         assert.deepEqual(view.capabilities.mesh3d.models, app.session.remoteCapabilities.mesh3d.models)
         view.capabilities.mesh3d.models[0].id = 'mutated'
         assert.equal(app.session.remoteCapabilities.mesh3d.models[0].id, MESH3D.defaultModel)
-        assert.equal(Object.keys(view.capabilities).length, 1)
+        assert.deepEqual(Object.keys(view.capabilities).sort(), ['control', 'control_img2img', 'mesh3d'])
+        assert.equal(view.capabilities.control_img2img, false)
 
         // 真正走队列执行分支：runtime 节点收到带贴图任务时在提交远端前拦截。
         app.session.remoteCapabilities = {

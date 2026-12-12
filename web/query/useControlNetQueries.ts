@@ -5,7 +5,24 @@ import { studioQueryKeys } from './keys.ts'
 
 export interface ControlNetWeight {
   ready?: boolean
+  controlImg2img?: boolean
+  runnable?: boolean
+  blockedKey?: string
   [key: string]: unknown
+}
+
+/** Model, dimensions and memory readiness for the independent stage editor. */
+export function useControlNetEditQuery(presetId: string, edit: { variantId: string; width: number; height: number }, enabled: boolean) {
+  return useQuery<ControlNetWeight | null, ApiError>({
+    queryKey: studioQueryKeys.controlNetEdit(presetId, edit),
+    enabled: enabled && Boolean(presetId),
+    queryFn: async () => {
+      const data = unwrapApi(await fetchControlNetWeight(presetId, edit)) as { controlNet?: ControlNetWeight } | null
+      return data?.controlNet || null
+    },
+    staleTime: 5000,
+    refetchOnWindowFocus: true,
+  })
 }
 
 /**
@@ -25,6 +42,10 @@ export function useControlNetWeightQuery(
     queryFn: async () => {
       const data = unwrapApi(await fetchControlNetWeight(id)) as { controlNet?: unknown } | null
       const controlNet = data && typeof data === 'object' ? data.controlNet : null
+      if (controlNet && typeof controlNet === 'object' && 'ok' in controlNet && controlNet.ok === false) {
+        const message = 'message' in controlNet && typeof controlNet.message === 'string' ? controlNet.message : 'ControlNet preparation failed'
+        throw new ApiError(503, 'local_model_prepare_failed', message)
+      }
       return controlNet && typeof controlNet === 'object'
         ? (controlNet as ControlNetWeight)
         : null
@@ -43,12 +64,17 @@ export function useControlNetWeightMutation() {
         controlNet?: unknown
       } | null
       const controlNet = data && typeof data === 'object' ? data.controlNet : null
+      if (controlNet && typeof controlNet === 'object' && 'ok' in controlNet && controlNet.ok === false) {
+        const message = 'message' in controlNet && typeof controlNet.message === 'string' ? controlNet.message : 'ControlNet preparation failed'
+        throw new ApiError(503, 'local_model_prepare_failed', message)
+      }
       return controlNet && typeof controlNet === 'object'
         ? (controlNet as ControlNetWeight)
         : { ready: true }
     },
     onSuccess: (weight, presetId) => {
       queryClient.setQueryData(studioQueryKeys.controlNet(presetId), weight)
+      void queryClient.invalidateQueries({ queryKey: studioQueryKeys.controlNet(presetId) })
     },
   })
 }

@@ -7,9 +7,10 @@
 
 import { request, routePath } from '../api.ts'
 
-export function fetchControlNetWeight(presetId: string) {
+export function fetchControlNetWeight(presetId: string, edit?: { variantId: string; width: number; height: number }) {
   const id = encodeURIComponent(typeof presetId === 'string' ? presetId : '')
-  return request(`${routePath('localGpuControlNet')}?presetId=${id}`, { method: 'GET' })
+  const extra = edit ? `&operation=img2img&variantId=${encodeURIComponent(edit.variantId)}&width=${edit.width}&height=${edit.height}` : ''
+  return request(`${routePath('localGpuControlNet')}?presetId=${id}${extra}`, { method: 'GET' })
 }
 
 export function prepareControlNetWeight(presetId: string) {

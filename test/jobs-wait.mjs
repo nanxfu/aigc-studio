@@ -2004,6 +2004,41 @@ async function main() {
     assert.equal(PRESETS.find((preset) => preset.id === 'sdxl-lightning').supportsReference, false)
   })
 
+  await check('SDXL 重绘与结构控制：能力协商、双图载荷与有效参数落盘', async () => {
+    const remote = await startFlakyRemote()
+    remote.state.onGenerate = (state, count) => {
+      const body = state.generateCalls[count - 1]
+      const finished = doneJob(body.jobId, 1)
+      finished.results[0] = { ...finished.results[0], control: true, controlEnd: 1, controlEndRequested: 0.75, effectiveSteps: 1 }
+      state.jobs.set(body.jobId, finished)
+    }
+    const png = createTestPng(256, 256).toString('base64')
+    const input = { presetId: 'biglust-v16', provider: 'private-worker', prompt: 'portrait', width: 512, height: 512, steps: 25, cfg: 5,
+      reference: { image: png, strength: 0.35 }, control: { mode: 'lineart', image: png, strength: 0.65, end: 0.75 } }
+    const session = makeSession({ connection: () => ({ endpoint: remote.endpoint, token: 'test-token' }), capabilities: { control: true, control_img2img: true } })
+    session.snapshot = () => ({ state: 'ready', provider: 'private-worker' })
+    const queue = new JobQueue({ ctx: makeCtx(), session, defaultPreset: 'biglust-v16', options: { generateTimeoutMs: 5000, pollMs: 20 } })
+    try {
+      const submitted = queue.submit(input)
+      assert.equal(submitted.ok, true, JSON.stringify(submitted))
+      const finished = await queue.waitFor(submitted.job.id, 5)
+      assert.equal(finished.status, 'done', JSON.stringify(finished))
+      assert.equal(remote.state.generateCalls[0].reference.image_b64, png)
+      assert.equal(remote.state.generateCalls[0].control.image_b64, png)
+      const meta = JSON.parse(await readFile(join(workspace, finished.output.images[0].path, '..', 'meta.json'), 'utf8'))
+      assert.equal(meta.control.end, 1)
+      assert.equal(meta.control.requestedEnd, 0.75)
+      assert.equal(meta.images[0].effectiveSteps, 1)
+      const masked = queue.submit({ ...input, reference: { ...input.reference, mask: png } })
+      assert.equal(masked.ok, false)
+      assert.equal(queue.submit({ ...input, hiresFix: { enabled: true } }).ok, false)
+      session.capabilities = () => ({ control: true })
+      const old = queue.submit(input)
+      assert.equal(old.ok, false)
+      assert.equal(old.code, 'capability_missing')
+    } finally { queue.dispose(); await remote.close() }
+  })
+
   await check('参考生图：入队校验、远端 referenceImages 载荷、meta 与 /history 溯源', async () => {
     const remote = await startFlakyRemote()
     remote.state.onGenerate = (state, count) => {

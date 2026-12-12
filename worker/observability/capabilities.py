@@ -82,6 +82,18 @@ def capabilities_payload(
     e2ee: str | None = None,
 ) -> dict:
     """按实际注册的 loader 生成能力位；未注册的能力不虚标。"""
+    # Resolve the lazy export without importing Torch at health time. Older
+    # installed Diffusers builds lacking Union Img2Img must not advertise it.
+    from importlib.util import find_spec
+    from pathlib import Path
+
+    try:
+        spec = find_spec("diffusers")
+        union_img2img = bool(spec and spec.origin and (
+            Path(spec.origin).parent / "pipelines" / "controlnet" / "pipeline_controlnet_union_sd_xl_img2img.py"
+        ).is_file())
+    except (ImportError, ValueError):
+        union_img2img = False
     payload = {
         "result_modes": list(result_modes),
         "events": True,
@@ -99,6 +111,7 @@ def capabilities_payload(
         "hires_fix_loaders": list(img2img_loaders),
         "inpaint": bool(inpaint_loaders),
         "control": bool(control_loaders),
+        "control_img2img": union_img2img and bool(set(control_loaders) & set(img2img_loaders)),
         "quantization": list(quantization),
         "style_lora": True,
         "maintained_plans": True,

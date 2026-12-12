@@ -415,7 +415,7 @@ class RunTaskImg2ImgTest(DaemonUnitTest):
     def test_result_fields(self) -> None:
         _pipe, result, _reference = self.run_img2img(strength=0.55)
         self.assertEqual(
-            set(result), RunTaskTest.RESULT_KEYS | {"strength", "referenceWidth", "referenceHeight"}
+            set(result), RunTaskTest.RESULT_KEYS | {"strength", "referenceWidth", "referenceHeight", "effectiveSteps"}
         )
         self.assertEqual(result["strength"], 0.55)
         self.assertEqual((result["referenceWidth"], result["referenceHeight"]), (1536, 768))
@@ -606,6 +606,7 @@ class RunTaskInpaintTest(DaemonUnitTest):
                 "strength",
                 "referenceWidth",
                 "referenceHeight",
+                "effectiveSteps",
                 "inpaint",
                 "maskWidth",
                 "maskHeight",

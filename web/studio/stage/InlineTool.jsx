@@ -55,6 +55,7 @@ export function InlineTool(props) {
         />
       </div>
       <ToolSubmitBar
+        {...props}
         loraConflict={props.loraConflict}
         onClearToolLora={props.onClearToolLora}
         t={t}

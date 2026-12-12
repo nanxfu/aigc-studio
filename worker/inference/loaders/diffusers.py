@@ -53,6 +53,29 @@ CACHE_TYPES = ("firstBlock",)
 FLUX2_LORA_ADAPTER = "imagen-flux2-lora"
 STYLE_LORA_ADAPTER = "imagen-style"
 ACCEL_LORA_ADAPTER = "imagen-acceleration"
+
+
+def derive_shared_pipeline(factory, base_pipe, **overrides):
+    """Reuse components without generic from_pipe's whole-pipeline dtype cast.
+
+    A base can contain an FP32 VAE beside an FP16/BF16 UNet. Casting and then
+    restoring the VAE loses precision and allocates temporary tensors. Build
+    the same pipeline from its constructor's declared components and config
+    instead; constructors register those objects without copying weights.
+    """
+    components = base_pipe.components
+    config = dict(base_pipe.config)
+    parameters = inspect.signature(factory.__init__).parameters
+    values = {
+        name: overrides[name] if name in overrides else components[name] if name in components else config[name]
+        for name in parameters
+        if name != "self" and (name in overrides or name in components or name in config)
+    }
+    pipe = factory(**values)
+    name = config.get("_name_or_path")
+    if name is not None:
+        pipe.register_to_config(_name_or_path=name)
+    return pipe
 ADAPTER_STATE_ATTR = "_imagen_adapter_state"
 
 _REMOTE_LORA_PREFIX = "url:"

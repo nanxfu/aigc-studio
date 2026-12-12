@@ -16,11 +16,14 @@ import {
   normalizeLocalGpuConfig,
   publicLocalGpuView,
   readLocalGpuConfig,
+  resolveLocalGpuModel,
   saveLocalGpuConfig,
 } from '../local-gpu/config.js'
 import { inspectLoraUrl } from '../local-gpu/lora-reader.js'
 import { createLoraRecipeStore } from '../local-gpu/lora-recipes.js'
 import { probeLocalGpu } from '../local-gpu/probe.js'
+import { localControlImg2imgEngineReady } from '../local-gpu/controlnet.js'
+import { collectLocalGpuBudget, resolveLocalGpuTuning } from '../local-gpu/runtime.js'
 import { presetById } from '../presets.js'
 import { resolveHostRuntimePlan, runtimePlanIdentity } from '../runtime-plans.js'
 
@@ -36,10 +39,38 @@ export function createLocalGpuRoutes({
   environment = null,
   getHfToken = null,
   probeImpl = probeLocalGpu,
+  controlEngineReady = localControlImg2imgEngineReady,
   inspectLoraUrlImpl = inspectLoraUrl,
 } = {}) {
   const rootOf = () => appConfig?.root ?? ''
   const recipeStore = createLoraRecipeStore({ root: rootOf })
+
+  async function controlEditReadiness(state, presetId, variantId, query) {
+    if (query?.get('operation') !== 'img2img') return state
+    const stored = readLocalGpuConfig({ root: rootOf(), env: process.env })
+    const resolved = resolveLocalGpuModel(stored.config, presetId, variantId)
+    const supported = await controlEngineReady(stored.config.serverPath)
+    const base = { ...state, controlImg2img: supported, runnable: false, blockedKey: '' }
+    if (!supported) return { ...base, blockedKey: 'studio.imageTool.controlBackendMissing' }
+    if ((stored.engineReady !== true && stored.ok !== true) || !resolved) return { ...base, blockedKey: 'studio.compute.localGpu.configureHint' }
+    if (!state.ready) return { ...base, blockedKey: 'studio.control.weightHint' }
+    const width = Math.max(256, Math.min(1536, Number(query.get('width')) || 1024))
+    const height = Math.max(256, Math.min(1536, Number(query.get('height')) || 1024))
+    const config = { ...stored.config, ...resolved, defaultPreset: presetId, defaultVariantId: variantId,
+      controlNetPath: state.path, controlNetBytes: state.bytes, width, height }
+    const probe = await probeImpl(config).catch(() => null)
+    if (!probe?.ok) return { ...base, blockedKey: 'studio.compute.localGpu.configureHint' }
+    const hardware = { vramMb: probe.gpu?.vramMb, vramFreeMb: probe.gpu?.vramFreeMb,
+      isIntegrated: probe.gpu?.isIntegrated === true, systemRamMb: Number(probe.memory?.totalBytes || 0) / 1024 ** 2,
+      systemFreeMb: Number(probe.memory?.freeBytes || 0) / 1024 ** 2 }
+    const budget = await collectLocalGpuBudget(config)
+    const tuning = resolveLocalGpuTuning({ config, hardware, budget })
+    const paged = ['disk', 'cpu'].includes(tuning.paramsBackend) || tuning.offloadToCpu
+    const fitsGpu = tuning.availableBytes > 0 && budget.requiredBytes <= tuning.availableBytes * 0.88
+    const fitsRam = hardware.systemFreeMb >= (budget.weightBytes / 1024 ** 2 + 1024)
+    if (!fitsGpu && !(paged && fitsRam)) return { ...base, blockedKey: 'studio.imageTool.controlMemory' }
+    return { ...base, runnable: true, tuning: { paramsBackend: tuning.paramsBackend, offloadToCpu: tuning.offloadToCpu } }
+  }
 
   async function readConfig(_req, res) {
     if (appConfig) await appConfig.whenReady()
@@ -457,7 +488,8 @@ export function createLocalGpuRoutes({
             String(query.get('presetId') || '').trim(),
             String(query.get('variantId') || '').trim(),
           )
-          return sendJson(res, 200, { ok: true, controlNet: state })
+          const checked = await controlEditReadiness(state, String(query.get('presetId') || ''), String(query.get('variantId') || ''), query)
+          return sendJson(res, 200, { ok: true, controlNet: checked })
         }
         let body
         try {

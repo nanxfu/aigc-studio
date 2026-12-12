@@ -199,6 +199,8 @@ export function publicCapabilitiesOf(payload) {
     loaders: strings(capabilities.loaders),
     reference: capabilities.reference === true,
     inpaint: capabilities.inpaint === true,
+    control: capabilities.control === true,
+    control_img2img: capabilities.control_img2img === true,
     quantization: strings(capabilities.quantization),
     ...(capabilities.style_lora === true ? { style_lora: true } : {}),
     ...(profile ? { worker_profile: profile } : {}),

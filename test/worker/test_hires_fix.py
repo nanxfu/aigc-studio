@@ -112,6 +112,37 @@ class HiresFixPlanningTests(unittest.TestCase):
 
 @unittest.skipIf(Image is None, "Pillow is required")
 class HiresFixRuntimeTests(unittest.TestCase):
+    def test_zero_step_guard_and_progress_use_actual_truncated_schedule(self) -> None:
+        for steps, strength, expected in ((4, 0.2, 1), (4, 0.35, 1), (5, 0.35, 1), (6, 0.35, 2), (25, 0.35, 8), (30, 0.35, 10)):
+            with self.subTest(steps=steps, strength=strength):
+                events, calls = [], []
+
+                def fake_run(_pipe, task, reference_image=None, reference_strength=None, on_step=None, **_kwargs):
+                    from worker.inference.sampling import img2img_steps
+
+                    budget = steps if reference_image is None else img2img_steps(steps, reference_strength)
+                    calls.append((reference_image is not None, budget, reference_strength))
+                    for index in range(budget):
+                        on_step(index + 1, budget)
+                    image = Image.new("RGB", (task["width"], task["height"]), (20, 30, 40))
+                    buffer = io.BytesIO()
+                    image.save(buffer, format="PNG")
+                    image.close()
+                    return {"image_b64": base64.b64encode(buffer.getvalue()).decode("ascii")}
+
+                task = {"name": "01", "prompt": "portrait", "negative_prompt": "", "seed": 7, "width": 256, "height": 256, "steps": steps, "cfg": 5}
+                plan = {"strength": strength, "scale": 2, "tiled": "off", "tiledActive": False, "baseWidth": 128, "baseHeight": 128}
+                with mock.patch.object(d, "run_task", side_effect=fake_run), mock.patch.object(d, "_sync_cuda"):
+                    result = d.run_hires_fix_task(None, task, plan, on_step=lambda s, total: events.append((s, total)))
+                total = steps + expected
+                self.assertEqual(calls[1][1], expected)
+                self.assertEqual(result["hiresFix"]["stage2Steps"], expected)
+                self.assertEqual(result["hiresFix"]["requestedStrength"], strength)
+                self.assertEqual(events[0], (0, total))
+                self.assertEqual(events[-1], (total, total))
+                self.assertEqual({value for _, value in events}, {total})
+                self.assertEqual([s for s, _ in events], sorted(s for s, _ in events))
+
     def test_feather_masks_natural_edges_and_blends_exact_canvas(self) -> None:
         mask = hires_fix.feather_mask(
             1024,

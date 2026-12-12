@@ -2153,6 +2153,7 @@
  * 不占光桌内部高度。主行单行横排，窄屏温和换行；覆盖率 / 拦截状态收在下方细注。
  */
 .ofs-tool-bar {
+  container: stage-tool / inline-size;
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
@@ -2341,6 +2342,170 @@
 
 .ofs-tool-blocked {
   color: var(--ofs-warn-ink);
+}
+
+/* 进阶参数留在二级区，灰阶读数提示折叠时仍有自定义设置。 */
+.ofs-tool-advanced-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--ofs-r-sm);
+  background: transparent;
+  color: var(--ofs-ink-2);
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ofs-tool-advanced-toggle:hover,
+.ofs-tool-advanced-toggle[aria-expanded="true"] {
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink);
+}
+
+.ofs-tool-advanced-toggle[aria-expanded="true"] .ofs-icon {
+  transform: rotate(180deg);
+}
+
+.ofs-tool-advanced-count {
+  min-width: 16px;
+  padding: 1px 4px;
+  border-radius: var(--ofs-r-pill);
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.ofs-tool-advanced {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  align-items: start;
+  gap: 12px 16px;
+  max-height: min(38vh, 300px);
+  margin-top: 3px;
+  padding: 12px 2px 4px;
+  border-top: 1px solid var(--ofs-hairline);
+  overflow: auto;
+  scrollbar-color: var(--ofs-ink-4) transparent;
+}
+
+.ofs-tool-advanced-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ofs-tool-advanced-field.is-seed,
+.ofs-tool-advanced-field.is-lora {
+  grid-column: span 2;
+}
+
+.ofs-tool-advanced-field.is-negative {
+  grid-column: 1 / -1;
+}
+
+.ofs-tool-advanced .ofs-field {
+  gap: 6px;
+  margin: 0;
+}
+
+.ofs-tool-advanced .ofs-field-label {
+  color: var(--ofs-ink-3);
+  font-size: 11px;
+}
+
+.ofs-tool-advanced input[type="text"],
+.ofs-tool-advanced select,
+.ofs-tool-advanced textarea {
+  min-width: 0;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink);
+  caret-color: var(--ofs-ink);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ofs-tool-advanced textarea {
+  min-height: 54px;
+  max-height: 120px;
+  resize: vertical;
+}
+
+.ofs-tool-advanced input::placeholder,
+.ofs-tool-advanced textarea::placeholder {
+  color: var(--ofs-ink-3);
+}
+
+.ofs-tool-advanced-toggle:focus-visible,
+.ofs-tool-advanced :focus-visible {
+  outline: 2px solid var(--ofs-accent);
+  outline-offset: 2px;
+}
+
+.ofs-tool-count,
+.ofs-tool-sampling-row,
+.ofs-tool-negative-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ofs-tool-count .ofs-chip {
+  min-width: 32px;
+  min-height: 32px;
+  justify-content: center;
+}
+
+.ofs-tool-count .ofs-chip[aria-pressed="true"] {
+  border-color: var(--ofs-ink-3);
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink);
+}
+
+.ofs-tool-sampling-row input[type="range"] {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 32px;
+  accent-color: var(--ofs-accent);
+}
+
+.ofs-tool-sampling-row .ofs-text-action {
+  flex-shrink: 0;
+}
+
+.ofs-tool-negative-head {
+  justify-content: space-between;
+}
+
+@container stage-tool (max-width: 760px) {
+  .ofs-tool-advanced {
+    max-height: min(24vh, 180px);
+  }
+}
+
+@container stage-tool (max-width: 520px) {
+  .ofs-tool-advanced {
+    grid-template-columns: 1fr;
+  }
+
+  .ofs-tool-advanced-field.is-seed,
+  .ofs-tool-advanced-field.is-lora {
+    grid-column: auto;
+  }
 }
 
 /* ── 图片工具：整图重绘条 ─────────────────────────────────────── */
@@ -4751,5 +4916,38 @@
 .ofs-import-quick-btn:disabled {
   opacity: 0.52;
   cursor: default;
+}
+
+.ofs-tool-advanced-field.is-control {
+  grid-column: 1 / -1;
+  border-bottom: 1px solid var(--ofs-hairline);
+  padding-bottom: 10px;
+}
+
+.ofs-tool-control-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.ofs-tool-control-row img {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  background: var(--ofs-sunken);
+  border: 1px solid var(--ofs-hairline);
+}
+
+.ofs-tool-control-row select {
+  max-width: 130px;
+}
+
+.ofs-tool-control-row input[type='range'] {
+  width: 100px;
+}
+
+.ofs-tool-control-row input[type='checkbox'] {
+  accent-color: var(--ofs-accent);
 }
 

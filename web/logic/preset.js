@@ -115,6 +115,17 @@ export function supportsImg2Img(preset) {
   return Boolean(preset && preset.supportsImg2Img === true)
 }
 
+/** 左栏的单图重绘入口：原生参考模型继续使用参考槽，专用局部重绘与非图像模型不展示。 */
+export function img2imgEntryAvailableOf(preset) {
+  return supportsImg2Img(preset)
+    && preset.supportsReference === false
+    && !inpaintOnlyOf(preset)
+    && preset.mediaType !== 'video'
+    && preset.category !== 'video'
+    && preset.mediaType !== 'mesh3d'
+    && preset.category !== 'mesh3d'
+}
+
 /**
  * 预设是否支持局部重绘（Inpaint）。
  *

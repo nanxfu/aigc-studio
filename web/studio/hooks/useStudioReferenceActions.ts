@@ -4,7 +4,7 @@
 
 import { formatText } from '../../logic/format.js'
 import { isBareImportOf } from '../../logic/generate.js'
-import { presetAvailableForProvider } from '../../logic/preset.js'
+import { img2imgEntryAvailableOf, presetAvailableForProvider } from '../../logic/preset.js'
 import { referenceItemOf, referenceListOf, supportsReferenceOf } from '../../logic/reference.js'
 import type { DomRectLike } from './useStudioFlyEffects.ts'
 
@@ -144,6 +144,25 @@ export function createStudioReferenceActions(deps: StudioReferenceActionsDeps) {
     return openImageTool('img2img', entry)
   }
 
+  /** 单图入口只绑定舞台工具，不添加参考槽，也不回读所选作品的参数到主表单。 */
+  function openImg2imgFromReference(value: unknown) {
+    if (!img2imgEntryAvailableOf(form.activePreset)) {
+      ui.showToast(t('studio.reference.redrawUnavailable'))
+      return false
+    }
+    const reference = referenceItemOf(value)
+    if (!reference) {
+      ui.showToast(t('studio.reference.invalidPath'))
+      return false
+    }
+    const entry = typeof value === 'string'
+      ? entryByPath(reference.path) || { image: reference, item: null }
+      : value && typeof value === 'object' && 'image' in value
+        ? value
+        : entryByPath(reference.path) || { image: reference, item: null }
+    return openImageTool('img2img', entry, { presetId: form.activePreset.id, keepWorkspace: true })
+  }
+
   function resolveVideoPreset() {
     if (
       form.activePreset &&
@@ -213,5 +232,6 @@ export function createStudioReferenceActions(deps: StudioReferenceActionsDeps) {
     useAsReference,
     animateImage,
     referenceToImg2img,
+    openImg2imgFromReference,
   }
 }

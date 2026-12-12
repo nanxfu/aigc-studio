@@ -272,8 +272,8 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
       ui.showToast(t('studio.imageTool.blockedTarget'))
       return false
     }
-    if (form.dirty || form.draftEditing) form.parkDraft()
-    if (!imageTool.openTool(kind, target)) return false
+    if (options.keepWorkspace !== true && (form.dirty || form.draftEditing)) form.parkDraft()
+    if (!imageTool.openTool(kind, target, options)) return false
     if (typeof options.atlasPrompt === 'string' && options.atlasPrompt.trim()) {
       imageTool.patchDraft({ prompt: options.atlasPrompt.trim() })
     }
@@ -281,7 +281,8 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
       imageTool.setPhotoRetouch(options.photoRetouch)
     }
     if (options.recall === true && target.image) recallTarget(target, { notice: false })
-    library.selectImage(target.image ? target : { image: target })
+    // 左栏单图入口只临时展开工具底图：保留主表单工作区焦点，避免裸导入图触发整栏锁定。
+    if (options.keepWorkspace !== true) library.selectImage(target.image ? target : { image: target })
     ui.setCompareOpen(false)
     ui.setView('studio')
     if (options.keepPanel !== true) ui.setPanelMode('form')

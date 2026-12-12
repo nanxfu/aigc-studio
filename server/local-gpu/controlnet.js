@@ -9,7 +9,9 @@
  */
 
 import { mkdir, stat } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
 import { dirname, join } from 'node:path'
+import { promisify } from 'node:util'
 
 import { localGpuControlNetOf } from '../../shared/local-gpu-assets.js'
 import { httpStream } from '../net-stream.js'
@@ -17,6 +19,23 @@ import { prepareAsset, validAsset } from './assets.js'
 
 const verified = new Map()
 const inflight = new Map()
+const engineChecks = new Map()
+const execFileAsync = promisify(execFile)
+
+/** Combined conditioning is advertised only by the audited engine binary. */
+export async function localControlImg2imgEngineReady(serverPath) {
+  const info = await stat(serverPath || '').catch(() => null)
+  if (!info?.isFile()) return false
+  const key = `${serverPath}:${fileSignature(info)}`
+  if (!engineChecks.has(key)) {
+    const check = execFileAsync(serverPath, ['--help'], { windowsHide: true, timeout: 5000, maxBuffer: 256 * 1024 })
+      .then(({ stdout, stderr }) => /commit da1c031\b/.test(`${stdout}\n${stderr}`))
+      .catch(() => false)
+    engineChecks.clear()
+    engineChecks.set(key, check)
+  }
+  return engineChecks.get(key)
+}
 
 function fileSignature(info) {
   return `${Number(info?.size) || 0}:${Number(info?.mtimeMs) || 0}`

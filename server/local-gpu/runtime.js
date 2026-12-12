@@ -22,6 +22,7 @@ import { localGpuAssetOf, localGpuControlNetOf } from '../../shared/local-gpu-as
 import { createLogger } from '../log.js'
 import { isPlainObject } from '../utils/object.js'
 import { isIntegratedGpuName, pickPreferredDevice, probeLocalGpu } from './probe.js'
+import { localControlImg2imgEngineReady } from './controlnet.js'
 
 const execFileAsync = promisify(execFile)
 const defaultLog = createLogger({ scope: 'local-gpu' })
@@ -578,6 +579,7 @@ export class LocalGpuRuntime {
     this.restartTimer = null
     this.logs = new LineRing()
     this.stopping = false
+    this.controlImg2img = false
   }
 
   get alive() {
@@ -704,6 +706,12 @@ export class LocalGpuRuntime {
     })
     await setBelowNormal(child.pid, this.log)
     await this.waitUntilServing()
+    const capabilities = await this.requestJson('/sdcpp/v1/capabilities', { timeoutMs: 5000 }).catch(() => null)
+    const features = capabilities?.features_by_mode?.img_gen || capabilities?.features
+    // control_image is false until --control-net is attached. Verify the engine
+    // separately so an ordinary ready SDXL session can offer its optional input.
+    this.controlImg2img = features?.init_image === true
+      && await localControlImg2imgEngineReady(this.config.serverPath)
     this.status = 'ready'
     await this.writeState()
     return this.info()
@@ -885,6 +893,7 @@ export class LocalGpuRuntime {
       status: this.status,
       budget: this.budget,
       tuning: this.tuning,
+      controlImg2img: this.controlImg2img,
     }
   }
 

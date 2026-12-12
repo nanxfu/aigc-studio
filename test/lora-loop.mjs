@@ -215,7 +215,8 @@ try {
   })
   assert.equal(body.lora.assetId, imported.assetId)
   assert.equal(body.variantId, 'full')
-  assert.equal(body.steps, 7)
+  // 固定步数的 Lightning 档位不接受任意步数；LoRA 与蒙版仍原样保留。
+  assert.equal(body.steps, realvis.steps)
   assert.ok(body.reference.mask, 'local inpaint must carry both LoRA and mask')
   const fake = createFakeContext(root)
   const queue = new JobQueue({ ctx: fake.ctx, session: {}, defaultPreset: 'sdxl-lightning' })

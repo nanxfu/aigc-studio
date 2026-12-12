@@ -87,6 +87,12 @@ class ModelContractTest(DaemonUnitTest):
         self.assertEqual((tasks[0]["hires_fix"]["baseWidth"], tasks[0]["hires_fix"]["baseHeight"]), (1024, 1024))
         self.assertTrue(tasks[0]["hires_fix"]["tiledActive"])
 
+    def test_sdxl_family_declares_hires_fix_from_source_configuration(self):
+        models = d._limit_spec("models")
+        for model_id in ("biglust-v16", "lustify-endgame-dmd2", "wai-nsfw-illustrious", "realvisxl-lightning"):
+            with self.subTest(model=model_id):
+                self.assertTrue(models[model_id]["supportedOperations"]["hiresFix"])
+
     def test_hires_fix_rejects_non_img2img_models_and_image_conditions(self):
         request = generate_spec(
             "flux2",

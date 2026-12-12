@@ -1308,11 +1308,14 @@ def _validate_reference_shapes(spec: dict, tool: str) -> None:
             "reference 与 referenceImages 不能同时使用："
             "单图垫图重绘与原生参考生图是两条互斥路径"
         )
-    if has_control and (has_reference or has_reference_images):
+    reference = spec.get("reference")
+    if has_control and (has_reference_images or (isinstance(reference, dict) and reference.get("mask_b64") is not None)):
         raise RequestError(
-            "control 与 reference / referenceImages 不能同时使用："
-            "ControlNet 结构控制与垫图 / 原生参考图在 Phase 1 是互斥路径"
+            "control 与蒙版 / referenceImages 不能同时使用"
         )
+    pipeline = spec.get("pipeline")
+    if has_control and has_reference and (not isinstance(pipeline, dict) or pipeline.get("loader") not in ("sdxl", "sdxl-lora")):
+        raise RequestError("ControlNet 整图重绘组合仅支持 SDXL")
 
 
 def _model_contract(spec: dict, pipeline_spec: dict, *, limits_for) -> dict | None:  # noqa: ANN001

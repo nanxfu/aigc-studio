@@ -102,6 +102,7 @@ export const PUBLIC_PRESETS = [
       "step": 8
     },
     "recommendedMaxPixels": 1048576,
+    "hiresFixMaxPixels": 4194304,
     "steps": 5,
     "stepRange": null,
     "stepsRange": null,
@@ -122,7 +123,7 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "sdxl-gguf",
     "supportsChinese": false,
     "supportsImg2Img": true,
-    "supportsHiresFix": false,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": true,
@@ -138,7 +139,7 @@ export const PUBLIC_PRESETS = [
     },
     "supportedOperations": {
       "img2img": true,
-      "hiresFix": false,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -318,6 +319,7 @@ export const PUBLIC_PRESETS = [
       "step": 8
     },
     "recommendedMaxPixels": 1048576,
+    "hiresFixMaxPixels": 4194304,
     "steps": 25,
     "stepRange": {
       "min": 18,
@@ -353,7 +355,7 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
-    "supportsHiresFix": false,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": true,
@@ -369,7 +371,7 @@ export const PUBLIC_PRESETS = [
     },
     "supportedOperations": {
       "img2img": true,
-      "hiresFix": false,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -419,6 +421,7 @@ export const PUBLIC_PRESETS = [
       "step": 8
     },
     "recommendedMaxPixels": 1048576,
+    "hiresFixMaxPixels": 4194304,
     "steps": 25,
     "stepRange": {
       "min": 4,
@@ -452,7 +455,7 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
-    "supportsHiresFix": false,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": true,
@@ -468,7 +471,7 @@ export const PUBLIC_PRESETS = [
     },
     "supportedOperations": {
       "img2img": true,
-      "hiresFix": false,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true
@@ -2312,6 +2315,7 @@ export const PUBLIC_PRESETS = [
       "step": 8
     },
     "recommendedMaxPixels": 1048576,
+    "hiresFixMaxPixels": 4194304,
     "steps": 26,
     "stepRange": {
       "min": 6,
@@ -2342,7 +2346,7 @@ export const PUBLIC_PRESETS = [
     "loraLoader": "sdxl",
     "supportsChinese": false,
     "supportsImg2Img": true,
-    "supportsHiresFix": false,
+    "supportsHiresFix": true,
     "supportsReference": false,
     "supportsInpaint": true,
     "supportsControlNet": true,
@@ -2358,7 +2362,7 @@ export const PUBLIC_PRESETS = [
     },
     "supportedOperations": {
       "img2img": true,
-      "hiresFix": false,
+      "hiresFix": true,
       "inpaint": true,
       "reference": false,
       "control": true

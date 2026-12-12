@@ -43,6 +43,7 @@ import {
   supportsInpaint,
 } from './preset.js'
 import { buildOutpaintContentBody } from './outpaint.js'
+import { controlBodyOf } from './control.js'
 
 /** 工具交互形态：新增工具时必须落在三类之一，动作坞按它决定打开方式。 */
 export const IMAGE_TOOL_FORMS = Object.freeze(['instant', 'inline', 'canvas'])
@@ -270,7 +271,8 @@ export function toolPromptPlaceholderOf({ t, toolId, targetPrompt }) {
 
 /** 有限数值；缺失 / 非法返回 null（用于 steps / cfg 这类「没填就用预设推荐值」的字段）。 */
 function finiteNumber(value) {
-  if (value === null || value === undefined || value === '') return null
+  if (value === null || value === undefined || typeof value === 'boolean'
+    || (typeof value === 'string' && value.trim() === '')) return null
   const number = Number(value)
   return Number.isFinite(number) ? number : null
 }
@@ -284,6 +286,45 @@ function presetSteps(preset) {
 function presetCfg(preset) {
   const raw = finiteNumber(preset && preset.cfg)
   return raw === null ? 0 : clampNumber(raw, LIMITS.cfg.min, LIMITS.cfg.max, 0)
+}
+
+/** 当前档位的采样范围；stepRange 是现行字段，stepsRange 兼容旧宿主。 */
+export function imageToolRangesOf(preset) {
+  const rangeOf = (raw, limits) => {
+    const min = finiteNumber(raw?.min)
+    const max = finiteNumber(raw?.max)
+    if (min === null || max === null) return null
+    const lower = Math.max(limits.min, min)
+    const upper = Math.min(limits.max, max)
+    return lower <= upper ? { min: lower, max: upper } : null
+  }
+  return {
+    stepsRange: rangeOf(Object.hasOwn(preset || {}, 'stepRange') ? preset.stepRange : preset?.stepsRange, LIMITS.steps),
+    cfgRange: rangeOf(preset?.cfgRange, LIMITS.cfg),
+  }
+}
+
+/** 留空代表逐次随机；只有契约内的整数能作为固定种子提交。 */
+export function imageToolSeedOf(value) {
+  if (typeof value !== 'string' && typeof value !== 'number') return ''
+  if (typeof value === 'string' && value.trim() === '') return ''
+  const seed = Number(value)
+  return Number.isInteger(seed) && seed >= 0 && seed <= LIMITS.seed.max ? seed : ''
+}
+
+/** 请求、草稿初始化与切模共享的钳制，旧宿主未声明范围时保留全局边界。 */
+export function imageToolParametersOf(preset, input = {}) {
+  const { stepsRange, cfgRange } = imageToolRangesOf(preset)
+  const fixedSteps = !stepsRange && (Object.hasOwn(preset || {}, 'stepRange') || Object.hasOwn(preset || {}, 'stepsRange'))
+  const fixedCfg = !cfgRange && (Object.hasOwn(preset || {}, 'cfgRange') || fixedSteps)
+  const steps = presetSteps(preset)
+  const cfg = presetCfg(preset)
+  return {
+    count: clampInt(finiteNumber(input.count), LIMITS.count.min, LIMITS.count.max, 1),
+    seed: imageToolSeedOf(input.seed),
+    steps: fixedSteps ? steps : clampInt(finiteNumber(input.steps) ?? steps, stepsRange?.min ?? LIMITS.steps.min, stepsRange?.max ?? LIMITS.steps.max, steps),
+    cfg: fixedCfg ? cfg : clampNumber(finiteNumber(input.cfg) ?? cfg, cfgRange?.min ?? LIMITS.cfg.min, cfgRange?.max ?? LIMITS.cfg.max, cfg),
+  }
 }
 
 /** 工具请求体里的蒙版：canvas 形态 + 合法蒙版数据才提交，否则整图处理。 */
@@ -307,9 +348,9 @@ function maskForSubmit(tool, mask) {
  *
  * 行为：
  *  - 宽度 / 高度跟随目标作品，缺失时用预设 size；
- *  - 负向词只在 `negativeActive` 时取 `hintOf(preset)`，否则空串；
+ *  - 负向词生效时优先取手写草稿，未编辑时沿用 `hintOf(preset)`；
  *  - 蒙版只在 canvas 工具且数据合法时提交；
- *  - 张数固定 1、等待 0 秒、自动拉起会话（工具动作都是单张即时任务）。
+ *  - 张数 / 种子 / 采样参数按契约和模型范围钳制；等待 0 秒、自动拉起会话。
  *
  * 目标路径或提示词（含回退）都缺失时返回 null，由调用方给可见提示。
  */
@@ -330,7 +371,7 @@ export function buildImageToolBody(input) {
     ? source.preset
     : list.find((item) => item && item.id === wantedId) || null
   if (!presetCandidate) return null
-  const preset = effectivePresetForVariant(presetCandidate, source.variantId)
+  const preset = effectivePresetForVariant(presetCandidate, source.variantId, source.provider)
 
   const typed = typeof source.prompt === 'string' ? source.prompt.trim() : ''
   const prompt = (typed || toolPromptFallback(source.targetPrompt)).slice(0, LIMITS.prompt.maxChars)
@@ -348,17 +389,22 @@ export function buildImageToolBody(input) {
   const hasMask = Boolean(data)
   const rawStrength = finiteNumber(source.strength)
   const strength = clampMaskStrength(rawStrength === null ? toolStrengthDefaultOf(tool.id, preset) : rawStrength, hasMask)
+  const parameters = imageToolParametersOf(preset, source)
+  // 兼容直接传 negativePrompt 的旧调用方；显式 false 表示仍跟随模型推荐词。
+  const editedNegative = source.negativePromptEdited === true
+    || (source.negativePromptEdited === undefined && typeof source.negativePrompt === 'string')
+  const negativePrompt = source.negativeActive === true && preset.supportsNegative !== false
+    ? (editedNegative ? String(source.negativePrompt ?? '').trim() : hintOf(preset))
+      .slice(0, LIMITS.negativePrompt.maxChars)
+    : ''
 
   const body = {
     presetId: preset.id,
     prompt,
-    negativePrompt: source.negativeActive === true ? hintOf(preset) : '',
+    negativePrompt,
     width: clampSize(rawWidth),
     height: clampSize(rawHeight),
-    steps: source.steps ?? presetSteps(preset),
-    cfg: source.cfg ?? presetCfg(preset),
-    seed: '',
-    count: 1,
+    ...parameters,
     waitSeconds: 0,
     autoStart: true,
     reference: {
@@ -367,6 +413,12 @@ export function buildImageToolBody(input) {
     },
   }
   if (data) body.reference.mask = data
+  if (source.control) {
+    if (tool.id !== 'img2img' || data || preset.supportsControlNet !== true) return null
+    const control = controlBodyOf(source.control)
+    if (!control || (Array.isArray(preset.controlNetModes) && !preset.controlNetModes.includes(control.mode))) return null
+    body.control = control
+  }
   if (source.variantId) body.variantId = source.variantId
   const photoRetouch = source.photoRetouch && typeof source.photoRetouch === 'object' ? source.photoRetouch : null
   if (photoRetouch && typeof photoRetouch.id === 'string' && photoRetouch.id.trim()) {

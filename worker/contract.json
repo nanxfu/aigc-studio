@@ -220,7 +220,7 @@
         },
         "supportedOperations": {
           "control": true,
-          "hiresFix": false,
+          "hiresFix": true,
           "img2img": true,
           "inpaint": true,
           "reference": false
@@ -426,7 +426,7 @@
         },
         "supportedOperations": {
           "control": true,
-          "hiresFix": false,
+          "hiresFix": true,
           "img2img": true,
           "inpaint": true,
           "reference": false
@@ -561,7 +561,7 @@
         "stepsRange": null,
         "supportedOperations": {
           "control": true,
-          "hiresFix": false,
+          "hiresFix": true,
           "img2img": true,
           "inpaint": true,
           "reference": false
@@ -638,7 +638,7 @@
         },
         "supportedOperations": {
           "control": true,
-          "hiresFix": false,
+          "hiresFix": true,
           "img2img": true,
           "inpaint": true,
           "reference": false

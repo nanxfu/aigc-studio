@@ -76,6 +76,8 @@ class RuntimeState:
     # 惰性派生并缓存；与底座共享 unet/vae/text_encoder，只额外持有 ControlNet 权重。
     control_pipe: object | None = None
     control_sig_params: set = field(default_factory=set)
+    control_img2img_pipe: object | None = None
+    control_img2img_sig_params: set = field(default_factory=set)
     control_pipe_base_key: str | None = None
     controlnet: object | None = None
     controlnet_key: str | None = None

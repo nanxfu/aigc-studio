@@ -38,6 +38,8 @@ def clear_active_pipeline_locked(state: Any) -> tuple[Any, Any, Any, Any]:
     state.inpaint_sig_params = set()
     state.control_pipe = None
     state.control_sig_params = set()
+    state.control_img2img_pipe = None
+    state.control_img2img_sig_params = set()
     state.control_pipe_base_key = None
     state.controlnet = None
     state.controlnet_key = None
@@ -114,6 +116,8 @@ def activate_pipeline_state(
         state.inpaint_sig_params = set()
         state.control_pipe = None
         state.control_sig_params = set()
+        state.control_img2img_pipe = None
+        state.control_img2img_sig_params = set()
         state.control_pipe_base_key = None
         state.controlnet = None
         state.controlnet_key = None
@@ -253,6 +257,8 @@ def try_switch_adapters(
         state.inpaint_sig_params = set()
         state.control_pipe = None
         state.control_sig_params = set()
+        state.control_img2img_pipe = None
+        state.control_img2img_sig_params = set()
         state.control_pipe_base_key = None
         state.controlnet = None
         state.controlnet_key = None

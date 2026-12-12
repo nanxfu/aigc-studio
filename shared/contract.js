@@ -282,8 +282,8 @@ export const LIMITS = {
     tileOverlap: 128,
     tiledAbovePixels: 2 * 1024 * 1024,
   },
-  // ControlNet 结构控制（SDXL Union ProMax）：与 `reference`（单图垫图）和
-  // `references`（原生多图参考）是三条互斥路径。`control.image/path` 二选一；
+  // ControlNet 结构控制（SDXL Union ProMax）：可与 SDXL 整图 `reference` 组合；
+  // 与蒙版、`references` 原生多图和 Hires Fix 互斥。`control.image/path` 二选一；
   // strength 按 0.1 步长记录（0.1~2.0 是上游常用区间，只暴露 0.1~1.2），
   // end 控制条件停止生效的采样进度；本地 sd-server 无 control_end 字段时仅写 meta。
   //

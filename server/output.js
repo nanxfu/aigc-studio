@@ -710,6 +710,8 @@ export async function saveJobOutput(ctx, job, results) {
         : {}),
       prompt: job.params.prompt,
       negativePrompt: job.params.negativePrompt ?? '',
+      ...(Number.isInteger(result?.effectiveSteps) ? { effectiveSteps: result.effectiveSteps } : {}),
+      ...(result?.control ? { controlEnd: result.controlEnd, controlEndRequested: result.controlEndRequested } : {}),
     })
 
     // 工作区交付：与归档图片同样的原子写（同目录临时文件 + rename），
@@ -787,6 +789,10 @@ export async function saveJobOutput(ctx, job, results) {
       ? structuredClone(primary.hiresFix)
       : structuredClone(job.params.hiresFix)
   }
+  const effectiveControl = results.find((result) => result?.control === true && Number.isFinite(result.controlEnd))
+  if (effectiveControl && job.params.control) {
+    job.params.control = { ...job.params.control, requestedEnd: effectiveControl.controlEndRequested, end: effectiveControl.controlEnd }
+  }
   // 实际执行报告（ADR-2）：记录真正落地的引擎 / 精度 / offload / 是否降级。
   // 只写 Worker 回报的归一化对象，缺省不伪造；旧产物读取端按 null 处理。
   const executionReport = results.find((item) => item?.executionReport && typeof item.executionReport === 'object')
@@ -853,6 +859,7 @@ export async function saveJobOutput(ctx, job, results) {
       mode: typeof control.mode === 'string' ? control.mode : '',
       strength: Number.isFinite(Number(control.strength)) ? Number(control.strength) : null,
       end: Number.isFinite(Number(control.end)) ? Number(control.end) : null,
+      ...(Number.isFinite(control.requestedEnd) ? { requestedEnd: control.requestedEnd } : {}),
       invert: control.invert === true,
       ...(controlImagePath ? { imagePath: controlImagePath } : {}),
       ...(typeof control.poseId === 'string' && control.poseId.trim() ? { poseId: control.poseId.trim() } : {}),

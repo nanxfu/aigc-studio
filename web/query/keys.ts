@@ -40,6 +40,8 @@ export const studioQueryKeys = {
   // 左栏姿势库与 ControlNet 权重：按 presetId 缓存，切模型才回源。
   poses: (sfw: boolean) => ['studio', 'poses', sfw ? 'sfw' : 'all'] as const,
   controlNet: (presetId: string) => ['studio', 'control-net', presetId] as const,
+  controlNetEdit: (presetId: string, edit: { variantId: string; width: number; height: number }) =>
+    ['studio', 'control-net', presetId, edit] as const,
   // 报价类预检：参数（预算 / 区域 / 偏好）进 key，同一组参数在弹层反复刷新时复用缓存，
   // 显式刷新由 mutation 的 invalidate 驱动，不再靠组件自己维护 alive / 定时器。
   vastQuote: (params: Record<string, unknown>) => ['studio', 'vast-quote', params] as const,

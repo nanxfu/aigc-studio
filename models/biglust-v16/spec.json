@@ -24,6 +24,7 @@
     "step": 8
   },
   "recommendedMaxPixels": 1048576,
+  "hiresFixMaxPixels": 4194304,
   "steps": 25,
   "stepRange": {
     "min": 18,

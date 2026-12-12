@@ -24,6 +24,7 @@
     "step": 8
   },
   "recommendedMaxPixels": 1048576,
+  "hiresFixMaxPixels": 4194304,
   "steps": 5,
   "cfg": 1.5,
   "cfgRange": {

@@ -24,6 +24,7 @@ import { useShotStripStore } from '../stores/useShotStripStore.ts'
 import { useChatThread } from './hooks/useChatThread.js'
 import { useDesktopNotifications } from './hooks/useDesktopNotifications.ts'
 import { useImageTool } from './hooks/useImageTool.js'
+import { useImg2imgImport } from './hooks/useImg2imgImport.ts'
 import { useColabLogin, useKaggleLogin } from './hooks/useKaggleLogin.ts'
 import { useProviderSelection } from './hooks/useProviderSelection.ts'
 import { useReferenceSlot } from './hooks/useReferenceSlot.js'
@@ -157,7 +158,7 @@ export function useStudio(props?: Record<string, any>) {
     defaultPreset,
     provider,
     waitForProvider,
-    getRunContext: () => ({ localGpu: state?.localGpu }),
+    getRunContext: () => ({ localGpu: state?.localGpu, session: control.session }),
     onBlocked: (c: any, p: any) => bridgeRef.current.showRunBlock?.(c, p),
     imageApi: (state && state.imageApi) || null,
     currentPresetId: form.form.presetId,
@@ -365,6 +366,11 @@ export function useStudio(props?: Record<string, any>) {
     openImageTool: nav.openImageTool,
     captureStagePrintRect: fly.captureStagePrintRect,
     triggerReferenceFly: fly.triggerReferenceFly,
+  })
+  const img2imgImport = useImg2imgImport({
+    t,
+    showToast: ui.showToast,
+    onImported: refs.openImg2imgFromReference,
   })
 
   // `stateJobs()` 每次都是新数组：放进 memo，避免草稿结算 effect 每帧空跑。
@@ -690,6 +696,8 @@ export function useStudio(props?: Record<string, any>) {
     animateImage: refs.animateImage,
     switchToReferencePreset: refs.switchToReferencePreset,
     referenceToImg2img: refs.referenceToImg2img,
+    openImg2imgFromReference: refs.openImg2imgFromReference,
+    uploadImg2imgFiles: img2imgImport.uploadFiles,
     uploadReferenceFiles: referenceSlot.uploadFiles,
     reviewJob: nav.reviewJob,
     openWorkshop: workshop.openWorkshop,
@@ -746,6 +754,9 @@ export function useStudio(props?: Record<string, any>) {
       animateImage: fn('animateImage'),
       switchToReferencePreset: fn('switchToReferencePreset'),
       referenceToImg2img: fn('referenceToImg2img'),
+      openImg2imgFromReference: fn('openImg2imgFromReference'),
+      uploadImg2imgFiles: fn('uploadImg2imgFiles'),
+      img2imgUploading: img2imgImport.busy,
       uploadReferenceFiles: fn('uploadReferenceFiles'),
       referenceUploading: referenceSlot.busy,
       referenceFly: fly.referenceFly,
@@ -788,6 +799,7 @@ export function useStudio(props?: Record<string, any>) {
     gen.vastPreflight,
     gen.saladPreflight,
     referenceSlot.busy,
+    img2imgImport.busy,
     fly.referenceFly,
     fly.clearReferenceFly,
     fly.queueFly,

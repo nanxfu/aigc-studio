@@ -53,6 +53,20 @@ export function supportsControlNetOf(preset) {
     && Boolean(preset && typeof preset === 'object' && preset.supportsControlNet === true)
 }
 
+/** Optional stage control input requires an explicit, current backend handshake. */
+export function imageToolControlAvailable({ toolId, preset, provider, session, localReadiness } = {}) {
+  if (toolId !== 'img2img' || !supportsControlNetOf(preset)) return false
+  if (provider === 'local-gpu') return localReadiness?.controlImg2img === true
+  return provider !== 'cloud-api' && session?.state === 'ready' && session.provider === provider
+    && session.capabilities?.control_img2img === true
+}
+
+/** Record the effective short-schedule cutoff in the same terms as Diffusers. */
+export function imageToolControlEnd(end, steps, strength) {
+  const budget = Math.max(1, Math.floor(Number(steps) * Number(strength)))
+  return Math.min(1, Math.max(Number(end), 1 / budget))
+}
+
 export function controlModesOf(preset) {
   const declared = Array.isArray(preset?.controlNetModes) ? preset.controlNetModes : []
   const modes = declared.filter((mode) => CONTROL_MODES.includes(mode))
@@ -413,6 +427,8 @@ function drawDepthFitted(ctx, image, width, height, targetWidth, targetHeight) {
  * `invert` 传 null / undefined 时，只有 lineart / scribble 会按线稿边缘亮度自动判定；
  * canny 固定黑底白边，depth 默认「白近黑远」不自动反相（只有显式 `invert === true`
  * 才输出 `255 - gray`）。
+ * @param {string} source
+ * @param {{ mode?: string, invert?: boolean|null, targetWidth?: number, targetHeight?: number }} [options]
  */
 export async function renderControlImage(
   source,

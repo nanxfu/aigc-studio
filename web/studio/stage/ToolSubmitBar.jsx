@@ -2,7 +2,7 @@
  * 图片工具的轻量提交栏：MaskEditor / OutpaintEditor / InlineTool 共用的
  * 「预设 + 提示词 + 强度 + 提交」一行。
  *
- * 这里只做受控展示，不持有状态：预设、提示词、强度与拦截原因都来自 `useImageTool`，
+ * 参数受控展示，只有进阶区的折叠状态留在本组件；参数与拦截原因都来自 `useImageTool`，
  * 通过 Stage 透传进来。提交走工具自己的请求体，与左栏文生图表单完全无关。
  * 扩图通过可选的 `metaLabel` / `metaPercent` 把覆盖率读数换成「新增画面 {percent}%」，
  * 不传时保持局部重绘的既有文案。
@@ -15,15 +15,20 @@
  *     ├─ .ofs-tool-mask      → 涂抹覆盖率读数（仅画布工具；扩图用 metaLabel 换文案）
  *     └─ .ofs-tool-actions   → 主按钮 .ofs-tool-submit / 退出 .ofs-tool-exit
  */
-
+import React from 'react'
 
 import { LIMITS } from '../../../shared/contract.js'
 
 import { formatText, percentOf } from '../../logic/format.js'
 import { presetLabelOf } from '../../logic/generate.js'
 import { toolSubmitRef } from '../studioDomRefs.js'
+import { imageToolParametersOf, imageToolRangesOf } from '../../logic/imageTool.js'
+import { Icon } from '../icons.jsx'
+import { ToolAdvancedParameters } from './ToolAdvancedParameters.tsx'
 
 export function ToolSubmitBar(props) {
+  const [advancedOpen, setAdvancedOpen] = React.useState(false)
+  const advancedId = React.useId()
   const {
     t,
     tool,
@@ -54,8 +59,21 @@ export function ToolSubmitBar(props) {
   const percent = percentOf(customMeta ? metaPercent : maskCoverage)
   const max = Number.isFinite(Number(strengthMax)) ? Number(strengthMax) : LIMITS.strength.max
   const value = Number.isFinite(Number(strength)) ? Number(strength) : LIMITS.strength.default
-  const busy = submitting === true
+  const busy = submitting === true || props.controlProcessing === true
   const blocked = !canSubmit && Boolean(blockedKey)
+  const showAdvanced = tool?.id === 'img2img' || tool?.id === 'inpaint'
+  const preset = props.effectivePreset || list.find((item) => item.id === presetId)
+  const defaults = imageToolParametersOf(preset)
+  const { stepsRange, cfgRange } = imageToolRangesOf(preset)
+  const changedCount = [
+    (props.count ?? 1) !== 1,
+    String(props.seed ?? '').trim() !== '',
+    props.negativeActive && props.negativePromptEdited,
+    stepsRange && props.steps != null && props.steps !== defaults.steps,
+    cfgRange && props.cfg != null && props.cfg !== defaults.cfg,
+    Boolean(props.styleLora),
+    Boolean(props.control),
+  ].filter(Boolean).length
 
   return (
     <div className="ofs-tool-bar">
@@ -115,6 +133,14 @@ export function ToolSubmitBar(props) {
           </label>
         ) : null}
 
+        {showAdvanced ? (
+          <button type="button" className="ofs-tool-advanced-toggle" aria-expanded={advancedOpen} aria-controls={advancedId} onClick={() => setAdvancedOpen((open) => !open)}>
+            {t('studio.imageTool.advanced')}
+            {changedCount > 0 ? <span className="ofs-tool-advanced-count" aria-label={formatText(t('studio.imageTool.advancedChanged'), { count: changedCount })}>{changedCount}</span> : null}
+            <Icon name="chevronDown" size={12} />
+          </button>
+        ) : null}
+
         <div className="ofs-tool-actions">
           <button
             type="button"
@@ -131,6 +157,8 @@ export function ToolSubmitBar(props) {
           </button>
         </div>
       </div>
+
+      {showAdvanced && advancedOpen ? <ToolAdvancedParameters {...props} controlAvailable={tool?.id === 'img2img' && preset?.supportsControlNet === true && props.controlAvailable === true} effectivePreset={preset} id={advancedId} /> : null}
 
       {showCoverage || blocked ? (
         <div className="ofs-tool-meta">
@@ -151,6 +179,10 @@ export function ToolSubmitBar(props) {
       {props.loraConflict ? <p className="ofs-hint ofs-tool-blocked" role="status">
         {formatText(t('studio.style.crossModelInline'), { model: presetLabelOf(list.find((item) => item.id === presetId)) })}
         {' '}<button type="button" className="ofs-chip" onClick={props.onClearToolLora}>{t('studio.style.removeForEdit')}</button>
+      </p> : null}
+      {props.control && !props.controlAvailable ? <p className="ofs-hint ofs-tool-blocked" role="status">
+        {t('studio.imageTool.controlBackendMissing')}{' '}
+        <button type="button" className="ofs-text-action" disabled={busy} onClick={() => props.onToolControlChange?.(null)}>{t('studio.control.remove')}</button>
       </p> : null}
     </div>
   )
