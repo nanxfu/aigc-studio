@@ -131,6 +131,14 @@ const ERROR_CODE_ALIASES = {
 export function errorKeyOf(code) {
   const raw = typeof code === 'string' ? code.trim() : ''
   const text = ERROR_CODE_ALIASES[raw] ?? raw
+  const stageCodes = new Set([
+    'credentials_invalid', 'api_rate_limited', 'quota_exceeded', 'provider_network_error',
+    'instance_allocation_failed', 'script_build_failed', 'script_push_failed',
+    'remote_start_failed', 'remote_start_timeout', 'dependency_install_failed',
+    'dependency_install_timeout', 'cleanup_failed', 'tunnel_unreachable',
+    'missing_runtime', 'model_load_failed', 'sd_server_crash', 'local_model_missing',
+  ])
+  if (stageCodes.has(text)) return `error.code.${text}`
   const known = new Set([
     'queue_timeout', 'tunnel_timeout', 'health_failed', 'session_ended', 'session_timeout',
     'provision_timeout', 'session_absent', 'oom', 'load_failed', 'model_gated', 'gpu_unavailable',

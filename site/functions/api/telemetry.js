@@ -20,8 +20,14 @@ export const ALLOWED_EVENTS = new Set([
   'session_fail',
   'workshop_op',
   'provider_configured',
-  'mcp_call',
+  'local_model_download',
 ])
+
+const FORBIDDEN_PROP_KEYS = new Set([
+  'prompt', 'negativeprompt', 'apikey', 'token', 'hftoken', 'endpoint', 'endpointurl',
+  'baseurl', 'path', 'filepath', 'sourcepath', 'workspace', 'ip', 'filename', 'modelpath', 'url',
+])
+const utf8Bytes = (text) => new TextEncoder().encode(text).byteLength
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -45,7 +51,7 @@ function sanitizeProps(raw) {
   for (const [key, value] of Object.entries(raw)) {
     if (count >= MAX_PROPS_KEYS) break
     const cleanKey = cleanText(key, 40)
-    if (!cleanKey) continue
+    if (!cleanKey || FORBIDDEN_PROP_KEYS.has(cleanKey.toLowerCase())) continue
     if (typeof value === 'string') {
       out[cleanKey] = cleanText(value, 120)
       count += 1
@@ -73,7 +79,7 @@ export async function handleTelemetryPost(request, env) {
   } catch {
     return jsonResponse({ ok: false, error: 'invalid_body' }, 400)
   }
-  if (!rawText || rawText.length > MAX_BODY_BYTES) {
+  if (!rawText || utf8Bytes(rawText) > MAX_BODY_BYTES) {
     return jsonResponse({ ok: false, error: rawText ? 'payload_too_large' : 'empty_body' }, rawText ? 413 : 400)
   }
 

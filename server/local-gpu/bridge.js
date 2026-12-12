@@ -538,10 +538,23 @@ function progressOf(sdJob, record) {
 function errorOfSdJob(sdJob) {
   const message = sdJob?.error?.message ?? sdJob?.error ?? '本机 GPU 生成失败'
   const text = String(message)
-  const code = isOomError(text)
-    ? 'oom'
-    : 'generation_failed'
+  const code = classifyLocalGpuFailure({ message: text, code: sdJob?.error?.code })
   return { code, message: text.slice(0, 1200) }
+}
+
+/** Fixed anonymous codes only; never use native error text as a telemetry field. */
+export function classifyLocalGpuFailure(error, fallback = 'generation_failed') {
+  const text = String(error?.message ?? error ?? '')
+  if (isOomError(error) || error?.code === 'oom') return 'oom'
+  if (['local_model_missing', 'missing_runtime', 'model_load_failed', 'sd_server_crash'].includes(error?.code)) return error.code
+  if (error?.code === 'ENOENT' && /sd-server|executable|spawn/i.test(text)) return 'missing_runtime'
+  if (/sd-server.*(?:不存在|未配置)|缺少 sd-server|executable.*(?:missing|not found)|运行时.*(?:缺失|不存在)|command not found/i.test(text)) return 'missing_runtime'
+  if (error?.cause?.code === 'ECONNREFUSED') return 'sd_server_crash'
+  if (error?.code === 'load_failed') return 'model_load_failed'
+  if (/model.*(?:not found|missing|不存在)|模型(?:文件)?.*(?:不存在|缺失)|(?:cannot|failed to) open.*(?:gguf|safetensors)/i.test(text)) return 'local_model_missing'
+  if (/failed to load|load.*failed|invalid.*(?:gguf|tensor|model)|模型.*加载失败|lora.*(?:失败|failed)/i.test(text)) return 'model_load_failed'
+  if (/sd-server.*(?:退出|未运行|crash|exited)|ECONNREFUSED|fetch failed|socket hang up/i.test(text)) return 'sd_server_crash'
+  return fallback
 }
 
 function isOomError(error) {
@@ -628,14 +641,20 @@ function observeNativeStage(record, sdJob) {
  *
  * native job 的 `started` / `completed` 是毫秒级 Unix 时间戳；完成时保留最后一个
  * `encoding` 阶段，可用 `stage_elapsed_ms` 把 PNG 编码从模型计算中扣掉。缺少这些
- * 扩展字段的旧引擎返回 null，Host 会保持原来的缺失语义，不虚构耗时。
+ * 扩展字段的旧引擎先读 seconds / elapsed_seconds；都缺失时使用桥接层实测时间，
+ * 从提交完成到接回结果（含旧引擎未拆出的排队/编码与轮询延迟）。
  */
-function inferenceSecondsOfSdJob(sdJob, loadSeconds = null) {
+function inferenceSecondsOfSdJob(sdJob, loadSeconds = null, record = null) {
+  const explicit = [sdJob?.seconds, sdJob?.elapsed_seconds, sdJob?.result?.seconds, sdJob?.result?.elapsed_seconds]
+    .map(finiteNumber).find(value => value !== null && value > 0)
+  if (explicit !== undefined) return explicit
   const started = finiteNumber(sdJob?.started)
   const completed = finiteNumber(sdJob?.completed)
-  const elapsedMs = started !== null && completed !== null && completed >= started
+  const reportedMs = started !== null && completed !== null && completed > started
     ? completed - started
-    : finiteNumber(sdJob?.progress?.elapsed_ms)
+    : [sdJob?.progress?.elapsed_ms, sdJob?.elapsed_ms, sdJob?.duration_ms]
+      .map(finiteNumber).find(value => value !== null && value > 0)
+  const elapsedMs = reportedMs ?? (record?.executionStartedAt ? Math.max(0, Date.now() - record.executionStartedAt) : null)
   if (elapsedMs === null || elapsedMs < 0) return null
   const encodingMs = String(sdJob?.progress?.stage ?? '') === 'encoding'
     ? Math.max(0, finiteNumber(sdJob?.progress?.stage_elapsed_ms) ?? 0)
@@ -664,13 +683,13 @@ export function mapSdJobToRemote(sdJob, record) {
       return {
         status: 'failed',
         job_id: record.id,
-        error: { code: 'generation_failed', message: '本机 GPU 没有返回图片' },
+        error: { code: 'empty_result', message: '本机 GPU 没有返回图片' },
       }
     }
     // 热机复用（coldStart === false）时，params=disk 的每图张量读取与 taesd 预览重载属于常态推理开销，
     // 不应计为冷加载 load_seconds，也不应从单图耗时 seconds 里扣掉。
     const effectiveLoadSeconds = record?.coldStart === false ? 0 : (record.loadSeconds ?? null)
-    const seconds = inferenceSecondsOfSdJob(sdJob, effectiveLoadSeconds)
+    const seconds = inferenceSecondsOfSdJob(sdJob, effectiveLoadSeconds, record)
     if (seconds !== null) {
       // Host 逐张提交，正常只有一张；若引擎批量返回多张，则按张均分，保证汇总不超总耗时。
       const perImageSeconds = Math.round((seconds / results.length) * 100) / 100
@@ -738,7 +757,7 @@ export function localGpuHealthPayload({ info, health, config, idleTimeoutSec = 3
     },
     idle_timeout_sec: idleTimeoutSec,
     last_error: ready ? null : health?.error ?? null,
-    last_error_code: ready ? null : 'remote_error',
+    last_error_code: ready ? null : classifyLocalGpuFailure(health?.error, 'sd_server_crash'),
     hardware: {
       gpu_name: gpu?.name ?? 'Vulkan GPU',
       vram_total_mb: gpu?.memoryHeaps?.find((heap) => heap.deviceLocal)?.sizeMb ?? info?.hardware?.vramMb ?? null,
@@ -879,7 +898,7 @@ export function createLocalGpuBridge({
         return {
           ok: false,
           status: 500,
-          code: 'generation_failed',
+          code: 'model_load_failed',
           message: `本机 GPU 内置 LoRA 挂载失败：${String(error?.message ?? error).slice(0, 400)}`,
         }
       }
@@ -905,7 +924,7 @@ export function createLocalGpuBridge({
         return {
           ok: false,
           status: 500,
-          code: 'generation_failed',
+          code: 'model_load_failed',
           message: `本机 GPU LoRA 准备失败：${String(error?.message ?? error).slice(0, 400)}`,
         }
       }
@@ -1069,6 +1088,7 @@ export function createLocalGpuBridge({
       }
       if (!failure) {
         record.sdJobId = submitted?.id ?? null
+        record.executionStartedAt = Date.now()
         record.status = 'running'
         if (!record.sdJobId) failure = new Error('sd-server 没有返回任务 id')
         // 提交期间已经收到取消：不等 /job 轮询，立刻撤回刚入队的 sd-server 任务。
@@ -1081,7 +1101,7 @@ export function createLocalGpuBridge({
         record.status = 'failed'
         record.completedAt = Date.now()
         record.error = {
-          code: isOomError(failure) ? 'oom' : 'generation_failed',
+          code: classifyLocalGpuFailure(failure),
           message: String(failure?.message ?? failure).slice(0, 1200),
         }
         log?.warn(`local_gpu_submit_failed jobId=${jobId} code=${record.error.code}`)
@@ -1136,7 +1156,7 @@ export function createLocalGpuBridge({
         status: 'failed',
         job_id: id,
         error: {
-          code: isOomError(error) ? 'oom' : 'generation_failed',
+          code: classifyLocalGpuFailure(error, 'sd_server_crash'),
           message: `本机 GPU 任务状态读取失败：${String(error?.message ?? error).slice(0, 1000)}`,
         },
         progress: record.lastProgress ?? { done: 0, total: 1 },
@@ -1185,6 +1205,7 @@ export function createLocalGpuBridge({
           const resubmitted = await currentRuntime.submit(record.request)
           if (resubmitted?.id) {
             record.sdJobId = resubmitted.id
+            record.executionStartedAt = Date.now()
             record.status = 'running'
             record.result = null
             record.error = null

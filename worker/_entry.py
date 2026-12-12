@@ -17,11 +17,14 @@ annotations`，不必再退回"全文拼接到单文件"的写法。
 import base64
 import importlib
 import io
+import json
 import os
 import sys
 import tempfile
 import traceback
 import zipfile
+from pathlib import Path
+from urllib.request import Request, urlopen
 
 # Host 注入点：整行字符串占位，避免 shell / JSON 转义问题。占位符未替换说明这是模板本身。
 EMBEDDED_CONFIG_B64 = "@@CONFIG_B64@@"
@@ -68,11 +71,29 @@ def run() -> None:
     getattr(module, ENTRY_FUNCTION)()
 
 
+def report_launcher_failure(exc: BaseException) -> None:
+    """Import/unpack failures occur before daemon can publish a boot error."""
+    try:
+        config = json.loads(base64.b64decode(EMBEDDED_CONFIG_B64))
+        payload = {"type": "error", "code": "remote_start_failed", "message": f"Launcher failed: {type(exc).__name__}"}
+        endpoint_file = config.get("endpoint_file")
+        if endpoint_file:
+            Path(endpoint_file).write_text(json.dumps(payload), encoding="utf-8")
+        topic = config.get("ntfy_topic")
+        if topic:
+            request = Request(f"https://ntfy.sh/{topic}", data=json.dumps(payload).encode(), method="POST")
+            with urlopen(request, timeout=5):
+                pass
+    except Exception:  # noqa: BLE001 - reporting cannot obscure the original crash
+        pass
+
+
 if __name__ == "__main__":
     try:
         run()
     except SystemExit:
         raise
-    except BaseException:  # noqa: BLE001 - 启动期任何异常都要在 Kaggle 日志里留全栈
+    except BaseException as exc:  # noqa: BLE001 - 启动期任何异常都要在 Kaggle 日志里留全栈
+        report_launcher_failure(exc)
         traceback.print_exc()
         sys.exit(1)

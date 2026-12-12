@@ -78,12 +78,14 @@ try {
     })
     queue.runJob = async (job) => {
       job.status = 'running'
-      job.createdAt = new Date(Date.now() - 9000).toISOString()
-      job.startedAt = new Date(Date.now() - 3000).toISOString()
+      job.createdAt = new Date(Date.now() - 12000).toISOString()
+      job.startedAt = new Date(Date.now() - 9000).toISOString()
       job.loadSeconds = 4.5
       job.peakVramMb = 9123
+      job.transferMs = 100
+      job.pollOverheadMs = 200
       await queue.persistResult(job, [{ seconds: 2.5, width: 1024, height: 1024, seed: 1 }], {
-        startedAt: Date.now() - 3000,
+        startedAt: Date.now() - 9000,
         modelId: 'sdxl-lightning',
       })
     }
@@ -109,6 +111,9 @@ try {
     assert.ok(doneEvent)
     assert.equal(doneEvent.loadMs, 4500)
     assert.equal(doneEvent.inferMs, 2500)
+    assert.equal(doneEvent.transferMs, record.transferMs)
+    assert.equal(doneEvent.pollOverheadMs, record.pollOverheadMs)
+    assert.ok(record.persistMs >= 0)
     queue.dispose()
   })
 
@@ -153,14 +158,14 @@ try {
   await check('Worker 单列下载耗时 / 显存峰值时，分段指标把下载与加载拆开', async () => {
     const job = { createdAt: new Date(Date.now() - 20000).toISOString(), startedAt: new Date(Date.now() - 19000).toISOString() }
     applyRemoteMetrics(job, {
-      load_seconds: 2.2,
+      load_seconds: 20.6,
       download_seconds: 18.4,
       peak_vram_mb: 15000,
     })
     assert.equal(job.loadSeconds, 2.2)
     assert.equal(job.downloadSeconds, 18.4)
     assert.equal(job.peakVramMb, 15000)
-    const metrics = traceMetricsOf(job, [{ seconds: 1.1 }], { startedAt: Date.now() - 19000 })
+    const metrics = traceMetricsOf(job, [{ seconds: 1.1 }], { startedAt: Date.now() - 23000 })
     assert.equal(metrics.downloadMs, 18400)
     assert.equal(metrics.loadMs, 2200)
     assert.equal(metrics.peakVramMb, 15000)

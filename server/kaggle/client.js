@@ -211,7 +211,7 @@ export async function kaggleApiRequest(ctx, { endpoint, body = {}, authorization
     const rawDetail = nonEmptyString(json?.message) ?? nonEmptyString(json?.error) ?? text
     const detail = rawDetail ? logText(rawDetail, 300) : `HTTP ${failureStatus ?? status ?? 'unknown'}`
     log.info(`direct_call endpoint=${endpoint} status=${status ?? 'none'} errorCode=${errorCode} elapsedMs=${Date.now() - startedAt} detail=${detail}`)
-    return { ok: false, status, json, text, errorCode, detail }
+    return { ok: false, status, failureStatus, json, text, errorCode, detail }
   }
 
   log.debug(`direct_ok endpoint=${endpoint} status=${status ?? 'none'} elapsedMs=${Date.now() - startedAt}`)

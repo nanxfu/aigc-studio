@@ -49,6 +49,11 @@ function applyRecord(mgr, record, endpoint) {
     modelId: record.modelId,
     tunnelProvider: record.tunnelProvider,
     startedAt: record.startedAt ?? isoNow(),
+    provisionStartedAt: record.provisionStartedAt || Date.parse(record.startedAt) || Date.now(),
+    // Previously ready sessions are reconnects. An interrupted/failed first
+    // startup may still produce its first ready event after restore.
+    sessionTraceEmitted: Boolean(record.readyAt),
+    remoteStartedAt: Date.now(),
     readyAt: record.readyAt,
     idleTimeoutSec: record.idleTimeoutSec ?? mgr.options.idleTimeoutSec,
     state: 'connecting',
@@ -357,6 +362,7 @@ export async function runRestore(mgr) {
   applyRecord(mgr, record, null)
   mgr.session.kernelStatus = kernelStatus
   if (isKernelQueued(kernelStatus)) {
+    mgr.session.remoteStartedAt = 0
     mgr.transition('provisioning', { phase: 'queue' })
     mgr.session.detail = `已恢复等待队列（${kernelStatus}）`
   } else {

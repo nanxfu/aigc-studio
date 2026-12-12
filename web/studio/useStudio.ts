@@ -119,8 +119,7 @@ export function useStudio(props?: Record<string, any>) {
 
   const provider: string = (state && state.provider) || (control.session && control.session.provider) || 'kaggle'
   const configuredProviderSet = new Set<string>(Array.isArray(state?.configuredProviders) ? state.configuredProviders : [])
-  if (provider) configuredProviderSet.add(provider)
-  if (control.session?.provider) configuredProviderSet.add(control.session.provider)
+  if (control.session?.provider && ['provisioning', 'connecting', 'warming', 'ready'].includes(control.session.state)) configuredProviderSet.add(control.session.provider)
   if (state?.colabAuth?.authorized === true) configuredProviderSet.add('colab')
   if (state?.privateWorker?.endpointUrl) configuredProviderSet.add('private-worker')
   if (state?.localGpu?.ok) configuredProviderSet.add('local-gpu')

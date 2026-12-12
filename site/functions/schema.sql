@@ -68,6 +68,21 @@ CREATE INDEX IF NOT EXISTS idx_events_install_ts ON events(install_id, ts);
 -- WHERE event = 'workshop_op' AND ts >= (strftime('%s', 'now', '-30 days') * 1000)
 -- GROUP BY action ORDER BY uses DESC;
 --
+-- 本机配置后未生成的诊断：仅内置 presetId、阶段、状态与错误码，无路径/文件名。
+-- SELECT json_extract(props, '$.status') AS status,
+--        json_extract(props, '$.phase') AS phase,
+--        json_extract(props, '$.errorCode') AS error_code,
+--        COUNT(*) AS hits, COUNT(DISTINCT install_id) AS installs
+-- FROM events WHERE event = 'local_model_download'
+-- GROUP BY status, phase, error_code ORDER BY hits DESC;
+--
+-- Colab 非推理开销：transferMs 包括 /artifact 下载、解密、临时落盘；
+-- pollOverheadMs 包括提交、远端排队、状态检测和响应传输（扣除 Worker 执行）。
+-- Worker 内部其他耗时和最终落盘另存本地账本 workerOverheadMs / persistMs。
+-- SELECT AVG(json_extract(props, '$.transferMs')) AS avg_transfer_ms,
+--        AVG(json_extract(props, '$.pollOverheadMs')) AS avg_poll_overhead_ms
+-- FROM events WHERE event = 'generate_done' AND json_extract(props, '$.provider') = 'colab';
+--
 -- 6. 各算力后端唤醒耗时（平均 / 中位 / P95）与成功率（session_ready + session_fail）：
 -- SELECT
 --   json_extract(props, '$.provider') AS provider,

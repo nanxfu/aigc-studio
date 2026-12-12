@@ -180,10 +180,12 @@ export function artifactExtensionOf(queue, item, job) {
 }
 
 export async function fetchArtifacts(queue, job, remoteJobId, items, { endpoint, token, signal }) {
+  const transferStartedAt = Date.now()
   const list = Array.isArray(items) ? items : []
   const dir = queue.artifactDirOf(job)
   await mkdir(dir, { recursive: true })
   const output = []
+  const e2eeSession = await queue.e2ee?.session?.().catch(() => null)
   for (const [position, item] of list.entries()) {
     if (!item || typeof item !== 'object') {
       output.push(item)
@@ -205,7 +207,6 @@ export async function fetchArtifacts(queue, job, remoteJobId, items, { endpoint,
     const index = Number.isInteger(item.index) ? item.index : position
     const destPath = join(dir, `${remoteJobId}-${index}.${queue.artifactExtensionOf(item, job)}`)
     const liveEndpoint = () => queue.session?.connection?.()?.endpoint || endpoint
-    const e2eeSession = await queue.e2ee?.session?.().catch(() => null)
     await downloadArtifact(liveEndpoint(), token, remoteJobId, index, {
       destPath,
       sha256,
@@ -225,6 +226,7 @@ export async function fetchArtifacts(queue, job, remoteJobId, items, { endpoint,
     })
     output.push({ ...item, tempPath: destPath })
   }
+  job.transferMs = (job.transferMs || 0) + Math.max(0, Date.now() - transferStartedAt)
   return output
 }
 
@@ -330,6 +332,7 @@ export async function runRemoteImage(
   // SSE 进度（协议 v2）：只降低延迟，任务终态仍以 /job 为准；断流或旧 Worker 静默回退轮询。
   // 一个宿主 job 会拆成多张远端 job，事件按 remoteJobId 过滤，避免上一张的步数串到下一张。
   let stream = null
+  const completion = new AbortController()
   let active = true
   const phaseRank = {
     'remote-queued': 0,
@@ -360,6 +363,7 @@ export async function runRemoteImage(
       e2eeSession,
       onEvent: (event) => {
         if (!active || event?.event !== 'job' || event?.data?.id !== submitted.job_id) return
+        if (['done', 'failed', 'cancelled'].includes(event.data.status)) completion.abort()
         receivePreview(event.data.preview)
         const eventPhase = event.data.phase
         if (
@@ -413,7 +417,8 @@ export async function runRemoteImage(
       // provider 可声明自己的单次轮询超时（Colab 大响应经隧道更慢，8s 不够）。
       requestMs: queue.session?.provider?.jobRequestTimeoutMs,
       // 本机 GPU 走 127.0.0.1 回环，无网络隧道开销；缩短轮询间隔消除张间 0~2s 空等。
-      pollMs: queue.options.pollMs ?? (job.provider === 'local-gpu' ? 250 : undefined),
+      pollMs: queue.options.pollMs ?? (job.provider === 'local-gpu' ? 250 : job.provider === 'colab' ? 1000 : undefined),
+      completionSignal: completion.signal,
       failureGraceMs: queue.options.pollFailureGraceMs,
       backoffMaxMs: queue.options.pollBackoffMaxMs,
       resumeMaxAttempts: queue.options.resumeMaxAttempts,
@@ -508,6 +513,11 @@ export async function runRemoteImage(
     stream?.close()
   }
   applyRemoteMetrics(job, response)
+  const workerSeconds = Number(response?.execution_seconds)
+  if (response?.execution_seconds != null && Number.isFinite(workerSeconds) && workerSeconds >= 0) {
+    job.pollOverheadMs = (job.pollOverheadMs || 0) +
+      Math.max(0, Date.now() - submitStartedAt - Math.round(workerSeconds * 1000))
+  }
   if (queue.disposed) {
     throw Object.assign(new Error('插件已卸载'), { code: 'disposed' })
   }
@@ -522,6 +532,10 @@ export async function runRemoteImage(
  */
 export function applyRemoteMetrics(job, response) {
   if (!job || typeof job !== 'object') return job
+  const remoteSeconds = Number(response?.execution_seconds)
+  if (response?.execution_seconds != null && Number.isFinite(remoteSeconds) && remoteSeconds >= 0) {
+    job.remoteExecutionMs = (job.remoteExecutionMs || 0) + Math.round(remoteSeconds * 1000)
+  }
   // Worker 回报的模型加载耗时（秒）：多图任务按次累加（热机复用为 0，避免第 2 张覆盖第 1 张）。
   // 兼容视频 / 3D 远端结果把 load_seconds / loadSeconds 写在 results[0] 或其 report 内的情况。
   const firstResult = Array.isArray(response?.results) ? response.results[0] : null
@@ -534,9 +548,14 @@ export function applyRemoteMetrics(job, response) {
       ? response.load_seconds
       : fallbackLoad
   const loadSeconds = Number(rawLoad)
+  const rawDownloadSeconds = Number(response?.download_seconds)
+  const download = Number.isFinite(rawDownloadSeconds) && rawDownloadSeconds >= 0 ? rawDownloadSeconds : 0
   if (Number.isFinite(loadSeconds) && loadSeconds >= 0) {
+    // ensure_pipeline measures download + construction. Native sd-cpp has no
+    // download_seconds; split each remote response before accumulating a batch.
+    const exclusiveLoad = Math.max(0, loadSeconds - download)
     job.loadSeconds =
-      Math.round(((Number.isFinite(job.loadSeconds) ? job.loadSeconds : 0) + loadSeconds) * 1000) /
+      Math.round(((Number.isFinite(job.loadSeconds) ? job.loadSeconds : 0) + exclusiveLoad) * 1000) /
       1000
   }
   if (typeof response?.cold_start === 'boolean') {
@@ -546,11 +565,11 @@ export function applyRemoteMetrics(job, response) {
   if (response?.download_seconds !== undefined && response?.download_seconds !== null) {
     const downloadSeconds = Number(response.download_seconds)
     if (Number.isFinite(downloadSeconds) && downloadSeconds >= 0)
-      job.downloadSeconds = downloadSeconds
+      job.downloadSeconds = (job.downloadSeconds || 0) + downloadSeconds
   }
   // 显存峰值（协议 v2 可选字段，旧 Worker 缺省时保持 null）。
   const peakVram = Number(response?.peak_vram_mb ?? response?.gpu_memory?.max_allocated_mb)
-  if (Number.isFinite(peakVram) && peakVram > 0) job.peakVramMb = Math.round(peakVram)
+  if (Number.isFinite(peakVram) && peakVram > 0) job.peakVramMb = Math.max(job.peakVramMb || 0, Math.round(peakVram))
   return job
 }
 
@@ -558,9 +577,11 @@ export async function persistResult(queue, job, results, { startedAt, modelId })
   if (queue.disposed) {
     throw Object.assign(new Error('插件已卸载'), { code: 'disposed' })
   }
+  const persistStartedAt = Date.now()
+  const output = await saveJobOutput(queue.ctx, job, results)
+  job.persistMs = Math.max(0, Date.now() - persistStartedAt)
   job.finishedAt = isoNow()
   job.seconds = Math.round((Date.now() - startedAt) / 100) / 10
-  const output = await saveJobOutput(queue.ctx, job, results)
   if (queue.disposed) {
     throw Object.assign(new Error('插件已卸载'), { code: 'disposed' })
   }
@@ -587,6 +608,8 @@ export async function persistResult(queue, job, results, { startedAt, modelId })
     totalMs: metrics.totalMs,
     peakVramMb: metrics.peakVramMb,
     source: job.source ?? 'studio',
+    transferMs: metrics.transferMs,
+    pollOverheadMs: metrics.pollOverheadMs,
   })
 }
 
@@ -613,6 +636,10 @@ export function emitRunTrace(queue, job, metrics, status) {
       loadMs: metrics.loadMs,
       inferMs: metrics.inferMs,
       execMs: metrics.execMs,
+      transferMs: metrics.transferMs,
+      pollOverheadMs: metrics.pollOverheadMs,
+      workerOverheadMs: metrics.workerOverheadMs,
+      persistMs: metrics.persistMs,
       totalMs: metrics.totalMs,
       peakVramMb: metrics.peakVramMb,
       source: job.source ?? 'studio',
@@ -627,8 +654,8 @@ export function emitRunTrace(queue, job, metrics, status) {
  * - queueWaitMs：入队 → 真正开始执行（含等待会话就绪）；
  * - loadMs：Worker 本次回报的模型加载耗时；缺省 0（热机复用）；
  * - inferMs：results[].seconds 求和，不含下载 / 加载 / 回传；
- * - execMs：开始执行 → 产物落盘；totalMs：入队 → 产物落盘；
- * - coldStart：loadMs > 1000 视为冷加载首图；下载阶段尚未单列，先按加载口径判断。
+ * - execMs：本机模型准备 + 开始执行 → 产物落盘；totalMs：入队 → 产物落盘；
+ * - coldStart：显式冷启标记，旧 Worker 回退到 loadMs > 1000 或下载耗时。
  */
 export function traceMetricsOf(job, results = [], { startedAt = null } = {}) {
   const createdAt = Date.parse(job.createdAt ?? '')
@@ -637,11 +664,11 @@ export function traceMetricsOf(job, results = [], { startedAt = null } = {}) {
     ? startedAt
     : Date.parse(job.startedAt ?? '')
   const finishedAt = Date.now()
-  const loadMs = Number.isFinite(job.loadSeconds) ? Math.round(job.loadSeconds * 1000) : 0
+  const rawLoadMs = Number.isFinite(job.loadSeconds) ? Math.max(0, Math.round(job.loadSeconds * 1000)) : 0
   const prepareMs =
     Number.isFinite(job.prepareMs) && job.prepareMs > 0 ? Math.round(job.prepareMs) : null
-  const downloadMs = Number.isFinite(job.downloadSeconds)
-    ? Math.round(job.downloadSeconds * 1000)
+  const rawDownloadMs = Number.isFinite(job.downloadSeconds)
+    ? Math.max(0, Math.round(job.downloadSeconds * 1000)) + (prepareMs || 0)
     : prepareMs
   const inferSeconds = Array.isArray(results)
     ? results.reduce((sum, item) => {
@@ -651,18 +678,17 @@ export function traceMetricsOf(job, results = [], { startedAt = null } = {}) {
       }, 0)
     : 0
   const execMs = Number.isFinite(executionStartedAt)
-    ? Math.max(0, finishedAt - executionStartedAt)
+    // Local preparation precedes startedAt. Include it so exec = total - queue
+    // remains consistent with the download segment and preparedAt queue base.
+    ? Math.max(0, finishedAt - executionStartedAt) + (prepareMs || 0)
     : null
+  const downloadMs = rawDownloadMs === null ? null : Math.min(rawDownloadMs, execMs ?? rawDownloadMs)
+  const loadMs = Math.min(rawLoadMs, execMs === null ? rawLoadMs : Math.max(0, execMs - (downloadMs || 0)))
   const rawInferMs = Math.round(inferSeconds * 1000)
-  // 若单段回报的 elapsed_seconds 包含了加载/下载时间（导致分段和超过 execMs），按 execMs 扣除加载与下载。
+  // Legacy elapsed_seconds may cover the whole execution. Bound such values
+  // only after splitting download and construction; never double-count loading.
   const nonInferExecMs = loadMs + (Number.isFinite(downloadMs) && downloadMs > 0 ? downloadMs : 0)
-  const inferMs =
-    execMs !== null &&
-    rawInferMs > 0 &&
-    rawInferMs + nonInferExecMs > execMs &&
-    execMs >= nonInferExecMs
-      ? Math.max(0, execMs - nonInferExecMs)
-      : rawInferMs
+  const inferMs = execMs === null ? rawInferMs : Math.min(rawInferMs, Math.max(0, execMs - nonInferExecMs))
   const totalMs = Number.isFinite(createdAt) ? Math.max(0, finishedAt - createdAt) : execMs
   const queueBaseAt =
     Number.isFinite(preparedAt) && (!Number.isFinite(createdAt) || preparedAt >= createdAt)
@@ -684,6 +710,12 @@ export function traceMetricsOf(job, results = [], { startedAt = null } = {}) {
     loadMs,
     inferMs,
     execMs,
+    transferMs: Number.isFinite(job.transferMs) ? job.transferMs : null,
+    // Includes submit/response transport plus polling delay; excludes Worker execution.
+    pollOverheadMs: Number.isFinite(job.pollOverheadMs) ? job.pollOverheadMs : null,
+    workerOverheadMs: Number.isFinite(job.remoteExecutionMs)
+      ? Math.max(0, job.remoteExecutionMs - rawLoadMs - (job.downloadSeconds || 0) * 1000 - rawInferMs) : null,
+    persistMs: Number.isFinite(job.persistMs) ? job.persistMs : null,
     totalMs,
     peakVramMb: Number.isFinite(job.peakVramMb) ? job.peakVramMb : null,
     coldStart,

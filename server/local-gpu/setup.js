@@ -19,6 +19,7 @@ import { readLocalGpuConfig, removeLocalGpuModelConfig, saveLocalGpuConfig } fro
 import { ensureLocalControlNet, localControlNetState } from './controlnet.js'
 import { localGpuEngineReady, prepareLocalGpuEngine } from './engine.js'
 import { listDevicesWithServer, pickPreferredDevice } from './probe.js'
+import { classifyLocalGpuFailure } from './bridge.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -72,6 +73,7 @@ export function createLocalGpuSetup({
   getHfToken = () => '',
   getModelSource = () => 'huggingface',
   now = () => performance.now(),
+  onTelemetry = null,
 } = {}) {
   const root = appConfig?.root ?? ''
   const statePath = root ? join(root, 'local-gpu-setup.json') : ''
@@ -471,6 +473,16 @@ export function createLocalGpuSetup({
     }
     if (!active) {
       const controller = new AbortController()
+      const startedAt = now()
+      const track = (status, errorCode = '') => {
+        try {
+          onTelemetry?.('local_model_download', {
+            provider: 'local-gpu', presetId: targetId, status, errorCode,
+            phase: state.phase, elapsedMs: Math.max(0, Math.round(now() - startedAt)),
+            bytes: state.downloadedBytes || 0, totalBytes: state.totalBytes || 0,
+          })
+        } catch {} // Observability cannot change preparation/cancellation.
+      }
       const dir = current.dir || join(root, 'models')
       resetDownloadReadings()
       state = {
@@ -480,6 +492,7 @@ export function createLocalGpuSetup({
         totalBytes: current.totalBytes,
         message: '',
       }
+      track('started')
       const promise = prepare(targetId, dir, controller.signal).then(() => {
         resetDownloadReadings()
         state = {
@@ -489,14 +502,17 @@ export function createLocalGpuSetup({
           totalBytes: state.totalBytes,
           message: '',
         }
+        track('done')
         return { ...state }
       }).catch((error) => {
         if (controller.signal.aborted) {
+          track('cancelled')
           resetDownloadReadings()
           state = { phase: 'idle', presetId: '', downloadedBytes: 0, totalBytes: 0, message: '' }
           return { ...state }
         }
         const message = error?.message || String(error)
+        track('failed', classifyLocalGpuFailure(error, 'local_model_prepare_failed'))
         log?.warn?.(`local_gpu_setup_failed ${message}`)
         resetDownloadReadings()
         state = {

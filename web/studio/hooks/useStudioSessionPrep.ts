@@ -115,7 +115,6 @@ export function useStudioSessionPrep(deps: UseStudioSessionPrepDeps) {
 
   const configuredProviders = React.useMemo(() => {
     const set = new Set<string>(Array.isArray(state?.configuredProviders) ? state.configuredProviders : [])
-    if (provider) set.add(provider)
     const activeSessionProvider =
       control.session &&
       control.session.state &&

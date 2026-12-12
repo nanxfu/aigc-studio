@@ -223,6 +223,17 @@ const ERROR_LABEL_KEY = {
   capability_missing: 'session.state.errorCapability',
   local_model_missing: 'session.state.localModelMissing',
   artifact_failed: 'session.state.errorArtifact',
+  credentials_invalid: 'session.state.errorAuth',
+  script_build_failed: 'session.state.errorPush',
+  script_push_failed: 'session.state.errorPush',
+  remote_start_timeout: 'session.state.errorTimeout',
+  dependency_install_failed: 'session.state.errorCapability',
+  dependency_install_timeout: 'session.state.errorTimeout',
+  tunnel_unreachable: 'session.state.errorUnreachable',
+  provider_network_error: 'session.state.errorUnreachable',
+  missing_runtime: 'session.state.errorCapability',
+  model_load_failed: 'session.state.localModelMissing',
+  sd_server_crash: 'session.state.errorUnreachable',
 }
 
 /** 胶囊短标签的文案键：申请 GPU 阶段再按 phase 细分推送与排队。 */
@@ -237,7 +248,7 @@ function labelKeyOf(state, phase, session, asleep) {
   }
   if (state === 'error') {
     const code = session && session.error && session.error.code
-    return ERROR_LABEL_KEY[code] || 'session.state.error'
+    return ERROR_LABEL_KEY[code] || (['api_rate_limited', 'quota_exceeded', 'instance_allocation_failed', 'remote_start_failed', 'cleanup_failed'].includes(code) ? `error.code.${code}` : 'session.state.error')
   }
   return `session.state.${state}`
 }

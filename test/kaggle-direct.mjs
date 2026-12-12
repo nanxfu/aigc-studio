@@ -27,6 +27,7 @@ import {
   deleteKernel,
   isKernelMissingResponse,
   kagglePaths,
+  kaggleUsername,
   kernelLogs,
   kernelStatus,
   mapQuota,
@@ -322,6 +323,7 @@ async function checkRequestsAndAuth() {
         assert.equal(probe.auth.errorCode, 'auth_required')
         assert.ok(probe.auth.detail.includes('Unauthenticated'))
         assert.ok(!probe.auth.detail.includes(TOKEN), '详情不得包含 token')
+        await assert.rejects(kaggleUsername({}, { homeDir: home, env: {}, force: true }), error => error.code === 'credentials_invalid')
       } finally {
         fetchMock.restore()
       }
@@ -339,6 +341,7 @@ async function checkRequestsAndAuth() {
         assert.equal(probe.auth.ok, false)
         assert.equal(probe.auth.errorCode, 'unknown')
         assert.ok(!probe.auth.detail.includes(TOKEN))
+        await assert.rejects(kaggleUsername({}, { homeDir: home, env: {}, force: true }), error => error.code === 'provider_network_error')
       } finally {
         fetchMock.restore()
       }
@@ -419,6 +422,7 @@ async function checkRequestsAndAuth() {
       let mode = 'auth'
       const fetchMock = installFetch(() => {
         if (mode === 'auth') return { status: 403, body: { error: { message: 'Permission denied' } } }
+        if (mode === 'rate') return { status: 200, body: { code: 429, message: 'try later' } }
         return { status: 200, body: { error: 'Title must be at least five characters', ref: 'tester/x' } }
       })
       try {
@@ -432,6 +436,10 @@ async function checkRequestsAndAuth() {
         assert.equal(rejected.ok, false)
         assert.equal(rejected.authFailed, false)
         assert.ok(rejected.output.includes('Title must be at least five characters'))
+        mode = 'rate'
+        const limited = await pushKernel({}, folder, { homeDir: home, env: {} })
+        assert.equal(limited.ok, false)
+        assert.equal(limited.code, 429, 'business error status survives HTTP 200')
       } finally {
         fetchMock.restore()
       }

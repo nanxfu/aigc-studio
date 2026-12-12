@@ -6,6 +6,7 @@
  */
 
 import { formatDuration } from './state.js'
+import { remoteBootFailureCode } from '../providers/provider.js'
 
 /** ntfy 会合点的轮询 URL：一次取全部历史消息。 */
 export function rendezvousUrl(ntfyBase, topic) {
@@ -40,7 +41,7 @@ export function parseRendezvousLine(line) {
 /** daemon 的启动失败事件 → 宿主错误码与文案（tunnel_failed 归为隧道超时）。 */
 export function mapRendezvousError(payload) {
   const remoteCode = String(payload?.code ?? 'remote_error')
-  const code = remoteCode === 'tunnel_failed' ? 'tunnel_timeout' : 'remote_error'
+  const code = remoteBootFailureCode(remoteCode, payload?.message)
   return {
     code,
     message: `远端启动失败（${remoteCode}）：${String(payload?.message ?? '无详情').slice(0, 400)}`,

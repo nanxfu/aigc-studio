@@ -75,7 +75,9 @@ def runtime_boot(
     try:
         install_dependencies()
     except Exception as exc:  # noqa: BLE001 - 依赖安装失败由 fail_boot 归一
-        fail_boot("load_failed", short_fn(exc))
+        message = short_fn(exc)
+        code = "dependency_install_timeout" if "timed out" in message.lower() else "dependency_install_failed"
+        fail_boot(code, message)
         return
 
     deps_sec = time.monotonic() - t_deps

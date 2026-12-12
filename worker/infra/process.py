@@ -24,6 +24,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 from collections import deque
 
 from log_ring import log
@@ -53,7 +54,7 @@ IMPORT_CHECK_CODE = (
 )
 
 
-def stream_process(argv: list[str], prefix: str, tail_lines: int = 0) -> tuple[int, list[str]]:
+def stream_process(argv: list[str], prefix: str, tail_lines: int = 0, *, timeout_sec: float = 240) -> tuple[int, list[str]]:
     """跑子进程并把每一行输出写进日志环；可选返回尾部若干行供错误文案使用。"""
     log(f"{prefix} $ {' '.join(argv)}")
     try:
@@ -70,14 +71,34 @@ def stream_process(argv: list[str], prefix: str, tail_lines: int = 0) -> tuple[i
         return -1, []
     assert proc.stdout is not None
     tail: deque[str] = deque(maxlen=tail_lines) if tail_lines > 0 else deque(maxlen=0)
-    for line in proc.stdout:
-        line = line.rstrip()
-        if not line:
-            continue
-        log(f"{prefix} {line}")
-        if tail_lines > 0:
-            tail.append(line)
-    code = proc.wait()
+    timed_out = threading.Event()
+
+    def expire() -> None:
+        timed_out.set()
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+    # readline can block forever without output; a watchdog must kill the child
+    # to close stdout. Keep the existing streaming log and always reap it.
+    timer = threading.Timer(timeout_sec, expire)
+    timer.daemon = True
+    timer.start()
+    try:
+        for line in proc.stdout:
+            line = line.rstrip()
+            if not line:
+                continue
+            log(f"{prefix} {line}")
+            if tail_lines > 0:
+                tail.append(line)
+        code = proc.wait()
+    finally:
+        timer.cancel()
+        proc.stdout.close()
+    if timed_out.is_set():
+        return -1, [*tail, f"dependency command timed out after {timeout_sec}s"]
     log(f"{prefix} 退出码 {code}")
     return code, list(tail)
 
@@ -144,7 +165,7 @@ def run_command_tail(argv: list[str], prefix: str, tail_lines: int = 20) -> tupl
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            timeout=600,
+            timeout=120,
             env=pip_env(),
         )
     except Exception as exc:

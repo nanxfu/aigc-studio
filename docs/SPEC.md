@@ -89,8 +89,8 @@ Host 因此把排队等待拆成四档：
 | :--- | :--- | :--- |
 | 正常 | `elapsed < queueSlowMs`（默认 3 分钟） | 胶囊显示「正在排队等 GPU」，流水线停在排队节点 |
 | 变慢 | `elapsed ≥ queueSlowMs` | 流水线排队节点转琥珀并标「比平时久」，不弹卡、不改变胶囊色调 |
-| 卡住 | `elapsed ≥ queueStalledMs`（默认 10 分钟） | 客户端显示「排队超过 N 分钟还没拿到 GPU」横幅，主操作「换新实例重排」 |
-| 硬超时 | `elapsed ≥ provisionMs`（默认 45 分钟） | 收敛为 `error.queue_timeout`，客户端只给「换新实例重排」一个主操作 |
+| 卡住 | `elapsed ≥ queueStalledMs`（默认 10 分钟） | 配置更长排队预算时显示「排队超过 N 分钟还没拿到 GPU」横幅；默认预算在此时直接硬超时 |
+| 硬超时 | `elapsed ≥ provisionMs`（默认 10 分钟） | 收敛为 `error.queue_timeout`，客户端只给「换新实例重排」一个主操作 |
 
 阈值随 `/state.queuePolicy` 下发（插件配置 `queueSlowMinutes` / `queueStalledMinutes` 可覆盖，卡住档不会早于慢档）。
 
@@ -169,8 +169,24 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `auth_required` | — | 未找到 Kaggle 凭证或凭据失效 |
 | `cli_missing` | — | 本机未安装 `kaggle` CLI |
 | `cli_timeout` | — | `kaggle` CLI 启动超时 |
-| `push_failed` | — | 构建/推送 Kernel 失败 |
-| `queue_timeout` | — | Kaggle GPU 排队超时（默认 45 分钟）；Host 会放弃这次排队并 best-effort 删除旧 Kernel，客户端建议「换新实例重排」 |
+| `push_failed` | — | 旧版本构建/推送失败兜底；新路径按阶段分类 |
+| `credentials_invalid` | — | 平台凭据失效或权限不足，重新授权 |
+| `api_rate_limited` | — | 平台 API 限流（429），稍后重试 |
+| `quota_exceeded` | — | GPU 权益、额度或余额不足 |
+| `provider_network_error` | — | 控制面网络、DNS 或请求超时 |
+| `instance_allocation_failed` | — | 实例分配失败或无容量 |
+| `script_build_failed` | — | 本地启动器或源码包构建失败 |
+| `script_push_failed` | — | Kernel 推送或远端代码上传失败 |
+| `remote_start_failed` | — | 远端进程启动崩溃（含导入前失败） |
+| `remote_start_timeout` | — | RUNNING 后启动超时（默认 8 分钟，与排队预算独立） |
+| `dependency_install_failed` | — | 远端依赖安装或导入校验失败 |
+| `dependency_install_timeout` | — | 依赖安装命令超过 240 秒或导入自检超过 120 秒 |
+| `cleanup_failed` | — | 上次 Colab 分配/释放尚未确认，阻止重复分配 |
+| `tunnel_unreachable` | — | ready 端口无效或本机桥无法连通 |
+| `missing_runtime` | — | 缺少 Kaggle CLI 或本机推理运行时 |
+| `model_load_failed` | — | 本机模型或 LoRA 加载失败 |
+| `sd_server_crash` | — | 本机 sd-server 退出或拒绝连接 |
+| `queue_timeout` | — | Kaggle GPU 排队超时（默认 10 分钟）；Host 会放弃这次排队并 best-effort 删除旧 Kernel，客户端建议「换新实例重排」 |
 | `tunnel_timeout` | — | 容器已启动但隧道未建立 / 会合失败 |
 | `health_failed` | — | 隧道已建立但 `/health` 持续不可达 |
 | `remote_error` | — | 远端 daemon 主动报告错误 |
@@ -2104,7 +2120,7 @@ SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高�
 | **采样步数** | 采样步数 | `(ℹ)` | 模型迭代去噪的步数。SDXL Lightning 推荐 4~8 步，SDXL Base 推荐 25~30 步。 |
 | **引导强度** | 引导强度 (CFG) | `(ℹ)` | 数值越高越贴合提示词，过高可能产生色彩失真。默认推荐 1.5~7.0。 |
 | **Kaggle 账号** | 账号 | `(!)` | Kaggle 账号必须完成手机号绑定。未绑定的账号会被平台静默降级为 CPU，无法出图。 |
-| **云端状态** | 云端就绪 / 正在准备模型 / 正在排队等 GPU | `(ℹ)` | 状态胶囊与生图流水线共用一套阶段文案：推送内核 → Kaggle 排队 → 建立隧道 → 准备模型 → 生成 → 出图完成；多数会话几十秒内启动，超过 3 分钟提示「排队比平时久」，超过 10 分钟给「换新实例重排」横幅，45 分钟硬超时（阈值是经验值，非平台保证）。申请 GPU 阶段（推送 / 排队）实时显示已等待时长；连接与准备模型阶段不显示计时（重连会沿用旧的会话开始时间，读数会虚高）。 |
+| **云端状态** | 云端就绪 / 正在准备模型 / 正在排队等 GPU | `(ℹ)` | 状态胶囊与生图流水线共用阶段文案：推送内核 → Kaggle 排队 → 建立隧道 → 准备模型 → 生成 → 出图完成；超过 3 分钟提示排队变慢，默认 10 分钟排队硬超时。RUNNING 后独立给 8 分钟启动预算（阈值非平台保证，可配置）。重试/恢复保留遥测原始启动计时，等待超时使用本轮恢复窗口。未配置 Kaggle/Colab 凭据时，执行入口先打开授权设置。 |
 | **空闲休眠** | 闲置休眠阈值 | `(ℹ)` | 云端实例默认闲置 30 分钟自动关机，以节省你的每周 30 小时免费 GPU 额度。 |
 | **提示词输入** | 提示词 | `(ℹ)` | 请尽量用英文：九个预设都按英文提示词训练，中文提示词容易偏离预期。输入含中文时会给一条软提示（不拦截生成）。建议包含主体、光影、构图与画风。 |
 
@@ -2254,7 +2270,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
    动作只有两个：主操作「换新实例重排」（`forceNew + replace`：Host 删除旧 Kernel 后推新 Kernel）与
    「继续等待」（只收起横幅，不改变会话）。同一轮排队只弹一次，重排后换了 `startedAt` 才会再次触发。
    阈值取 `TIMEOUTS.queueStalledMs`（默认 10 分钟，配置 `queueStalledMinutes`）。
-3. **45 分钟硬超时卡收敛**：`queue_timeout` 错误卡的「继续等待当前队列」「打开 Kaggle Kernel」两个动作删除，
+3. **10 分钟硬超时卡收敛**：`queue_timeout` 错误卡的「继续等待当前队列」「打开 Kaggle Kernel」两个动作删除，
    只保留主操作「换新实例重排」、次级「查看日志」与关闭；文案改为确定表述，不再出现「该 Kernel 可能仍在
    队列中」这类不确定提示，也不再要求用户去 Kaggle 网页手动停止旧任务（Host 会自动清理）。
 4. **换新实例重排不打断排队任务**：重排只替换远端会话，本地 `waiting-session` / `queued` 任务继续等待新会话，

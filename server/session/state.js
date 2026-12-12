@@ -52,6 +52,7 @@ export function emptySession(options = {}) {
     // 本轮启动计时起点（进入 provisioning 的第一拍）与「已写过 session 埋点」标记：
     // 每轮 start 都会整体替换 session，因此天然随轮次重置（见 session.js 的 emitSessionTrace）。
     provisionStartedAt: 0,
+    remoteStartedAt: 0,
     sessionTraceEmitted: false,
     modelId: null,
     tunnelProvider: null,

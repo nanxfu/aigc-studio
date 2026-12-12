@@ -25,7 +25,7 @@ export const TELEMETRY_EVENTS = Object.freeze([
   'session_fail',
   'workshop_op',
   'provider_configured',
-  'mcp_call',
+  'local_model_download',
 ])
 
 const ALLOWED_EVENTS = new Set(TELEMETRY_EVENTS)
@@ -42,6 +42,10 @@ const FORBIDDEN_PROP_KEYS = new Set([
   'filepath',
   'sourcepath',
   'workspace',
+  'ip',
+  'filename',
+  'modelpath',
+  'url',
 ])
 
 function isTestProcess() {
@@ -179,6 +183,7 @@ export function createTelemetry({
       lang: resolvedLang,
       props: sanitizeTelemetryProps(props),
     }
+    if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > 4096) return false
 
     const controller = new AbortController()
     const entry = { controller }

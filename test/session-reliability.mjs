@@ -321,7 +321,7 @@ async function scenarioPushFailureCleansFolder() {
   const session = makeSession({ ntfyPort: ntfy.port, deps })
   try {
     const snapshot = await session.start(PRESET)
-    check('push 失败转为 push_failed', snapshot.state === 'error' && snapshot.error?.code === 'push_failed', JSON.stringify(snapshot.error))
+    check('push 配额失败转为 quota_exceeded', snapshot.state === 'error' && snapshot.error?.code === 'quota_exceeded', JSON.stringify(snapshot.error))
     check('push 失败清理临时 Kernel 目录', removed.includes(kernelDir), JSON.stringify(removed))
     check('本地不保留临时目录引用', session.kernelFolder === null)
   } finally {

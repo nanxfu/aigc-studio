@@ -26,7 +26,7 @@ import {
   isPendingCleanupExpired,
   readPendingCleanup,
 } from '../session/pending-cleanup.js'
-import { ProviderError } from '../providers/provider.js'
+import { ProviderError, providerFailureCode, remoteBootFailureCode } from '../providers/provider.js'
 import {
   KernelSocket,
   ProbeError,
@@ -80,10 +80,25 @@ export function colabTunnelMode(env = process.env) {
 
 /** 启动器命令行：脱离 Kernel 会话常驻，输出落到文件，Host 可随时读回。 */
 const START_DAEMON_CODE = `
-import subprocess, sys
+import subprocess, sys, threading, json
+from pathlib import Path
+Path('${ENDPOINT_FILE}').unlink(missing_ok=True)
 _log = open('${DAEMON_LOG}', 'w')
 _proc = subprocess.Popen([sys.executable, '-u', '${BOOTSTRAP_PATH}'],
                          stdout=_log, stderr=subprocess.STDOUT, start_new_session=True)
+def _watch_daemon(proc):
+    code = proc.wait()
+    if code != 0:
+        path = Path('${ENDPOINT_FILE}')
+        # Keep a more specific error already written by the daemon/launcher.
+        try:
+            if json.loads(path.read_text()).get('type') == 'error':
+                return
+        except Exception:
+            pass
+        path.write_text(json.dumps({'type': 'error', 'code': 'remote_start_failed',
+                                    'message': 'Colab daemon exited (code=%s)' % code}))
+threading.Thread(target=_watch_daemon, args=(_proc,), daemon=True).start()
 print(_proc.pid)
 `
 
@@ -148,7 +163,8 @@ export class ColabProvider {
     try {
       return await accessToken({ log: this.log })
     } catch (error) {
-      throw new ProviderError(isColabAuthError(error) ? 'auth_required' : 'remote_error',
+      const missing = error?.code === 'auth_required'
+      throw new ProviderError(missing ? 'auth_required' : isColabAuthError(error) ? 'credentials_invalid' : providerFailureCode(error, 'credentials_invalid'),
         isColabAuthError(error) ? this.authHint : '暂时无法访问 Colab 凭据或网络，请稍后重试', { cause: error })
     }
   }
@@ -216,7 +232,7 @@ export class ColabProvider {
     const accountId = credentialAccount(await readCredentials())
     // 未释放的旧 VM 先清理，失败时阻止继续分配，避免重试累积费用。
     if (!await this.cleanupAssignments()) {
-      throw new ProviderError('remote_error', this.#cleanupFailureMessage())
+      throw new ProviderError('cleanup_failed', this.#cleanupFailureMessage())
     }
     await this.#assertAccount(accountId)
     if (run.signal?.aborted || run.isCurrent?.() === false) throw new ProviderError('stale', '启动已取消')
@@ -237,9 +253,10 @@ export class ColabProvider {
     } catch (error) {
       if (!error.assignmentUncertain) await forgetAssignment(this.ctx, requestId)
       if (error instanceof ProbeError && error.status === 400) {
-        throw new ProviderError('gpu_unavailable', `账号没有 ${gpu} 的配额或权益：先换一档 GPU 再试`)
+        throw new ProviderError('quota_exceeded', `账号没有 ${gpu} 的配额或权益：先换一档 GPU 再试`)
       }
-      throw new ProviderError('push_failed', `申请 Colab 实例失败：${error?.message ?? error}`, { cause: error })
+      if (run.signal?.aborted || run.isCurrent?.() === false) throw new ProviderError('stale', '启动已取消')
+      throw new ProviderError(providerFailureCode(error, 'instance_allocation_failed'), `申请 Colab 实例失败：${error?.message ?? error}`, { cause: error })
     }
 
     const handle = {
@@ -257,6 +274,7 @@ export class ColabProvider {
     }
 
     this.lastHandle = handle
+    let failureStage = 'script_build_failed'
     try {
       rememberAssignment(this.ctx, handle)
       await forgetAssignment(this.ctx, requestId)
@@ -276,6 +294,7 @@ export class ColabProvider {
           ...(tunnelMode === 'none' ? { port: 0 } : {}),
         },
       })
+      failureStage = 'script_push_failed'
       await uploadFile(this.#assignmentOf(handle), BOOTSTRAP_PATH, launcher, { signal: run.signal })
       if (tunnelMode === 'none') {
         // 桥 agent 独立上传：Kernel 里 import 它，与 daemon 的 ZIP 包互不影响。
@@ -285,6 +304,7 @@ export class ColabProvider {
       this.log.info(`colab_tunnel_mode mode=${tunnelMode}`)
 
       onProgress({ phase: 'queue', detail: '代码已上传，正在启动远端 daemon', persist: false })
+      failureStage = 'remote_start_failed'
       handle.kernelId = await createKernel(this.#assignmentOf(handle))
       onProgress({ phase: 'queue', kernelId: handle.kernelId, detail: '远端代码已启动，等待 Worker 就绪', persist: false })
       const socket = new KernelSocket(this.#assignmentOf(handle), handle.kernelId, { log: this.log })
@@ -298,9 +318,10 @@ export class ColabProvider {
     } catch (error) {
       // 启动半途失败：立刻释放实例，别让它空烧 CCU。
       await this.teardown(run, handle, { reason: 'provision_failed' }).catch(() => {})
+      if (run.signal?.aborted || run.isCurrent?.() === false) throw new ProviderError('stale', '启动已取消')
       throw error instanceof ProviderError
         ? error
-        : new ProviderError('push_failed', `启动 Colab 远端失败：${error?.message ?? error}`, { cause: error })
+        : new ProviderError(providerFailureCode(error, failureStage), `启动 Colab 远端失败：${error?.message ?? error}`, { cause: error })
     }
   }
 
@@ -309,7 +330,7 @@ export class ColabProvider {
     if (!handle?.assignmentEndpoint) return null
     await this.#refreshProxyIfNeeded(handle)
     // 启动慢（装依赖）时也要保活：借这一拍顺手补一次心跳，内部有 30s 节流。
-    await this.#beatIfDue(handle).catch((error) => this.log.debug('colab_beat_skip', String(error?.message ?? error)))
+    void this.#beatIfDue(handle).catch((error) => this.log.debug('colab_beat_skip', String(error?.message ?? error)))
 
     const text = await readFileText(this.#assignmentOf(handle), ENDPOINT_FILE).catch(() => null)
     if (!text) return null
@@ -320,7 +341,7 @@ export class ColabProvider {
       return null
     }
     if (payload?.type === 'error') {
-      throw new ProviderError(mapBootError(payload.code), String(payload.message || '远端启动失败').slice(0, 700))
+      throw new ProviderError(remoteBootFailureCode(String(payload.code), payload.message), String(payload.message || '远端启动失败').slice(0, 700))
     }
     if (!payload?.endpoint) return null
     if (payload.provider === 'colab_local') {
@@ -347,7 +368,7 @@ export class ColabProvider {
     }
     const remotePort = Number(payload.port)
     if (!Number.isInteger(remotePort) || remotePort <= 0) {
-      throw new ProviderError('remote_error', 'Colab ready 事件缺少有效端口，无法建立本机桥')
+      throw new ProviderError('tunnel_unreachable', 'Colab ready 事件缺少有效端口，无法建立本机桥')
     }
 
     let start = this.bridgeStarts.get(endpoint)
@@ -388,7 +409,13 @@ export class ColabProvider {
         this.log.warn('colab_bridge_start_failed', endpoint)
       })
     }
-    const started = await start
+    let started
+    try {
+      started = await start
+    } catch (error) {
+      if (run?.signal?.aborted || run?.isCurrent?.() === false) throw new ProviderError('stale', '启动已取消')
+      throw new ProviderError(providerFailureCode(error, 'tunnel_unreachable'), `Colab 本机桥连接失败：${error?.message ?? error}`, { cause: error })
+    }
     handle.endpointUrl = started.url
     return { endpointUrl: started.url, channel: 'colab_local' }
   }
@@ -690,7 +717,7 @@ export class ColabProvider {
           await forgetAssignment(this.ctx, record.requestId)
           if (!(await this.teardown(null, handle, { reason: 'uncertain_assignment' })).ok) markIssue('unreleased_endpoint')
         } catch (error) {
-          if (error instanceof ProviderError && error.code === 'auth_required') {
+          if (error instanceof ProviderError && ['auth_required', 'credentials_invalid'].includes(error.code)) {
             markIssue('account_mismatch')
           } else {
             this.log.warn(`colab_assignment_lookup_failed detail=${error?.message ?? error}`)
@@ -724,9 +751,3 @@ export function createColabProvider(input = {}) {
 }
 
 export default createColabProvider
-
-/** 远端启动失败码 → 会话失败码（未登记的回退 remote_error）。 */
-function mapBootError(code) {
-  const known = new Set(['auth_required', 'push_failed', 'gpu_unavailable', 'model_gated', 'remote_error'])
-  return known.has(String(code)) ? String(code) : 'remote_error'
-}

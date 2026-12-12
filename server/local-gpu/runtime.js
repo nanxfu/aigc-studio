@@ -806,7 +806,7 @@ export class LocalGpuRuntime {
       }
       if (!response.ok) {
         const message = payload?.error?.message ?? payload?.error ?? payload?.message ?? `HTTP ${response.status}`
-        throw Object.assign(new Error(String(message)), { status: response.status, payload })
+        throw Object.assign(new Error(String(message)), { status: response.status, payload, code: payload?.error?.code })
       }
       return payload
     } finally {

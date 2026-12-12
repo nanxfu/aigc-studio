@@ -125,7 +125,7 @@ try {
       await assert.rejects(accessToken({ log }), error => !isColabAuthError(error))
       assert.equal((await readAuthSummary()).authorized, true)
       const provider = new ColabProvider({ ctx, log })
-      await assert.rejects(provider.provision({}, {}), error => error.code === 'remote_error')
+      await assert.rejects(provider.provision({}, {}), error => error.code === 'provider_network_error')
     } finally { await auth.dispose() }
   })
 
@@ -160,7 +160,7 @@ try {
     await entered.promise
     assert.equal((await recordedAssignments(ctx))[0].endpoint, 'early-vm')
     assert.equal(provider.buildPendingCleanupRecord().handle.assignmentEndpoint, 'early-vm')
-    gate.resolve(); assert.equal((await pending).code, 'push_failed')
+    gate.resolve(); assert.equal((await pending).code, 'script_push_failed')
     assert.equal((await recordedAssignments(ctx))[0].cleanup, true)
     rememberAssignment(ctx, { assignmentEndpoint: 'second-vm' }, { cleanup: true })
     globalThis.fetch = async () => json({}, 404)
@@ -182,7 +182,7 @@ try {
       throw new Error('unexpected call')
     }
     const provider = new ColabProvider({ ctx, log })
-    await assert.rejects(provider.provision({}, {}), error => error.code === 'push_failed')
+    await assert.rejects(provider.provision({}, {}), error => error.code === 'instance_allocation_failed')
     const [pending] = await recordedAssignments(ctx)
     assert.ok(pending.requestId); assert.equal(creates, 1)
     globalThis.fetch = async (url, options) => {
@@ -217,7 +217,7 @@ try {
     const provider = new ColabProvider({ ctx, log })
     await assert.rejects(
       provider.provision({}, { daemonConfig: {} }),
-      error => error.code === 'push_failed' && /503/.test(error.message),
+      error => error.code === 'instance_allocation_failed' && /503/.test(error.message),
     )
     assert.equal(postCount, 1)
     assert.equal((await recordedAssignments(ctx)).length, 1)
@@ -233,7 +233,7 @@ try {
     }
     await assert.rejects(
       provider.provision({}, { daemonConfig: {} }),
-      error => error.code === 'remote_error' && /申请状态尚未确认/.test(error.message),
+      error => error.code === 'cleanup_failed' && /申请状态尚未确认/.test(error.message),
     )
     assert.equal((await recordedAssignments(ctx)).length, 1)
 
@@ -277,7 +277,7 @@ try {
     } finally { await auth.dispose() }
     await writeCredentials({ ...freshCredentials(), email: 'other@example.invalid' })
     assert.equal((await provider.teardown(null, handle)).ok, false); assert.equal(requests, 0)
-    await assert.rejects(provider.provision({}, {}), error => error.code === 'remote_error')
+    await assert.rejects(provider.provision({}, {}), error => error.code === 'cleanup_failed')
     assert.equal(requests, 0)
     await forgetAssignment(ctx, 'owned-vm')
   })
@@ -371,6 +371,24 @@ try {
     assert.equal(colabTunnelMode({ AIGC_STUDIO_COLAB_TUNNEL: 'none' }), 'none')
     assert.equal(colabTunnelMode({ AIGC_STUDIO_COLAB_TUNNEL: 'colab_local' }), 'none')
     assert.equal(colabTunnelMode({ AIGC_STUDIO_COLAB_TUNNEL: 'cloudflar' }), 'none')
+  })
+
+  await check('Colab 分配错误区分鉴权、限流、权益和容量，ready 文件保留具体启动原因', async () => {
+    await writeCredentials(freshCredentials())
+    for (const [status, code] of [[403, 'credentials_invalid'], [429, 'api_rate_limited'], [400, 'quota_exceeded'], [412, 'instance_allocation_failed']]) {
+      globalThis.fetch = async () => json({}, status)
+      const provider = new ColabProvider({ ctx, log })
+      await assert.rejects(provider.provision({}, {}), error => error.code === code)
+    }
+    const provider = new ColabProvider({ ctx, log })
+    provider.lastBeatAt = Date.now()
+    const handle = { assignmentEndpoint: 'boot-test', proxyUrl: 'https://runtime.invalid', proxyToken: 'fake', proxyTokenExpiresAt: Date.now() + 3600000 }
+    for (const code of ['load_failed', 'model_gated', 'dependency_install_failed', 'dependency_install_timeout']) {
+      globalThis.fetch = async () => json({ format: 'text', content: JSON.stringify({ type: 'error', code, message: 'boot failed' }) })
+      await assert.rejects(provider.pollEndpoint({}, handle), error => error.code === code)
+    }
+    globalThis.fetch = async () => json({ format: 'text', content: JSON.stringify({ type: 'ready', provider: 'colab_local', endpoint: 'http://127.0.0.1', port: 0 }) })
+    await assert.rejects(provider.pollEndpoint({}, handle), error => error.code === 'tunnel_unreachable')
   })
 
   await check('pollEndpoint：colab_local 建桥幂等且把 endpointUrl 指向本机回环', async () => {

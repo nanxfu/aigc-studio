@@ -121,6 +121,7 @@ export class SessionManager {
       idleTimeoutSec: TIMEOUTS.idleShutdownSec,
       provisionTimeoutMs: TIMEOUTS.provisionMs,
       tunnelTimeoutMs: TIMEOUTS.tunnelMs,
+      remoteStartTimeoutMs: TIMEOUTS.remoteStartMs,
       healthyIntervalMs: TIMEOUTS.healthyPollMs,
       // ready 阶段失联后允许的重新会合时长，超过即判定会话失效。
       recoveryTimeoutMs: TIMEOUTS.recoveryMs,
@@ -891,6 +892,7 @@ export class SessionManager {
       errorCode,
       token: this.secret.token,
       topic: this.secret.topic,
+      provisionStartedAt: this.session.provisionStartedAt,
     }
   }
 
@@ -901,6 +903,7 @@ export class SessionManager {
    * @returns {Promise<{ kind: 'reattached', snapshot: object } | { kind: 'stale' } | { kind: 'push_new' }>}
    */
   async tryReattachCandidate(candidate, epoch) {
+    const provisionStartedAt = candidate.provisionStartedAt || Date.parse(this.session.startedAt) || Date.now()
     this.clearTimers()
     this.healthMisses = 0
     this.reconnectAttempts = 0
@@ -952,6 +955,8 @@ export class SessionManager {
       kernelStatus: nextStatus,
       idleTimeoutSec: candidate.idleTimeoutSec,
       startedAt: isoNow(),
+      provisionStartedAt,
+      remoteStartedAt: isKernelQueued(nextStatus) ? 0 : Date.now(),
     }
     if (isKernelQueued(nextStatus)) {
       this.transition('provisioning', { phase: 'queue' })
@@ -1174,6 +1179,7 @@ export class SessionManager {
       }
       this.handle = handle
       this.kernelFolder = handle?.folderDir ?? null
+      if (this.provider.id === 'colab') this.session.remoteStartedAt = Date.now()
 
       this.watch()
       return this.snapshot()
@@ -1317,6 +1323,7 @@ export class SessionManager {
 
   /** 会合轮询的一拍：具体协议由 provider 决定（Kaggle=ntfy，Colab=Jupyter 通道）。 */
   pollTunnel() {
+    const epoch = this.epoch
     // Kaggle 的超时收敛与日志尾在 tunnel-watcher 里；其它 provider 只在这里做通用超时判定。
     if (
       this.provider.id !== 'kaggle' &&
@@ -1325,11 +1332,12 @@ export class SessionManager {
       this.elapsedMs() > this.options.provisionTimeoutMs
     ) {
       const minutes = Math.round(this.options.provisionTimeoutMs / 60000)
-      this.fail('queue_timeout', `等待远端实例超时（${minutes} 分钟），点「唤醒」重试`)
+      this.fail(this.provider.id === 'colab' ? 'remote_start_timeout' : 'queue_timeout', `等待远端实例超时（${minutes} 分钟），点「唤醒」重试`)
       return Promise.resolve(null)
     }
     return Promise.resolve(this.provider.pollEndpoint(this, this.handle))
       .then((found) => {
+        if (!this.canPoll(epoch)) return null
         if (!found?.endpointUrl) {
           const patch = {}
           if (found?.detail && typeof found.detail === 'string' && found.detail !== this.session.detail) {
@@ -1356,6 +1364,7 @@ export class SessionManager {
         return found
       })
       .catch((error) => {
+        if (!this.canPoll(epoch)) return null
         if (error?.name === 'ProviderError' && error.code) {
           this.fail(error.code, error.message, { logsTail: error.logsTail })
           return null

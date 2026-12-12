@@ -21,7 +21,7 @@ import { TIMEOUTS } from '../../shared/contract.js'
 import { localGpuModelKeyOf } from '../../shared/local-gpu-assets.js'
 import { createLogger } from '../log.js'
 import { requestLogs } from '../remote.js'
-import { createLocalGpuBridge } from '../local-gpu/bridge.js'
+import { createLocalGpuBridge, classifyLocalGpuFailure } from '../local-gpu/bridge.js'
 import { localGpuSignatureOf, readLocalGpuConfig, resolveLocalGpuModel, saveLocalGpuConfig } from '../local-gpu/config.js'
 import { localControlNetState } from '../local-gpu/controlnet.js'
 import { ensureLocalLora } from '../local-gpu/loras.js'
@@ -63,7 +63,7 @@ function configErrorOf(result) {
     : '本机推理引擎尚未就绪，请先在设置中完成环境准备'
   const where = result?.configPath ? `（配置文件：${result.configPath}）` : ''
   return new ProviderError(
-    'worker_unreachable',
+    classifyLocalGpuFailure(new Error(detail), 'worker_unreachable'),
     `本机 GPU 尚未就绪：${detail}${where}`,
   )
 }
@@ -551,7 +551,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
       } catch (error) {
         if (error instanceof ProviderError) throw error
         throw new ProviderError(
-          'worker_unreachable',
+          classifyLocalGpuFailure(error, 'worker_unreachable'),
           `本机 GPU 启动失败：${String(error?.message ?? error).slice(0, 900)}`,
           { cause: error },
         )
@@ -563,7 +563,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
       const health = await current.bridge.health()
       current.health = health
       if (health.phase === 'error') {
-        throw new ProviderError('remote_error', `本机 GPU 处于错误状态：${String(health.last_error ?? '未知')}`)
+        throw new ProviderError(classifyLocalGpuFailure(health.last_error, 'sd_server_crash'), `本机 GPU 处于错误状态：${String(health.last_error ?? '未知')}`)
       }
       manager?.applyHealthDetails?.(health)
       onProgress({ phase: 'push', detail: '本机 GPU 已就绪' })

@@ -62,6 +62,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     log,
     getHfToken: () => settings?.current?.()?.hfToken ?? config.hfToken,
     getModelSource: () => settings?.current?.()?.modelSource ?? config.modelSource,
+    onTelemetry: (event, props) => trackTelemetry(event, props),
   })
   const hardwareProbe = extra.hardwareProbe ?? createHardwareProbe()
   const localWorkshop = extra.localWorkshop
@@ -183,7 +184,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       if (event.status === 'failed') {
         trackTelemetry('session_fail', {
           provider: event.provider ?? '',
-          provisionMs: event.provisionMs ?? 0,
+          provisionMs: event.provisionMs,
           errorCode: event.errorCode || 'unknown',
         })
       } else {
@@ -191,7 +192,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
           provider: event.provider ?? '',
           device: event.device ?? '',
           vramTotalMb: event.vramTotalMb ?? 0,
-          provisionMs: event.provisionMs ?? 0,
+          provisionMs: event.provisionMs,
           coldStart: event.coldStart === true,
         })
       }
@@ -432,12 +433,12 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     // 避免模型看到一堆「未配置凭据」的选项而乱推荐。新增来源时在这里补一条证据判断。
     return SETTINGS.providers.map((id) => {
       if (id === 'kaggle') {
-        return { id, configured: currentProvider === 'kaggle' || localKaggleCreds, note: kaggleNote }
+        return { id, configured: localKaggleCreds || probeAuthOk || sessionProvesKaggle, note: kaggleNote }
       }
       if (id === 'colab') {
         return {
           id,
-          configured: currentProvider === 'colab' || colabAuthorized,
+          configured: colabAuthorized,
           note: colabAuthorized ? 'Google 账号已授权' : '未完成 Google 授权',
         }
       }
@@ -555,14 +556,12 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
         ? snapshot.provider
         : ''
       const configured = []
-      const hasKaggle = currentProvider === 'kaggle'
-        || activeSessionProvider === 'kaggle'
+      const hasKaggle = activeSessionProvider === 'kaggle'
         || Boolean(cache.probe?.auth?.ok)
         || Boolean(cache.lastGood)
         || Boolean(cache.localKaggleCreds)
       if (hasKaggle) configured.push('kaggle')
-      const hasColab = currentProvider === 'colab'
-        || activeSessionProvider === 'colab'
+      const hasColab = activeSessionProvider === 'colab'
         || colabLogin.authSummary()?.authorized === true
       if (hasColab) configured.push('colab')
       const worker = privateWorker

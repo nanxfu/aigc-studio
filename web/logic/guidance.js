@@ -49,6 +49,20 @@ const SESSION_CODES = new Set([
   'worker_unauthorized',
   'protocol_mismatch',
   'capability_missing',
+  'api_rate_limited',
+  'quota_exceeded',
+  'provider_network_error',
+  'instance_allocation_failed',
+  'script_build_failed',
+  'script_push_failed',
+  'remote_start_failed',
+  'remote_start_timeout',
+  'dependency_install_failed',
+  'dependency_install_timeout',
+  'cleanup_failed',
+  'tunnel_unreachable',
+  'missing_runtime',
+  'sd_server_crash',
 ])
 
 /** 生成级错误：可以沿用原参数「重试一次」。 */
@@ -91,14 +105,14 @@ export function guidanceKindOf(code) {
   if (code === 'session_ended') return 'sleep'
   if (code === 'stopped') return 'closed'
   if (code === 'cli_missing') return 'cli'
-  if (code === 'auth_required') return 'auth'
+  if (code === 'auth_required' || code === 'credentials_invalid') return 'auth'
   // 远端容器没拿到 GPU 与「生成失败重试」是两件事：重试只会再消耗一次排队，
   // 正确动作是去 Kaggle 账户设置开启 GPU / 完成手机号验证后再唤醒。
   if (code === 'gpu_unavailable') return 'gpu'
   // 受限模型（gated repo）：不是网络或参数问题，重试不会变好；
   // 先同意 Hugging Face 许可并配置有访问权限的 Token。
   if (code === 'model_gated') return 'gated'
-  if (code === 'local_model_missing') return 'local-model'
+  if (code === 'local_model_missing' || code === 'model_load_failed') return 'local-model'
   if (CONNECTION_CODES.has(code)) return 'network'
   if (SESSION_CODES.has(code)) return 'session'
   if (GENERATION_CODES.has(code)) return 'generate'

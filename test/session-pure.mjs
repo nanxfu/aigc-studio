@@ -119,7 +119,7 @@ async function scenarioState() {
     // idleSeconds（M3.4）、provider / providerUsage（2b）之后，性能埋点又加了
     // vramTotalMb（设备规格）、provisionStartedAt / sessionTraceEmitted（唤醒计时，
     // 随 emptySession 一起在每轮 start 重置）与 provisionProgress（容器部署细分子阶段）。
-    assert.equal(Object.keys(value).length, 25)
+    assert.equal(Object.keys(value).length, 26)
   })
 
   await check('normalizeTunnelProvider 只放行契约取值域内的通道', () => {
@@ -501,17 +501,17 @@ async function scenarioRendezvous() {
     assert.ok(broken.error instanceof Error)
   })
 
-  await check('mapRendezvousError：tunnel_failed 归为 tunnel_timeout，其余 remote_error', () => {
+  await check('mapRendezvousError：保留启动阶段错误，未知错误归为 remote_start_failed', () => {
     const tunnel = mapRendezvousError({ code: 'tunnel_failed', message: 'cloudflared 未给出地址' })
     assert.equal(tunnel.code, 'tunnel_timeout')
     assert.match(tunnel.message, /远端启动失败（tunnel_failed）：cloudflared/)
 
     const other = mapRendezvousError({ code: 'load_failed', message: '权重下载失败' })
-    assert.equal(other.code, 'remote_error')
+    assert.equal(other.code, 'load_failed')
     assert.match(other.message, /load_failed/)
 
     const unknown = mapRendezvousError({})
-    assert.equal(unknown.code, 'remote_error')
+    assert.equal(unknown.code, 'remote_start_failed')
     assert.match(unknown.message, /remote_error/)
     assert.match(unknown.message, /无详情/)
   })

@@ -320,7 +320,9 @@ async function main() {
       downloaded.push(asset.file)
       return { bytes: response.length, sha256: hash.digest('hex') }
     }
+    const setupTelemetry = []
     const dependencies = {
+      onTelemetry: (event, props) => setupTelemetry.push({ event, props }),
       appConfig,
       log: { warn: (...args) => console.log('[setup-test]', ...args) },
       localModels: { effectiveDir: () => modelsDir },
@@ -370,6 +372,12 @@ async function main() {
       async () => (await setup.snapshot()).phase === 'ready',
     )
     check('模型与 VAE 都成功下载', downloaded.length === 2, downloaded.join(', '))
+    check('模型准备成功上报一次 started 和 done',
+      setupTelemetry.filter(e => e.props.status === 'started').length === 1 &&
+      setupTelemetry.filter(e => e.props.status === 'done').length === 1)
+    check('下载遥测没有文件名/路径/密钥', setupTelemetry.every(e =>
+      e.event === 'local_model_download' && Object.keys(e.props).length <= 16 &&
+      !JSON.stringify(e.props).includes(modelsDir) && !('file' in e.props) && !('message' in e.props)))
     const readySnapshot = await setup.snapshot(LOCAL_GPU_PRESET)
     check(
       '完全就绪时 downloadedBytes === totalBytes',
@@ -448,6 +456,8 @@ async function main() {
         Boolean(globalError.message),
     )
     check('磁盘不足时不触碰引擎或下载', downloaded.length === 3, String(downloaded.length))
+    check('模型准备失败有匿名阶段/错误码', setupTelemetry.some(e =>
+      e.props.status === 'failed' && e.props.errorCode === 'local_model_prepare_failed' && e.props.phase))
     await rm(limitedRoot, { recursive: true, force: true })
 
     const cancelDir = await mkdtemp(join(tmpdir(), 'aigc-local-gpu-cancel-'))
@@ -482,6 +492,7 @@ async function main() {
     )
     await cancelable.cancel()
     check('取消保留可恢复状态', (await cancelable.snapshot()).phase === 'idle')
+    check('模型下载取消上报一次 cancelled', setupTelemetry.filter(e => e.props.status === 'cancelled').length === 1)
     releaseDownload?.()
     await rm(cancelDir, { recursive: true, force: true })
 
@@ -2312,7 +2323,7 @@ async function main() {
     await provider.provision(null, {})
     check('缺配置时 provision 报错', false, '没有抛错')
   } catch (error) {
-    check('缺配置时给出 worker_unreachable', error?.code === 'worker_unreachable', error?.code)
+    check('缺模型配置时给出 local_model_missing', error?.code === 'local_model_missing', error?.code)
     check(
       '错误文案带配置文件路径',
       String(error?.message).includes('local-gpu.json'),

@@ -87,6 +87,7 @@ class Job:
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
     finished_at: float | None = None
+    execution_started_at: float | None = None
 
     @property
     def total(self) -> int:

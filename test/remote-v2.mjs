@@ -166,6 +166,7 @@ function createMockWorker() {
         job_id: url.searchParams.get('id'),
         model_id: 'mock/model',
         load_seconds: 0.1,
+        execution_seconds: 0.3,
         progress: { done: 1, total: 1 },
         results: [
           {
@@ -333,6 +334,8 @@ async function main() {
     })
 
     await check('JobQueue：能力协商后走 binary，产物经 /artifact 落盘并清理临时目录', async () => {
+      const traces = []
+      const telemetry = []
       const session = {
         isReady: true,
         provider: { id: 'private-worker' },
@@ -349,13 +352,21 @@ async function main() {
         },
         session,
         defaultPreset: 'sdxl-lightning',
-        options: { pollMs: 20, generateTimeoutMs: 10000 },
+        options: { pollMs: 20, generateTimeoutMs: 10000,
+          onTrace: event => traces.push(event), onJobTelemetry: (event, props) => telemetry.push({ event, props }) },
       })
       try {
         const submitted = queue.submit({ prompt: 'binary 落盘测试', count: 1 })
         assert.equal(submitted.ok, true)
         const job = await queue.waitFor(submitted.job.id, 8)
         assert.equal(job.status, 'done', JSON.stringify(job.error))
+        const trace = traces.find(event => event.type === 'run')
+        const sent = telemetry.find(event => event.event === 'generate_done').props
+        assert.ok(Number.isFinite(trace.transferMs), 'artifact download/decrypt/write duration is recorded')
+        assert.ok(Number.isFinite(trace.pollOverheadMs), 'submit/poll transport minus Worker execution is recorded')
+        assert.ok(Number.isFinite(trace.persistMs), 'final output persistence is measured')
+        assert.equal(sent.transferMs, trace.transferMs)
+        assert.equal(sent.pollOverheadMs, trace.pollOverheadMs)
         assert.equal(worker.state.resultMode, 'binary')
         assert.equal(worker.state.generateCalls[0].result_mode, 'binary')
         assert.ok(worker.state.eventCalls >= 1, '应订阅 /events 获取步数')

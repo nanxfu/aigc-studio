@@ -19,6 +19,15 @@ import { formatDuration, normalizeTunnelProvider } from './state.js'
 export async function pollTunnel(mgr) {
   if (mgr.disposed || mgr.session.state === 'error' || mgr.session.endpointUrl) return
   const epoch = mgr.epoch
+  // Queue time and remote boot time are separate budgets. A RUNNING Kernel
+  // cannot consume the remainder of a 45-minute queue window while boot is stuck.
+  if (!mgr.session.readyAt && mgr.session.remoteStartedAt > 0 &&
+    Date.now() - mgr.session.remoteStartedAt > mgr.options.remoteStartTimeoutMs) {
+    const kernelId = mgr.session.kernelId
+    mgr.fail('remote_start_timeout', 'Kernel 已运行，但远端启动迟迟未完成；请查看远端日志或换用其他算力来源')
+    if (kernelId) void mgr.discardStaleKernel(kernelId, 'remote_start_timeout')
+    return
+  }
   // ready 之后隧道重建失败时不能一直挂在 connecting 状态（旧逻辑要等 60 分钟）。
   // 恢复窗口按轮续期：Kernel 状态轮询确认仍 RUNNING 就续一轮（renewRecoveryWindow），
   // 只有续期用尽后仍连不上才判定 health_failed。
@@ -36,7 +45,9 @@ export async function pollTunnel(mgr) {
     return
   }
 
-  if (mgr.session.state === 'provisioning' && mgr.elapsedMs() > mgr.options.provisionTimeoutMs) {
+  if (mgr.session.state === 'provisioning' &&
+    (mgr.session.remoteStartedAt === 0 || mgr.options.provisionTimeoutMs < mgr.options.remoteStartTimeoutMs) &&
+    mgr.elapsedMs() > mgr.options.provisionTimeoutMs) {
     const kernelId = mgr.session.kernelId
     const logs = kernelId
       ? await mgr.provider.logs(kernelId).catch((error) => {
@@ -129,6 +140,7 @@ export async function pollTunnel(mgr) {
   }
 
   mgr.session.endpointUrl = latestReady.endpoint
+  mgr.session.remoteStartedAt ||= Date.now()
   mgr.session.modelId = latestReady.model_id ?? mgr.session.modelId
   mgr.session.device = latestReady.device ?? mgr.session.device
   mgr.session.tunnelProvider = normalizeTunnelProvider(latestReady.provider)

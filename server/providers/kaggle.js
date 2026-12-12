@@ -1,9 +1,7 @@
 /**
  * KaggleProvider：把 `lib/session.js` 里原本直接调用的 Kaggle 动作收进一个实现。
  *
- * 这一版的定位是**等价重构**：申请实例的时序、失败码、日志文案、临时目录清理时机
- * 都保持原样，只是调用点从状态机搬到这里。行为差异应当为零——`test/session-*.mjs`
- * 一行不改就能全绿，是这次改造的验收标准。
+ * 启动阶段分别报告凭据、构建与推送失败；临时目录始终在失败时清理。
  *
  * 与状态机的边界：
  *  - provider 只做 I/O 与协议，不改会话状态；进度通过 `onProgress` 回传，失败抛
@@ -27,7 +25,7 @@ import {
 } from '../session/pending-cleanup.js'
 import { pollTunnel } from '../session/tunnel-watcher.js'
 import { buildPendingCleanupRecord } from '../session/pending-cleanup.js'
-import { ProviderError } from './provider.js'
+import { ProviderError, providerFailureCode } from './provider.js'
 
 export class KaggleProvider {
   /**
@@ -120,7 +118,7 @@ export class KaggleProvider {
       try {
         username = await this.username()
       } catch (error) {
-        throw new ProviderError('auth_required', `读取 Kaggle 用户名失败：${error?.message ?? error}`)
+        throw new ProviderError(providerFailureCode(error, 'auth_required'), `读取 Kaggle 用户名失败：${error?.message ?? error}`)
       }
       if (!run.isCurrent()) throw new ProviderError('stale', '启动流程已作废')
 
@@ -134,7 +132,7 @@ export class KaggleProvider {
           config: daemonConfig,
         })
       } catch (error) {
-        throw new ProviderError('push_failed', `构建 Kernel 目录失败：${error?.message ?? error}`)
+        throw new ProviderError('script_build_failed', `构建 Kernel 目录失败：${error?.message ?? error}`)
       }
       if (!run.isCurrent()) throw new ProviderError('stale', '启动流程已作废', { kernelId: folder?.kernelId ?? null })
 
@@ -152,22 +150,20 @@ export class KaggleProvider {
       try {
         pushed = await this.push(folder.dir, { accelerator, timeoutSec })
       } catch (error) {
-        throw new ProviderError('push_failed', `Kernel 推送异常：${error?.message ?? error}`, {
+        throw new ProviderError(providerFailureCode(error, 'script_push_failed'), `Kernel 推送异常：${error?.message ?? error}`, {
           kernelId: folder?.kernelId ?? null,
         })
       }
       if (!run.isCurrent()) throw new ProviderError('stale', '启动流程已作废', { kernelId: folder?.kernelId ?? null })
 
       if (!pushed?.ok) {
-        const logs = await this.logs(folder?.kernelId).catch((error) => {
-          this.log.debug('拉取 Kernel 日志失败（只影响失败原因文案）', logText(error?.message ?? error, 200))
-          return null
-        })
-        const reason = [pushed?.output, logs?.tail].filter(Boolean).join('\n').slice(-600)
+        // A rejected push has no running Kernel. Fetching its logs adds up to 45s
+        // and cannot explain an API/CLI rejection; retain the push response itself.
+        const reason = String(pushed?.output || '').slice(-600)
         throw new ProviderError(
-          pushed?.authFailed ? 'auth_required' : 'push_failed',
+          providerFailureCode(pushed, 'script_push_failed'),
           `Kernel 推送失败：${reason || '未知原因'}`,
-          { logsTail: logs?.tail, kernelId: folder?.kernelId ?? null },
+          { kernelId: folder?.kernelId ?? null },
         )
       }
 

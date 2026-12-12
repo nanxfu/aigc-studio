@@ -371,6 +371,7 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
   let last = null
   let lastProgressKey = ''
   let lastProgressAt = Date.now()
+  let completionObserved = false
 
   while (true) {
     if (signal?.aborted) {
@@ -481,6 +482,7 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
           // 调用方按 null 处理，不影响既有行为。
           download_seconds: last.download_seconds,
           peak_vram_mb: last.peak_vram_mb,
+          execution_seconds: last.execution_seconds,
           results,
         }
       }
@@ -507,7 +509,20 @@ export async function waitForJob(endpoint, token, jobId, options = {}) {
       })
     }
     // 即使剩余时间不足一个轮询间隔，也等到截止点做最后一次查询。
-    await sleepWithSignal(Math.min(delay, Math.max(0, deadline - Date.now())), signal)
+    const completionSignal = options.completionSignal
+    if (completionSignal && !completionSignal.aborted) {
+      try {
+        await sleepWithSignal(Math.min(delay, Math.max(0, deadline - Date.now())),
+          signal ? AbortSignal.any([signal, completionSignal]) : completionSignal)
+      } catch (error) {
+        if (signal?.aborted || !completionSignal.aborted) throw error
+        completionObserved = true
+      }
+    } else if (completionSignal?.aborted && !completionObserved) {
+      completionObserved = true
+    } else {
+      await sleepWithSignal(Math.min(delay, Math.max(0, deadline - Date.now())), signal)
+    }
   }
 }
 

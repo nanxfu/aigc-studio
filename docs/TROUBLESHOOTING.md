@@ -175,7 +175,7 @@ Kaggle 容器的 `/kaggle/working` 通常只有 20 GB，写入层满了会转只
 | 现象 | 排查 |
 | :--- | :--- |
 | 一直显示「正在排队等 GPU」 | 先看等待时长：本机历史里多数会话几十秒内会完成隧道会合（体验值，Kaggle 排队受平台负载影响，不保证）；超过 3 分钟会提示「排队比平时久」，超过 10 分钟会出现「换新实例重排」横幅（Host 删除旧 Kernel 后重新推送，等待中的任务不受影响；重排是主动操作，不会自动执行）。同时确认 Kaggle 账号已绑定手机号；可用 `kaggle kernels status <kernelId>` 查看是否仍为 `QUEUED` |
-| 排队硬超时（45 分钟 `queue_timeout`） | 说明这条排队条目已卡住。点「换新实例重排」即可；Host 会清理旧 Kernel，不需要去 Kaggle 网页手动停止。若旧 Kernel 清理失败，远端会在启动后 10 分钟内无人接管时自行退出，避免空转烧配额 |
+| 排队硬超时（默认 10 分钟 `queue_timeout`） | 点「换新实例重排」；Host 会清理旧 Kernel。RUNNING 后独立使用 8 分钟启动预算，超时为 `remote_start_timeout`；依赖安装/校验失败为 `dependency_install_failed`，命令超时为 `dependency_install_timeout`。若清理失败，远端启动后 10 分钟内无人接管会自行退出 |
 | 「隧道握手超时」 | 容器内 cloudflared 没拿到地址；日志里搜 `[tunnel]` 与 `[cloudflared]` |
 | `cloudflared 下载失败` / `SHA256 校验失败` | 0.8.1 起二进制固定版本并校验 SHA256，日志会写「期望 / 实际」校验和前缀；多为容器网络被代理拦截或上游资产异常，重试一次仍失败会自动回退备用通道（若配置了 `fallbackTunnelCommand`） |
 | 在线但每张图都失败 | Host 心跳丢失后会重取隧道地址；0.4.x 远端会在隧道重建后重播 ready，搜 `[tunnel] 通道 ... 就绪` |

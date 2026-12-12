@@ -57,9 +57,21 @@ export function useProviderSelection({ host, ui }: ProviderSelectionDeps): Provi
     async (expected?: string) => {
       const provider = committedRef.current
       if (expected && expected !== provider) return ''
+      const state = host.state
+      const active = state?.session?.provider === provider &&
+        ['provisioning', 'connecting', 'warming', 'ready'].includes(state.session.state)
+      const configured = Array.isArray(state?.configuredProviders)
+        ? state.configuredProviders.includes(provider) : null
+      const missing = provider === 'kaggle'
+        ? configured === false && state?.probe?.auth?.ok !== true
+        : provider === 'colab' && state?.colabAuth?.authorized === false
+      if (!active && missing) {
+        ui.openSettings(null, 'compute', { provider })
+        return ''
+      }
       return provider
     },
-    [],
+    [host, ui],
   )
 
   const setVastSessionMode = React.useCallback(

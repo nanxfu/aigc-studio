@@ -337,6 +337,56 @@ class JobProtocolTest(DaemonUnitTest):
         self.assertEqual(d.STATE.last_error_code, "load_failed")
         self.assertLogContains("失败（load_failed）")
 
+    def test_inference_peak_is_read_after_run_and_reset_for_warm_jobs(self) -> None:
+        import cache_ops
+
+        for index, peak in enumerate((9123, 6500)):
+            job, _ = self.submit(job_id=f"perf-{index}")
+            order = []
+
+            def run(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+                order.append("infer")
+                return [{"image_b64": "x", "seconds": 1.0}]
+
+            def memory():  # noqa: ANN202
+                order.append("peak")
+                return {"max_allocated_mb": peak}
+
+            with mock.patch.object(d, "ensure_pipeline", return_value=("pipe", 20.0 if index == 0 else 0.0)), mock.patch.object(
+                cache_ops, "take_download_seconds", side_effect=[120.0, 12.5 if index == 0 else 0.0]
+            ) as download, mock.patch.object(d, "reset_peak_memory_stats", side_effect=lambda: order.append("reset")), mock.patch.object(
+                d, "run_tasks", side_effect=run
+            ), mock.patch.object(d, "gpu_memory_payload", side_effect=memory):
+                d.execute_job(job)
+            self.assertEqual(job.status, d.JOB_STATUS_DONE)
+            self.assertEqual(job.peak_vram_mb, peak)
+            self.assertEqual(job.download_seconds, 12.5 if index == 0 else 0.0)
+            self.assertEqual(download.call_count, 2, "discard previous startup/job downloads before measuring this job")
+            self.assertEqual(order[-3:], ["reset", "infer", "peak"])
+            payload = d.JOB_STORE.payload(job)
+            self.assertGreaterEqual(payload["execution_seconds"], 0)
+
+    def test_peak_read_failure_cannot_fail_generation(self) -> None:
+        job, _ = self.submit()
+        with mock.patch.object(d, "ensure_pipeline", return_value=("pipe", 0)), mock.patch.object(
+            d, "run_tasks", return_value=[{"image_b64": "x"}]
+        ), mock.patch.object(d, "gpu_memory_payload", side_effect=RuntimeError("no CUDA")):
+            d.execute_job(job)
+        self.assertEqual(job.status, d.JOB_STATUS_DONE)
+        self.assertIsNone(job.peak_vram_mb)
+
+    def test_execution_seconds_excludes_remote_queue_wait(self) -> None:
+        from worker.jobs.store import JobStore
+
+        clock = [100.0]
+        store = JobStore(clock=lambda: clock[0])
+        job, _ = store.submit(make_pipeline(), "model", [dict(TASKS[0])], job_id="timing")
+        clock[0] = 200.0
+        store.mark_running(job)
+        clock[0] = 229.7
+        store.finish(job, d.JOB_STATUS_DONE)
+        self.assertAlmostEqual(store.payload(job)["execution_seconds"], 29.7)
+
     def test_queue_depth_ignores_running_job(self) -> None:
         job, _ = self.submit(job_id="running-only")
         # 真实时序：worker 先出队再置 running，此时它既不在队列里也不再计入 queue_depth。

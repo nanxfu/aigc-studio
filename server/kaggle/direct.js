@@ -259,6 +259,7 @@ export async function kaggleUsername(ctx, { force = false, authOptions: injected
   }
   const candidates = await buildAuthCandidates(ctx, authOptions)
   let lastDetail = '未找到可用的 Kaggle 凭据'
+  let lastCode = candidates.length > 0 ? 'credentials_invalid' : 'auth_required'
   for (const candidate of candidates) {
     let auth
     try {
@@ -273,8 +274,9 @@ export async function kaggleUsername(ctx, { force = false, authOptions: injected
       return usernameCache.set(introspected.username, cacheKey)
     }
     lastDetail = introspected.detail ?? '访问令牌校验失败'
+    lastCode = introspected.errorCode === 'auth_required' ? 'credentials_invalid' : 'provider_network_error'
   }
-  throw new Error(`读取 Kaggle 用户名失败：${lastDetail}`)
+  throw Object.assign(new Error(`读取 Kaggle 用户名失败：${lastDetail}`), { code: lastCode })
 }
 
 /** kernel id 拆分：`owner/slug` 或 `owner/slug/version`（kaggle_api_extended.py:9858-9880）。 */
@@ -471,7 +473,7 @@ export async function pushKernel(ctx, folder, options = {}) {
     if (!result.ok) {
       return {
         ok: false,
-        code: result.status ?? 0,
+        code: result.failureStatus ?? result.status ?? 0,
         url: null,
         authFailed: result.errorCode === 'auth_required',
         output: logText(`Kernel push error: ${result.detail || '未知错误'}`, 1200),

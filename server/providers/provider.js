@@ -14,7 +14,7 @@
  *     关闭自己持有的长连接（Colab 的 Kernel WebSocket、隧道进程句柄），不能等下一次轮询。
  *  3. **句柄可序列化**：`provision` 返回的 handle 会进入会话记录，必须是纯数据。
  *     token 不进 handle（由 SessionManager 单独保管/落盘）。
- *  4. **失败只抛 ProviderError**：code 沿用会话状态机已有的失败码，状态机据此写错误态；
+ *  4. **失败只抛 ProviderError**：code 使用契约登记的阶段错误码，状态机据此写错误态；
  *     provider 不直接改会话状态。
  */
 
@@ -32,6 +32,22 @@ import { PROVIDERS } from '../../shared/contract.js'
  */
 export const PROVIDER_ERROR_CODES = [
   'auth_required',
+  'credentials_invalid',
+  'api_rate_limited',
+  'quota_exceeded',
+  'provider_network_error',
+  'instance_allocation_failed',
+  'script_build_failed',
+  'script_push_failed',
+  'remote_start_failed',
+  'remote_start_timeout',
+  'dependency_install_failed',
+  'dependency_install_timeout',
+  'cleanup_failed',
+  'tunnel_unreachable',
+  'missing_runtime',
+  'model_load_failed',
+  'sd_server_crash',
   'push_failed',
   'gpu_unavailable',
   'queue_timeout',
@@ -46,6 +62,29 @@ export const PROVIDER_ERROR_CODES = [
   'local_model_missing',
   'artifact_failed',
 ]
+
+/** Classify control-plane failures without sending their text to telemetry. */
+export function providerFailureCode(error, fallback = 'remote_start_failed') {
+  if (['auth_required', 'credentials_invalid', 'provider_network_error'].includes(error?.code)) return error.code
+  const text = [error?.body, error?.output, error?.message].filter(Boolean).join(' ') || String(error ?? '')
+  const status = Number(error?.status ?? error?.code)
+  if (status === 429 || /rate.?limit|too many requests/i.test(text)) return 'api_rate_limited'
+  if (status === 412) return 'instance_allocation_failed'
+  if (/quota|resource.?exhausted|insufficient.*(?:credit|balance)|配额|权益/i.test(text)) return 'quota_exceeded'
+  if (error?.authFailed || status === 401 || status === 403 || /unauthorized|invalid.grant|invalid.*(?:token|credential)|authentication failed/i.test(text)) return 'credentials_invalid'
+  if (error?.code === 'ENOENT' || /no module named|command not found|not recognized as|找不到.*(?:kaggle|python)|未安装.*(?:kaggle|python)/i.test(text)) return 'missing_runtime'
+  if (/fetch failed|network|ENOTFOUND|ECONN|ETIMEDOUT|timeout|timed out/i.test(text)) return 'provider_network_error'
+  return fallback
+}
+
+/** Keep registered remote boot causes; unknown payloads identify the boot stage. */
+export function remoteBootFailureCode(code, message = '') {
+  if (code === 'tunnel_failed') return 'tunnel_timeout'
+  if (code === 'unauthorized') return 'credentials_invalid'
+  if (code === 'remote_error' || code === 'push_failed') return providerFailureCode({ message }, 'remote_start_failed')
+  if (['load_failed', 'model_gated', 'oom', 'gpu_unavailable', 'dependency_install_failed', 'dependency_install_timeout', ...PROVIDER_ERROR_CODES].includes(code)) return code
+  return providerFailureCode({ message }, 'remote_start_failed')
+}
 
 export class ProviderError extends Error {
   /**

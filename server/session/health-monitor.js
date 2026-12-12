@@ -6,6 +6,7 @@
 import { TIMEOUTS } from '../../shared/contract.js'
 import { instanceLostMessage, isWorkerProvider } from '../providers/index.js'
 import { logText } from '../redact.js'
+import { remoteBootFailureCode } from '../providers/provider.js'
 import { fetchHealth } from '../remote.js'
 import { decideReadyHealthLoss, describeHealthPhase, isKernelEnded, remoteErrorCodeOf } from './health.js'
 import { formatDuration, isoNow, normalizeTunnelProvider } from './state.js'
@@ -89,6 +90,11 @@ function renewRecoveryWindow(mgr) {
 /** 执行一次 `/health` 检查并驱动健康/掉线状态推进。 */
 export async function checkHealth(mgr) {
   if (mgr.disposed || !mgr.session.endpointUrl) return
+  if (!mgr.session.readyAt && ['kaggle', 'colab'].includes(mgr.provider.id) &&
+    mgr.session.remoteStartedAt > 0 && Date.now() - mgr.session.remoteStartedAt > mgr.options.remoteStartTimeoutMs) {
+    mgr.fail('remote_start_timeout', '远端已启动，但安装依赖或加载模型超时；请查看远端日志后重试')
+    return
+  }
   const epoch = mgr.epoch
   let health
   try {
@@ -288,7 +294,7 @@ export async function handleReadyHealthLoss(mgr, expectedEpoch = mgr.epoch, heal
         mgr.log.warn(`kernel_ended status=${status ?? 'unknown'} reconnectAttempts=${mgr.reconnectAttempts}`)
         const tail = logs?.tail ? `\n${logs.tail.slice(-400)}` : ''
         if (status === 'ERROR') {
-          mgr.fail('remote_error', `Kernel 已结束（ERROR），远端异常退出${tail}`, { logsTail: logs?.tail })
+          mgr.fail('remote_start_failed', `Kernel 已结束（ERROR），远端异常退出${tail}`, { logsTail: logs?.tail })
         } else {
           mgr.fail('session_ended', `Kernel 已结束（${status}），点「唤醒」可重新启动会话${tail}`, {
             logsTail: logs?.tail,
@@ -345,6 +351,7 @@ export async function checkKernelStatus(mgr) {
   if (result.status && result.status !== mgr.session.kernelStatus) {
     mgr.log.debug(`kernel_status ${mgr.session.kernelStatus ?? 'null'} -> ${result.status}`)
     mgr.session.kernelStatus = result.status
+    if (result.status === 'RUNNING') mgr.session.remoteStartedAt = Date.now()
     // Kernel 状态是恢复时判断「要不要清理远端」的关键依据，变化时按节流落盘。
     mgr.persistSession()
   }
@@ -368,6 +375,6 @@ export async function checkKernelStatus(mgr) {
       logsTail: logs?.tail,
     })
   } else {
-    mgr.fail('remote_error', `Kernel 已结束（${result.status}）${tail}`, { logsTail: logs?.tail })
+    mgr.fail(remoteBootFailureCode(null, logs?.tail), `Kernel 已结束（${result.status}）${tail}`, { logsTail: logs?.tail })
   }
 }

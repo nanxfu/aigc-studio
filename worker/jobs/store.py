@@ -116,6 +116,11 @@ class JobStore:
                 "load_seconds": job.load_seconds,
                 "download_seconds": job.download_seconds,
                 "peak_vram_mb": job.peak_vram_mb,
+                # Elapsed intervals are safe across Host/Worker clock skew.
+                "execution_seconds": (
+                    max(0.0, job.finished_at - job.execution_started_at)
+                    if job.finished_at is not None and job.execution_started_at is not None else None
+                ),
                 "results": list(job.results) if job.status == JOB_STATUS_DONE else None,
                 "error": dict(job.error) if job.error else None,
             }
@@ -235,6 +240,7 @@ class JobStore:
             job.status = JOB_STATUS_RUNNING
             job.phase = "running"
             job.updated_at = self._clock()
+            job.execution_started_at = job.updated_at
 
     def cancel(self, job_id: str) -> dict:
         """受理取消：排队中的直接出队置 cancelled；运行中的置标记由推理循环中止。

@@ -166,7 +166,7 @@ async function scenarioStartFailureRecovery() {
           throw new Error('mkdtemp 失败')
         }
       },
-      code: 'push_failed',
+      code: 'script_build_failed',
     },
   ]
 
@@ -195,7 +195,7 @@ async function scenarioStartFailureRecovery() {
     const session = makeSession({ ntfyPort: ntfy.port, deps })
     try {
       const snapshot = await session.start(PRESET)
-      check('pushKernel 抛异常 → push_failed', snapshot.state === 'error' && snapshot.error?.code === 'push_failed', JSON.stringify(snapshot.error))
+      check('pushKernel 抛异常 → script_push_failed', snapshot.state === 'error' && snapshot.error?.code === 'script_push_failed', JSON.stringify(snapshot.error))
       check('pushKernel 抛异常 → 清理临时目录', calls.removed.includes(dir))
       check('pushKernel 抛异常 → 不保留目录引用', session.kernelFolder === null)
 

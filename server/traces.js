@@ -27,11 +27,11 @@ const SESSION_FIELDS = ['provider', 'device', 'vramTotalMb', 'status', 'provisio
 const RUN_FIELDS = [
   'provider', 'vendor', 'tool', 'presetId', 'variantId', 'device', 'width', 'height', 'steps',
   'count', 'status', 'coldStart', 'queueWaitMs', 'downloadMs', 'loadMs', 'inferMs', 'totalMs',
-  'execMs', 'peakVramMb', 'source', 'errorCode',
+  'execMs', 'peakVramMb', 'source', 'errorCode', 'transferMs', 'pollOverheadMs', 'workerOverheadMs', 'persistMs',
 ]
 const NUMERIC_FIELDS = new Set([
   'vramTotalMb', 'provisionMs', 'width', 'height', 'steps', 'count', 'queueWaitMs',
-  'downloadMs', 'loadMs', 'inferMs', 'totalMs', 'execMs', 'peakVramMb',
+  'downloadMs', 'loadMs', 'inferMs', 'totalMs', 'execMs', 'peakVramMb', 'transferMs', 'pollOverheadMs', 'workerOverheadMs', 'persistMs',
 ])
 const TEXT_FIELDS = new Set([
   'provider', 'device', 'status', 'errorCode', 'vendor', 'tool', 'presetId',
@@ -570,7 +570,8 @@ export function createTraceLedger({ root, log = null, now = Date.now } = {}) {
   }
 
   const CSV_COLUMNS = ['ts', 'type', 'provider', 'status', 'presetId', 'tool', 'device', 'coldStart',
-    'provisionMs', 'queueWaitMs', 'downloadMs', 'loadMs', 'inferMs', 'execMs', 'totalMs', 'peakVramMb', 'errorCode']
+    'provisionMs', 'queueWaitMs', 'downloadMs', 'loadMs', 'inferMs', 'execMs', 'totalMs', 'peakVramMb', 'errorCode',
+    'transferMs', 'pollOverheadMs', 'workerOverheadMs', 'persistMs']
 
   function csvCell(value) {
     if (value === null || value === undefined) return ''
