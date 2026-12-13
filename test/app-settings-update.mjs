@@ -172,6 +172,36 @@ try {
     })
     assert.equal(Object.hasOwn(migrated.compute, 'updateCheck'), false)
   })
+
+  await check('experimental.sketchControl 默认关闭，支持持久化开关并拒绝非法值', async () => {
+    const { host, dataDir } = await makeHost()
+    try {
+      const initial = await json(host.origin, '/api/app-settings')
+      assert.equal(initial.status, 200)
+      assert.deepEqual(initial.body.settings.experimental, { sketchControl: false })
+
+      const bad = await json(host.origin, '/api/app-settings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ experimental: { sketchControl: 'yes' } }),
+      })
+      assert.equal(bad.status, 400)
+
+      const enabled = await json(host.origin, '/api/app-settings', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ experimental: { sketchControl: true } }),
+      })
+      assert.equal(enabled.status, 200)
+      assert.deepEqual(enabled.body.settings.experimental, { sketchControl: true })
+
+      const reloaded = createAppConfig({ dataDir, log: silentLog })
+      await reloaded.whenReady()
+      assert.deepEqual(reloaded.publicSettingsView().experimental, { sketchControl: true })
+    } finally {
+      await closeServer(host.server)
+    }
+  })
 } finally {
   await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }).catch(() => {})))
 }

@@ -122,6 +122,9 @@ export function normalizeAppSettingsView(view) {
       // 生效状态缺省跟随偏好（旧宿主没有该字段）。
       active: objectOf(source.telemetry).active !== false,
     },
+    experimental: {
+      sketchControl: objectOf(source.experimental).sketchControl === true,
+    },
     worker: {
       endpointUrl: textOf(worker.endpointUrl),
       tokenConfigured: worker.tokenConfigured === true,
@@ -224,6 +227,14 @@ export function uiFormOf(view) {
   }
 }
 
+/** 脱敏设置视图 → 「实验特性」表单。 */
+export function experimentalFormOf(view) {
+  const experimental = objectOf(view && view.experimental)
+  return {
+    sketchControl: experimental.sketchControl === true,
+  }
+}
+
 /**
  * 「创作助手模型」表单 → POST /api/app-settings 补丁。
  *
@@ -269,6 +280,16 @@ export function buildUiPatch(ui) {
     patch.telemetry = { enabled: source.telemetryEnabled }
   }
   return patch
+}
+
+/** 「实验特性」表单 → POST /api/app-settings 补丁。 */
+export function buildExperimentalPatch(experimental) {
+  const source = objectOf(experimental)
+  const next = {}
+  if (typeof source.sketchControl === 'boolean') {
+    next.sketchControl = source.sketchControl
+  }
+  return Object.keys(next).length > 0 ? { experimental: next } : {}
 }
 
 /**

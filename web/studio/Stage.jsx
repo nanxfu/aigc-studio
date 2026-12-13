@@ -1130,8 +1130,9 @@ export function Stage(props) {
   const localUpscale = imageTool && imageTool.localUpscale ? imageTool.localUpscale : null
   const localUpscaleStage = localUpscale ? String(localUpscale.stage || 'preparing') : ''
   const localUpscaleLabel = localUpscale ? formatLocalUpscaleStage(t, localUpscale) : ''
+  const sketchControlEnabled = ui?.experimental?.sketchControl === true
   const lineartCapablePreset = React.useMemo(() => {
-    if (!controlFeatureEnabled()) return null
+    if (!sketchControlEnabled || !controlFeatureEnabled()) return null
     const active = form?.activePreset || null
     if (
       active &&
@@ -1150,7 +1151,7 @@ export function Stage(props) {
           preset.controlNetModes.includes('lineart'),
       ) || null
     )
-  }, [form?.activePreset, compute?.presets])
+  }, [sketchControlEnabled, form?.activePreset, compute?.presets])
 
   /** 导入图直达「线稿/草图上色」：切到支持 lineart 的 SDXL 模型并预载控制图。 */
   async function handleColorizeLineart() {
@@ -1196,6 +1197,7 @@ export function Stage(props) {
       {bareImportFamily && !editorOpen && image && !showNewDraft ? (
         <ImportWorkflowBar
           t={t}
+          showColorize={sketchControlEnabled}
           colorizeBusy={colorizeBusy}
           canColorize={Boolean(lineartCapablePreset)}
           onErase={() => actions.openImageTool('inpaint', selected)}

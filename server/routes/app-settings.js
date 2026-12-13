@@ -19,7 +19,7 @@ import { ROUTES, TIMEOUTS } from '../../shared/contract.js'
 import { readJsonBody, sendError, sendJson } from '../http.js'
 
 /** 白名单字段（用于日志记录字段名；其余字段由归一化函数忽略）。 */
-const KNOWN_FIELDS = ['ui', 'onboarding', 'llm', 'clearLlmApiKey', 'workspace', 'update', 'telemetry', 'worker', 'imageApi', 'salad', 'vast']
+const KNOWN_FIELDS = ['ui', 'onboarding', 'llm', 'clearLlmApiKey', 'workspace', 'update', 'telemetry', 'experimental', 'worker', 'imageApi', 'salad', 'vast']
 
 function fieldNamesOf(body) {
   return KNOWN_FIELDS.filter((name) => Object.hasOwn(body, name)).join(',')
@@ -158,6 +158,7 @@ export function createAppSettingsRoutes({
     if (Object.hasOwn(body, 'llm')) patch.llm = body.llm
     if (Object.hasOwn(body, 'update')) patch.update = body.update
     if (Object.hasOwn(body, 'telemetry')) patch.telemetry = body.telemetry
+    if (Object.hasOwn(body, 'experimental')) patch.experimental = body.experimental
     // 顶层 clearLlmApiKey 与 llm.clearLlmApiKey 等价。
     if (body.clearLlmApiKey === true) patch.clearLlmApiKey = true
 

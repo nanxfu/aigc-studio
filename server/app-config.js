@@ -37,6 +37,7 @@ import {
   defaultState,
   normalizeComputeState,
   normalizeDisabledLocalModels,
+  normalizeExperimentalState,
   normalizeLlmStored,
   normalizeTelemetryState,
   normalizeUiState,
@@ -287,6 +288,7 @@ export function createAppConfig(options = {}) {
       next.update = normalizeUpdateSettings(raw.update, legacyUpdateCheck)
       updateMigrated = !isPlainObject(raw.update) && typeof legacyUpdateCheck === 'boolean'
       next.telemetry = normalizeTelemetryState(raw.telemetry)
+      next.experimental = normalizeExperimentalState(raw.experimental)
       next.localModelsDir = normalizeAbsolutePath(raw.localModelsDir) || ''
       next.disabledLocalModels = normalizeDisabledLocalModels(raw.disabledLocalModels)
 
@@ -679,6 +681,7 @@ export function createAppConfig(options = {}) {
           // 生效状态：偏好开启但运行形态不上报时（开发态 / 测试）为 false。
           active: state.telemetry.enabled !== false && !telemetryUploadSuppressed,
         },
+        experimental: { ...state.experimental },
         worker: workerView(),
         // 商业生图 API：只回服务商 / 模型 / 端点与「是否已配置 Key」，不回 Key 原文。
         imageApi: api.publicImageView(),

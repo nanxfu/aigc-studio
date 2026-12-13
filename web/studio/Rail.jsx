@@ -449,7 +449,9 @@ export function Rail(props) {
           actions={{ setControl, clearControl }}
         />
 
-        {sketchControlModes.length > 0 ? (
+        {sketchControlModes.length > 0 &&
+        (ui?.experimental?.sketchControl === true ||
+          Boolean(fields.control?.mode && sketchControlModes.includes(fields.control.mode))) ? (
           <ControlSection
             t={t}
             preset={activePreset}

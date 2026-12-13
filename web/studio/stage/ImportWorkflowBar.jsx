@@ -12,6 +12,7 @@ import { Icon } from '../icons.jsx'
 export function ImportWorkflowBar({
   t,
   disabled = false,
+  showColorize = true,
   colorizeBusy = false,
   canColorize = true,
   onErase,
@@ -48,25 +49,27 @@ export function ImportWorkflowBar({
           <span>{t('studio.import.quick.replaceBg')}</span>
         </button>
 
-        <button
-          type="button"
-          className="ofs-import-quick-btn"
-          disabled={disabled || colorizeBusy || !canColorize}
-          aria-busy={colorizeBusy ? 'true' : undefined}
-          title={
-            canColorize
-              ? t('studio.import.quick.colorizeHint')
-              : t('studio.import.quick.colorizeUnavailable')
-          }
-          onClick={() => onColorizeLineart?.()}
-        >
-          <Icon name="palette" size={13} />
-          <span>
-            {colorizeBusy
-              ? t('studio.import.quick.colorizing')
-              : t('studio.import.quick.colorize')}
-          </span>
-        </button>
+        {showColorize ? (
+          <button
+            type="button"
+            className="ofs-import-quick-btn"
+            disabled={disabled || colorizeBusy || !canColorize}
+            aria-busy={colorizeBusy ? 'true' : undefined}
+            title={
+              canColorize
+                ? t('studio.import.quick.colorizeHint')
+                : t('studio.import.quick.colorizeUnavailable')
+            }
+            onClick={() => onColorizeLineart?.()}
+          >
+            <Icon name="palette" size={13} />
+            <span>
+              {colorizeBusy
+                ? t('studio.import.quick.colorizing')
+                : t('studio.import.quick.colorize')}
+            </span>
+          </button>
+        ) : null}
 
         <button
           type="button"

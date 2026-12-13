@@ -64,6 +64,11 @@ export const DEFAULT_TELEMETRY = Object.freeze({
   installId: '',
 })
 
+/** 实验特性默认全部关闭；后续新增实验开关统一挂在此段下。 */
+export const DEFAULT_EXPERIMENTAL = Object.freeze({
+  sketchControl: false,
+})
+
 const TELEMETRY_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/
 const REASONING_EFFORTS = Object.freeze(['', 'off', 'minimal', 'low', 'medium', 'high'])
 
@@ -82,6 +87,7 @@ export function defaultState(defaultLang = 'zh') {
     compute: {},
     update: { ...DEFAULT_UPDATE },
     telemetry: { ...DEFAULT_TELEMETRY },
+    experimental: { ...DEFAULT_EXPERIMENTAL },
     localModelsDir: '',
     disabledLocalModels: [],
   }
@@ -111,6 +117,7 @@ export function cloneState(current, overrides = {}) {
     compute: { ...current.compute },
     update: { ...current.update },
     telemetry: { ...current.telemetry },
+    experimental: { ...DEFAULT_EXPERIMENTAL, ...(current.experimental || {}) },
     localModelsDir: current.localModelsDir || '',
     disabledLocalModels: [...(current.disabledLocalModels || [])],
     ...overrides,
@@ -156,6 +163,14 @@ export function normalizeTelemetryState(raw) {
   return {
     enabled: typeof value.enabled === 'boolean' ? value.enabled : true,
     installId,
+  }
+}
+
+/** 实验特性：默认全部关闭，非法值回退为 false。 */
+export function normalizeExperimentalState(raw) {
+  const value = isPlainObject(raw) ? raw : {}
+  return {
+    sketchControl: value.sketchControl === true,
   }
 }
 

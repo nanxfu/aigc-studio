@@ -121,7 +121,8 @@ export const en = {
     'Geometry only: UVs and textures are not exported. Use for 3D printing or shape comparison.',
   'studio.mesh3d.texturePack': 'Unpack PBR maps',
   'studio.mesh3d.texturePreserved': 'UVs and PBR maps preserved.',
-  'studio.mesh3d.textureDropped': 'This format carries no textures; material data was not exported.',
+  'studio.mesh3d.textureDropped':
+    'This format carries no textures; material data was not exported.',
   'studio.mesh3d.textureFiles': 'Maps: {files}',
   'studio.mesh3d.upAxis': 'Up axis',
   'studio.mesh3d.upAxisY': 'Y-up',
@@ -131,7 +132,8 @@ export const en = {
   'studio.mesh3d.reflowExplain':
     'Turn the model to the angle you want, then render it from the live camera into 2D creation.',
   'studio.mesh3d.reflowDepth': 'Depth → ControlNet',
-  'studio.mesh3d.reflowDepthHint': 'Continuous grayscale, near-white far-black, written straight into the depth slot.',
+  'studio.mesh3d.reflowDepthHint':
+    'Continuous grayscale, near-white far-black, written straight into the depth slot.',
   'studio.mesh3d.reflowNormal': 'Normals → reference',
   'studio.mesh3d.reflowNormalHint':
     'Imports the view-space normal map as a work and drops it into the reference slot.',
@@ -141,7 +143,8 @@ export const en = {
   'studio.mesh3d.reflowFailed': 'Render failed. Retry.',
   'studio.mesh3d.reflowDepthUnavailable':
     'The active model has no structure control; the depth map cannot reach ControlNet.',
-  'studio.mesh3d.reflowSlotFailed': 'Image saved, but the reference slot was not updated. Pick it from the library.',
+  'studio.mesh3d.reflowSlotFailed':
+    'Image saved, but the reference slot was not updated. Pick it from the library.',
   'studio.mesh3d.stats': '{triangles} triangles · {materials} materials',
   'studio.mesh3d.viewIso': '3/4',
   'studio.mesh3d.viewFront': 'Front',
@@ -193,7 +196,8 @@ export const en = {
   'studio.mesh3d.cutoutReady': 'Cutout ready. Submit once the edges look right.',
   'studio.mesh3d.cutoutPending': 'Pending',
   'studio.mesh3d.cutoutReuse': 'Already transparent',
-  'studio.mesh3d.cutoutEmpty': 'No visible subject after cutout. Try an image with a clearer foreground.',
+  'studio.mesh3d.cutoutEmpty':
+    'No visible subject after cutout. Try an image with a clearer foreground.',
   'studio.mesh3d.cutoutGate': 'Run “Cut out & preview” and check the edges before submitting.',
   'studio.mesh3d.cutoutCoverage':
     'Foreground covers {percent}% (too high means background left in, too low means the subject was eaten).',
@@ -208,7 +212,8 @@ export const en = {
     'The 1024 tier loads an extra flow model; 40GB+ VRAM only, not yet verified on 24GB cards.',
   'studio.mesh3d.seed': 'Seed',
   'studio.mesh3d.rollSeed': 'Roll a seed',
-  'studio.mesh3d.seedHint': 'Empty means random each run; a fixed seed reproduces the same shape from the same source.',
+  'studio.mesh3d.seedHint':
+    'Empty means random each run; a fixed seed reproduces the same shape from the same source.',
   'studio.mesh3d.extraViews': 'Extra views',
   'studio.mesh3d.viewEmpty': 'Not set',
 
@@ -227,9 +232,11 @@ export const en = {
   'studio.mesh3d.paintQueued': 'Paint job queued. The result opens on the stage when ready.',
   'studio.mesh3d.paintNoMesh': 'Select a generated white model first.',
   'studio.mesh3d.paintNoSource': 'No source image available for texturing.',
-  'studio.mesh3d.paintMeshUnreadable': 'Unable to read the model bytes. Retry or regenerate the mesh.',
+  'studio.mesh3d.paintMeshUnreadable':
+    'Unable to read the model bytes. Retry or regenerate the mesh.',
   'studio.mesh3d.paintFailed': 'Texture baking failed. Check the 3d-devel worker and retry.',
-  'studio.mesh3d.paintUnavailable': 'This worker cannot bake textures; a 24GB+ 3d-devel node is required.',
+  'studio.mesh3d.paintUnavailable':
+    'This worker cannot bake textures; a 24GB+ 3d-devel node is required.',
   'studio.precision.prepareFirst':
     'This local variant is not downloaded yet. Open the top model picker or Settings -> Local Models to download it.',
   'studio.style.crossModelInline':
@@ -724,13 +731,16 @@ export const en = {
   'error.code.api_rate_limited': 'Platform API rate limit reached; retry later',
   'error.code.quota_exceeded': 'Platform quota or balance exhausted; use another provider',
   'error.code.provider_network_error': 'Cannot reach the compute platform; check your connection',
-  'error.code.instance_allocation_failed': 'Instance allocation failed; try another GPU or retry later',
+  'error.code.instance_allocation_failed':
+    'Instance allocation failed; try another GPU or retry later',
   'error.code.script_build_failed': 'Failed to build the remote launcher; update the app',
   'error.code.script_push_failed': 'Remote script upload failed; check your connection',
   'error.code.remote_start_failed': 'Remote process failed to start; check its logs',
   'error.code.remote_start_timeout': 'Remote startup timed out; try another instance or provider',
-  'error.code.dependency_install_failed': 'Remote dependency installation or verification failed; check its logs',
-  'error.code.dependency_install_timeout': 'Remote dependency installation timed out; try another instance or provider',
+  'error.code.dependency_install_failed':
+    'Remote dependency installation or verification failed; check its logs',
+  'error.code.dependency_install_timeout':
+    'Remote dependency installation timed out; try another instance or provider',
   'error.code.cleanup_failed': 'Previous instance release is unconfirmed; retry shutdown first',
   'error.code.tunnel_unreachable': 'Tunnel is unreachable; reconnect',
   'error.code.missing_runtime': 'Local inference runtime missing; prepare the engine in settings',
@@ -983,8 +993,10 @@ export const en = {
   'studio.vastPreflight.budgetCap': 'Hourly cap',
   'studio.vastPreflight.refresh': 'Refresh quotes',
   'studio.vastPreflight.refreshing': 'Refreshing…',
-  'studio.vastPreflight.scanning': 'Fetching live Vast.ai GPUs and estimating per-clip cost from benchmarks…',
-  'studio.vastPreflight.fetchFailed': 'Failed to fetch Vast.ai offers. Check your network or API key and retry.',
+  'studio.vastPreflight.scanning':
+    'Fetching live Vast.ai GPUs and estimating per-clip cost from benchmarks…',
+  'studio.vastPreflight.fetchFailed':
+    'Failed to fetch Vast.ai offers. Check your network or API key and retry.',
   'studio.vastPreflight.empty': 'No qualifying hosts matched your current budget and safety gates.',
   'studio.vastPreflight.relaxBudget': 'Raise cap to {budget}/h & retry',
   'studio.vastPreflight.matchedSummary': '{count} qualifying hosts live · showing top {showing}:',
@@ -1040,18 +1052,23 @@ export const en = {
   'studio.saladPreflight.regionFastWest': 'US / EU Fast',
   'studio.saladPreflight.regionApac': 'APAC Low-Latency',
   'studio.saladPreflight.regionGlobal': 'Global',
-  'studio.saladPreflight.scanning': 'Fetching live SaladCloud GPU classes, online node counts & quotas…',
-  'studio.saladPreflight.fetchFailed': 'Failed to fetch SaladCloud availability. Check your org & API key and retry.',
+  'studio.saladPreflight.scanning':
+    'Fetching live SaladCloud GPU classes, online node counts & quotas…',
+  'studio.saladPreflight.fetchFailed':
+    'Failed to fetch SaladCloud availability. Check your org & API key and retry.',
   'studio.saladPreflight.empty': 'No qualifying GPU classes matched your VRAM or quota limits.',
   'studio.saladPreflight.relaxGlobal': 'Switch to Global region & retry',
   'studio.saladPreflight.upgradeTier': 'Switch to {tier} tier & retry',
-  'studio.saladPreflight.matchedSummary': '{count} GPU classes fit {vram}G VRAM · $0 cold start, billed per second while running:',
+  'studio.saladPreflight.matchedSummary':
+    '{count} GPU classes fit {vram}G VRAM · $0 cold start, billed per second while running:',
   'studio.saladPreflight.onlineNodes': 'Live nodes',
   'studio.saladPreflight.nodesCount': '{count} online',
   'studio.saladPreflight.quotaLabel': 'Org quota',
   'studio.saladPreflight.coldStartFree': '$0 pull · ~',
-  'studio.saladPreflight.batchPreemptionWarn': 'Estimated >2m run: {tier} tier may be preempted by higher-priority jobs. Consider Medium or High.',
-  'studio.saladPreflight.autoFallback': 'Auto-fallback to compatible GPU classes if top pick is unavailable',
+  'studio.saladPreflight.batchPreemptionWarn':
+    'Estimated >2m run: {tier} tier may be preempted by higher-priority jobs. Consider Medium or High.',
+  'studio.saladPreflight.autoFallback':
+    'Auto-fallback to compatible GPU classes if top pick is unavailable',
   'studio.saladPreflight.skipNextTime': 'Skip confirmation next time & use default tier',
   'studio.saladPreflight.confirmWithGpu': 'Launch {gpu} ({price}/h) & Generate',
   'studio.saladPreflight.inspectorTitle': 'GPU Class & Pool Details',
@@ -1411,8 +1428,10 @@ export const en = {
     'Probe latents found, but the local GPU engine is offline. Start a local GPU session to analyze attribution.',
   'studio.attribution.evaluated':
     'Attribution done: {missed} low-response clause(s) highlighted in the prompt editor.',
-  'studio.attribution.hudHint': 'Click to locate in prompt editor · Click image to zoom · Alt+Click to pick pixel',
-  'studio.attribution.hudLabel': 'Attribution focus: {token} ({score}). Click to locate in prompt editor.',
+  'studio.attribution.hudHint':
+    'Click to locate in prompt editor · Click image to zoom · Alt+Click to pick pixel',
+  'studio.attribution.hudLabel':
+    'Attribution focus: {token} ({score}). Click to locate in prompt editor.',
   'studio.attribution.rerun': 'Re-run whitebox attribution',
   'studio.negative': 'Exclusions',
   'studio.negativePlaceholder': 'What should stay out of the picture (blur, text)',
@@ -1542,14 +1561,19 @@ export const en = {
   'studio.stage.videoLongWaitBadge': 'Long cold-start wait',
   'studio.stage.videoLongWaitBadge.local-gpu': 'Long local wait',
   'studio.stage.videoLongWaitBadge.cloud-api': 'Long API wait',
-  'studio.stage.videoLongWaitHint': 'Container provisioning is taking longer than usual. Inspect logs or cancel to retry.',
-  'studio.stage.videoLongWaitHint.local-gpu': 'Local model setup or engine startup is taking longer than usual. Inspect logs or cancel to retry.',
-  'studio.stage.videoLongWaitHint.cloud-api': 'Remote API response is taking longer than usual. Inspect logs or cancel to retry.',
+  'studio.stage.videoLongWaitHint':
+    'Container provisioning is taking longer than usual. Inspect logs or cancel to retry.',
+  'studio.stage.videoLongWaitHint.local-gpu':
+    'Local model setup or engine startup is taking longer than usual. Inspect logs or cancel to retry.',
+  'studio.stage.videoLongWaitHint.cloud-api':
+    'Remote API response is taking longer than usual. Inspect logs or cancel to retry.',
   'studio.stage.videoElapsed': 'Elapsed time',
   'studio.stage.videoPipelineLabel': 'Video generation stages',
   'studio.stage.videoOpenLogs': 'View logs',
-  'studio.stage.downloadStalled': 'Download has stalled at 0 B/s — check the logs, or cancel and retry on another compute source.',
-  'studio.stage.samplingStalled': 'Sampling is taking far longer than expected — check the logs, or cancel and switch compute.',
+  'studio.stage.downloadStalled':
+    'Download has stalled at 0 B/s — check the logs, or cancel and retry on another compute source.',
+  'studio.stage.samplingStalled':
+    'Sampling is taking far longer than expected — check the logs, or cancel and switch compute.',
   'studio.stage.videoStage.queued': 'Queued',
   'studio.stage.videoStage.session': 'Node ready',
   'studio.stage.videoStage.session.local-gpu': 'Local ready',
@@ -1629,7 +1653,8 @@ export const en = {
   'studio.queue.title': 'Task queue',
   'studio.queue.pause': 'Pause dispatch',
   'studio.queue.paused': 'Paused',
-  'studio.queue.pausedSubmitNotice': 'Queued while dispatch is paused — click "Paused" in the top bar to resume',
+  'studio.queue.pausedSubmitNotice':
+    'Queued while dispatch is paused — click "Paused" in the top bar to resume',
   'studio.queue.resume': 'Resume',
   'studio.queue.more': 'More queue actions',
   'studio.queue.affinity': 'Prefer the same model',
@@ -1722,6 +1747,7 @@ export const en = {
   'settings.nav.compute': 'Compute',
   'settings.nav.localModels': 'Local models',
   'settings.nav.appearance': 'Appearance',
+  'settings.nav.experimental': 'Experimental',
   'settings.nav.update': 'Version & updates',
   'settings.nav.stats': 'Performance & stats',
 
@@ -2096,15 +2122,18 @@ export const en = {
   'studio.compute.salad.billingHint':
     'Running time is billed per second, including model downloads and idle time. Press Stop container after completing or canceling tasks. Live charges are not shown.',
   'studio.compute.cloudInventory.pillBadge': 'Billing {count}',
-  'studio.compute.cloudInventory.pillTitle': '{count} paid cloud instance(s) still running and billing on the cloud control plane. Click to inspect or destroy.',
+  'studio.compute.cloudInventory.pillTitle':
+    '{count} paid cloud instance(s) still running and billing on the cloud control plane. Click to inspect or destroy.',
   'studio.compute.cloudInventory.title': 'Active Cloud Billing Instances',
   'studio.compute.cloudInventory.sync': 'Sync Cloud',
   'studio.compute.cloudInventory.syncing': 'Syncing…',
   'studio.compute.cloudInventory.destroy': 'Destroy',
   'studio.compute.cloudInventory.destroying': 'Destroying…',
   'studio.compute.cloudInventory.console': 'Console',
-  'studio.compute.cloudInventory.unverified': 'Could not reach {providers} control plane to confirm zero running instances. Retry sync or verify in the cloud console.',
-  'studio.compute.cloudInventory.desyncedHint': 'Even though the local session failed or disconnected, the paid cloud instance(s) below are still running and billing.',
+  'studio.compute.cloudInventory.unverified':
+    'Could not reach {providers} control plane to confirm zero running instances. Retry sync or verify in the cloud console.',
+  'studio.compute.cloudInventory.desyncedHint':
+    'Even though the local session failed or disconnected, the paid cloud instance(s) below are still running and billing.',
   'studio.control.title': 'Structure control',
   'studio.control.sketchTitle': 'Lineart / Sketch',
   'studio.control.sketchExpand': 'Expand',
@@ -2557,6 +2586,13 @@ export const en = {
   'settings.ui.title': 'Interface',
   'settings.ui.hint': 'Takes effect immediately and is saved in the global app settings.',
   'settings.ui.saved': 'Interface settings saved',
+  'settings.experimental.intro': 'These features are still under active iteration. Enable them on demand; turning them off will not disrupt standard workflows.',
+  'settings.experimental.on': 'On',
+  'settings.experimental.off': 'Off',
+  'settings.experimental.saved': 'Experimental settings saved',
+  'settings.experimental.saveFailed': 'Failed to save experimental settings',
+  'settings.experimental.sketchControl.label': 'Lineart / sketch reference',
+  'settings.experimental.sketchControl.hint': 'Shows the Lineart / Scribble / Canny ControlNet card in the left rail for compatible SDXL models and enables the "Colorize lineart" import quick action. Does not affect Pose Library (depth).',
   'settings.ui.saveFailed': 'Could not save interface settings',
   'settings.ui.language.label': 'Language',
   'settings.ui.language.zh': '中文',
@@ -3039,15 +3075,21 @@ export const en = {
   'studio.video.audioFoleyPreset.nsfw_mm': 'Intimate voice (NSFW_MM · large_44k)',
   'studio.video.audioFoleyPreset.custom': 'Custom checkpoint',
   'studio.video.audioFoleyPrompt': 'Audio Prompt (Optional)',
-  'studio.video.audioFoleyPromptPlaceholder': 'Leave blank to follow video prompt, e.g. soft breathing, fabric rustling',
+  'studio.video.audioFoleyPromptPlaceholder':
+    'Leave blank to follow video prompt, e.g. soft breathing, fabric rustling',
   'studio.video.audioFoleyNegative': 'Audio Negative Prompt (Optional)',
-  'studio.video.audioFoleyNegativePlaceholder': 'Leave blank for preset default, e.g. singing, music, talking',
+  'studio.video.audioFoleyNegativePlaceholder':
+    'Leave blank for preset default, e.g. singing, music, talking',
   'studio.video.audioFoleySeed': 'Audio Seed (Optional)',
-  'studio.video.audioFoleySeedPlaceholder': 'Leave blank to follow the video seed; set it to reroll audio only',
-  'studio.video.audioFoleyNsfwHint': 'NSFW_MM is a large_44k fine-tune; it switches to large_44k and excludes singing / music / talking by default',
-  'studio.video.audioFoleyCustomHint': 'Custom checkpoints accept a local path, direct URL or HF repo+file; the architecture must match the selected variant',
+  'studio.video.audioFoleySeedPlaceholder':
+    'Leave blank to follow the video seed; set it to reroll audio only',
+  'studio.video.audioFoleyNsfwHint':
+    'NSFW_MM is a large_44k fine-tune; it switches to large_44k and excludes singing / music / talking by default',
+  'studio.video.audioFoleyCustomHint':
+    'Custom checkpoints accept a local path, direct URL or HF repo+file; the architecture must match the selected variant',
   'studio.video.audioFoleyCheckpoint': 'Custom V2A Checkpoint (Optional)',
-  'studio.video.audioFoleyCheckpointPlaceholder': 'Local path / direct URL / HF repo+file; leave blank to fall back to general foley',
+  'studio.video.audioFoleyCheckpointPlaceholder':
+    'Local path / direct URL / HF repo+file; leave blank to fall back to general foley',
   'studio.video.checkpointPlaceholder': 'models/custom.gguf or https://huggingface.co/...',
   'studio.video.checkpointClear': 'Reset',
   'studio.video.nativeGpuBadge': 'Cloud / Local 24GB+',
@@ -3271,13 +3313,18 @@ export const en = {
   'studio.reference.baseTitle': 'Reference / base image',
   'studio.reference.strength': 'Redraw strength',
   'studio.reference.localSizeHint': 'Local GPU uses the output size set here.',
-  'studio.reference.cloudSizeHint': 'Cloud Worker follows the base image size and scales down images above 1536px.',
-  'studio.reference.img2imgProviderUnsupported': 'Commercial APIs do not support single-image redraw. Switch to a GPU Worker or Local GPU.',
-  'studio.reference.singleBaseOnly': 'This model accepts one base image for redraw. Extra images remain in the slot.',
+  'studio.reference.cloudSizeHint':
+    'Cloud Worker follows the base image size and scales down images above 1536px.',
+  'studio.reference.img2imgProviderUnsupported':
+    'Commercial APIs do not support single-image redraw. Switch to a GPU Worker or Local GPU.',
+  'studio.reference.singleBaseOnly':
+    'This model accepts one base image for redraw. Extra images remain in the slot.',
   'studio.reference.keepFirst': 'Keep first image only',
   'studio.reference.keptFirst': 'Kept only the first base image',
-  'studio.reference.hiresFixConflict': 'Reference or base images cannot use 2K refine. Turn off refine to continue.',
-  'studio.reference.tooltip': 'Native reference models use images as conditions; redraw models use one image as a base.',
+  'studio.reference.hiresFixConflict':
+    'Reference or base images cannot use 2K refine. Turn off refine to continue.',
+  'studio.reference.tooltip':
+    'Native reference models use images as conditions; redraw models use one image as a base.',
   'studio.reference.optional': '(optional)',
   'studio.reference.empty': 'Add reference images (up to {count})',
   'studio.reference.addMore': 'Add reference ({count}/{max})',
@@ -3320,7 +3367,8 @@ export const en = {
   'studio.workPicker.noMatchHint': 'Try a different search term or clear the active filter.',
   'studio.workPicker.resetFilter': 'Clear filter',
   'studio.reference.unsupported': 'Current model does not support native reference images',
-  'studio.reference.unsupportedHint': 'Your images are kept. Choose a model that supports reference images or base-image redraw to generate.',
+  'studio.reference.unsupportedHint':
+    'Your images are kept. Choose a model that supports reference images or base-image redraw to generate.',
   'studio.reference.switchPreset': 'Switch to {preset}',
   'studio.reference.switched': 'Switched to {preset}, references kept',
   'studio.reference.uploading': 'Importing reference…',
@@ -3359,7 +3407,8 @@ export const en = {
   'studio.imageTool.advancedChanged': '{count} custom parameters',
   'studio.imageTool.countLabel': 'Images',
   'studio.imageTool.negativeLabel': 'Negative prompt',
-  'studio.imageTool.negativePlaceholder': 'Describe what to avoid; leave blank to skip the negative prompt',
+  'studio.imageTool.negativePlaceholder':
+    'Describe what to avoid; leave blank to skip the negative prompt',
   'studio.imageTool.negativeReset': 'Use model default',
   'studio.imageTool.stepsLabel': 'Steps',
   'studio.imageTool.cfgLabel': 'Guidance · CFG',
@@ -4184,12 +4233,16 @@ export const en = {
   'studio.import.quick.erase': 'Erase object',
   'studio.import.quick.eraseHint': 'Open the inpaint brush to mask out unwanted objects',
   'studio.import.quick.replaceBg': 'Replace background',
-  'studio.import.quick.replaceBgHint': 'Open Workshop Cutout to isolate the subject for background replacement',
+  'studio.import.quick.replaceBgHint':
+    'Open Workshop Cutout to isolate the subject for background replacement',
   'studio.import.quick.colorize': 'Colorize lineart',
   'studio.import.quick.colorizing': 'Loading lineart…',
-  'studio.import.quick.colorizeHint': 'Load as SDXL lineart ControlNet so you can type a coloring prompt right away',
-  'studio.import.quick.colorizeUnavailable': 'No SDXL preset with lineart ControlNet is currently enabled',
-  'studio.import.quick.colorizeReady': 'Lineart reference loaded — enter a coloring prompt to generate',
+  'studio.import.quick.colorizeHint':
+    'Load as SDXL lineart ControlNet so you can type a coloring prompt right away',
+  'studio.import.quick.colorizeUnavailable':
+    'No SDXL preset with lineart ControlNet is currently enabled',
+  'studio.import.quick.colorizeReady':
+    'Lineart reference loaded — enter a coloring prompt to generate',
   'studio.import.quick.layers': 'Split layers',
   'studio.import.quick.layersPlanned': 'Smart layer decomposition to PSD (Planned · Phase 2.3)',
   'studio.compare.toggle': 'Compare original',
@@ -4237,6 +4290,8 @@ export const en = {
   'studio.chat.agent.toolDone': 'Done',
   'studio.chat.agent.toolFailed': 'Failed',
   'studio.chat.agent.stop': 'Stop',
-  'studio.imageTool.controlBackendMissing': 'Connect or update a backend that supports redraw with structure control.',
-  'studio.imageTool.controlMemory': 'Free GPU or system memory, or enable paging in Local GPU settings.',
+  'studio.imageTool.controlBackendMissing':
+    'Connect or update a backend that supports redraw with structure control.',
+  'studio.imageTool.controlMemory':
+    'Free GPU or system memory, or enable paging in Local GPU settings.',
 }

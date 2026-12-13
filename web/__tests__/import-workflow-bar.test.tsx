@@ -65,4 +65,11 @@ describe('ImportWorkflowBar (Phase 2.1 导入图快捷工作流入口)', () => {
     expect(busyBtn.hasAttribute('disabled')).toBe(true)
     expect(busyBtn.getAttribute('aria-busy')).toBe('true')
   })
+
+  it('实验开关关闭（showColorize=false）时隐藏线稿/草图上色按钮', () => {
+    render(<ImportWorkflowBar t={t} showColorize={false} />)
+    expect(screen.queryByRole('button', { name: '线稿/草图上色' })).toBeNull()
+    expect(screen.getByRole('button', { name: '消除物体' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '保主体换背景' })).toBeTruthy()
+  })
 })

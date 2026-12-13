@@ -9,6 +9,7 @@
 import { normalizeLlmPatch } from '../llm/config.js'
 import { isPlainObject } from '../utils/object.js'
 import {
+  DEFAULT_EXPERIMENTAL,
   UI_LANGS,
   UI_THEMES,
   hasOwn,
@@ -108,6 +109,22 @@ export function applyPreferencesPatch(state, apiKey, patch) {
       }
       if (patch.telemetry.enabled !== next.telemetry.enabled) {
         next.telemetry = { ...next.telemetry, enabled: patch.telemetry.enabled }
+        configDirty = true
+      }
+    }
+  }
+
+  if (hasOwn(patch, 'experimental')) {
+    if (!isPlainObject(patch.experimental)) {
+      return { ok: false, code: 'invalid_request', message: 'experimental 必须是 JSON 对象' }
+    }
+    const currentExp = { ...DEFAULT_EXPERIMENTAL, ...(isPlainObject(next.experimental) ? next.experimental : {}) }
+    if (hasOwn(patch.experimental, 'sketchControl')) {
+      if (typeof patch.experimental.sketchControl !== 'boolean') {
+        return { ok: false, code: 'invalid_request', message: 'experimental.sketchControl 必须是布尔值' }
+      }
+      if (patch.experimental.sketchControl !== currentExp.sketchControl) {
+        next.experimental = { ...currentExp, sketchControl: patch.experimental.sketchControl }
         configDirty = true
       }
     }

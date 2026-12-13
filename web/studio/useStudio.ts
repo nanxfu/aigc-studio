@@ -18,6 +18,7 @@ import { stateJobs } from '../logic/jobs.js'
 import { modePresetCandidateOf, providerNameKeyOf } from '../logic/preset.js'
 import { autoSwitchProviderOf } from '../logic/providerSelection.js'
 import { useStudioHostState } from './HostStateContext.tsx'
+import { useAppSettingsQuery } from '../query/useSettingsQueries.ts'
 import { useConcatVideosMutation } from '../query/useVideoMutations.ts'
 import { useImportImageMutation } from '../query/useImportMutations.ts'
 import { useShotStripStore } from '../stores/useShotStripStore.ts'
@@ -101,6 +102,11 @@ export function useStudio(props?: Record<string, any>) {
     initialCompareOpen: Boolean(props && props.initialCompareOpen),
     initialQueueOpen: Boolean(props && props.defaultQueueOpen),
   })
+  const appSettingsQuery = useAppSettingsQuery()
+  const experimental = React.useMemo(() => {
+    const raw = (appSettingsQuery.data as { experimental?: { sketchControl?: unknown } } | undefined)?.experimental
+    return { sketchControl: raw?.sketchControl === true }
+  }, [appSettingsQuery.data])
   const control = useSessionControl({ t, host, ui })
   const { switchProvider, waitForProvider, setVastSessionMode, saving: providerSaving } =
     useProviderSelection({ host, ui })
@@ -808,11 +814,15 @@ export function useStudio(props?: Record<string, any>) {
     () => ({ ...form, newCreation: nav.newDraft }),
     [form, nav.newDraft],
   )
+  const uiView = React.useMemo(
+    () => ({ ...ui, experimental }),
+    [ui, experimental],
+  )
 
   return {
     t,
     isEn,
-    ui,
+    ui: uiView,
     compute,
     form: formView,
     chat,

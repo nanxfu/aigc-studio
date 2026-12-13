@@ -98,10 +98,12 @@ export const zh = {
   'studio.mesh3d.deliverFormat.glb': 'GLB',
   'studio.mesh3d.deliverFormat.obj': 'OBJ',
   'studio.mesh3d.deliverFormat.stl': 'STL',
-  'studio.mesh3d.deliverFormat.glbHint': '单文件内嵌网格与 PBR 贴图，Unity / Godot / 网页查看器直接可用。',
+  'studio.mesh3d.deliverFormat.glbHint':
+    '单文件内嵌网格与 PBR 贴图，Unity / Godot / 网页查看器直接可用。',
   'studio.mesh3d.deliverFormat.objHint':
     '导出 .obj + .mtl；勾选贴图拆包时会附带 albedo / roughness / metallic / normal 四张 PNG。',
-  'studio.mesh3d.deliverFormat.stlHint': '只有几何：UV 与贴图不会随产物导出，适合 3D 打印或只做形状对照。',
+  'studio.mesh3d.deliverFormat.stlHint':
+    '只有几何：UV 与贴图不会随产物导出，适合 3D 打印或只做形状对照。',
   'studio.mesh3d.texturePack': '拆包 PBR 贴图',
   'studio.mesh3d.texturePreserved': 'UV 与 PBR 贴图已保留。',
   'studio.mesh3d.textureDropped': '该格式不含贴图，材质信息未随产物导出。',
@@ -556,11 +558,12 @@ export const zh = {
   'session.hint.push.salad': '正在创建按秒计费的 Salad 容器；镜像拉取通常需要一到两分钟。',
   'session.hint.queue.salad': '容器已提交，正在等待 Salad 分配空闲 GPU 节点；慢节点会自动换机。',
   'session.hint.queuePulling.salad': '节点已分配，正在拉取运行镜像；若节点网速过慢会自动换机。',
-  'session.hint.queuePullingPct.salad': '节点已分配，正在拉取运行镜像（{percent}%）；若节点过慢会自动换机。',
+  'session.hint.queuePullingPct.salad':
+    '节点已分配，正在拉取运行镜像（{percent}%）；若节点过慢会自动换机。',
   'session.hint.queueCreating.salad': '镜像已拉取完成，正在创建并启动容器，就绪后立即连接。',
-  'session.hint.queueReallocating.salad': '原节点拉取过慢，已自动换机重新分配（第 {attempt}/{max} 次）。',
-  'session.hint.queueSlow.salad':
-    '本次启动比平时久；若同一节点长期无进度，系统会自动换机重试。',
+  'session.hint.queueReallocating.salad':
+    '原节点拉取过慢，已自动换机重新分配（第 {attempt}/{max} 次）。',
+  'session.hint.queueSlow.salad': '本次启动比平时久；若同一节点长期无进度，系统会自动换机重试。',
   'session.hint.connecting.salad': 'Salad 节点已就绪，正在等待 Worker 接收请求。',
   'session.hint.ready.salad':
     'Salad Worker 已就绪；首个任务会现场下载模型权重，之后同一容器内连续出图更快。',
@@ -933,16 +936,19 @@ export const zh = {
   'studio.saladPreflight.regionApac': '亚太低延迟',
   'studio.saladPreflight.regionGlobal': '全球不限',
   'studio.saladPreflight.scanning': '正在查询 SaladCloud 实时卡型、在线节点库存与组织配额…',
-  'studio.saladPreflight.fetchFailed': '拉取 SaladCloud 实时库存失败，请检查组织名与 API Key 后重试。',
+  'studio.saladPreflight.fetchFailed':
+    '拉取 SaladCloud 实时库存失败，请检查组织名与 API Key 后重试。',
   'studio.saladPreflight.empty': '当前显存或配额条件下暂无可用卡型。',
   'studio.saladPreflight.relaxGlobal': '放宽为全球不限并重试',
   'studio.saladPreflight.upgradeTier': '切至 {tier} 档重试',
-  'studio.saladPreflight.matchedSummary': '满足 {vram}G 显存共 {count} 种卡型 · 冷启拉镜像 $0 计费，仅运行期按秒扣费：',
+  'studio.saladPreflight.matchedSummary':
+    '满足 {vram}G 显存共 {count} 种卡型 · 冷启拉镜像 $0 计费，仅运行期按秒扣费：',
   'studio.saladPreflight.onlineNodes': '在线节点',
   'studio.saladPreflight.nodesCount': '{count} 台',
   'studio.saladPreflight.quotaLabel': '副本配额',
   'studio.saladPreflight.coldStartFree': '拉镜像 $0 · 约',
-  'studio.saladPreflight.batchPreemptionWarn': '预计单条超 2 分钟，{tier} 档存在被高优任务抢占中断风险，长任务建议切至 Medium / High',
+  'studio.saladPreflight.batchPreemptionWarn':
+    '预计单条超 2 分钟，{tier} 档存在被高优任务抢占中断风险，长任务建议切至 Medium / High',
   'studio.saladPreflight.autoFallback': '首选卡型缺货时自动顺延同显存备选卡',
   'studio.saladPreflight.skipNextTime': '下次开机跳过确认，自动按默认档位启动',
   'studio.saladPreflight.confirmWithGpu': '使用 {gpu}（{price}/h）开机并生成',
@@ -1286,7 +1292,8 @@ export const zh = {
     '当前作品暂无白盒归因数据（仅支持 Diffusers / 本机模型出图的热力图与因果差分）。',
   'studio.attribution.localGpuOffline':
     '检测到本机探针快照，但本地推理引擎未启动；请先启动本机 GPU 会话后再分析归因。',
-  'studio.attribution.evaluated': '归因分析完成：检测到 {missed} 处低响应从句，已在左侧编辑器标出。',
+  'studio.attribution.evaluated':
+    '归因分析完成：检测到 {missed} 处低响应从句，已在左侧编辑器标出。',
   'studio.attribution.hudHint': '点击定位到左侧提示词 · 左键点击画面放大 · Alt+点击像素反查',
   'studio.attribution.hudLabel': '归因高亮：{token}（{score}），点击定位到左侧提示词',
   'studio.attribution.rerun': '重新计算白盒归因',
@@ -1402,7 +1409,8 @@ export const zh = {
   'studio.stage.videoLongWaitBadge.local-gpu': '本机等待较久',
   'studio.stage.videoLongWaitBadge.cloud-api': 'API 等待较久',
   'studio.stage.videoLongWaitHint': '云端容器分配或镜像拉取耗时偏长，可查看日志排查或取消重投。',
-  'studio.stage.videoLongWaitHint.local-gpu': '本机模型准备或引擎启动耗时偏长，可查看日志排查或取消重试。',
+  'studio.stage.videoLongWaitHint.local-gpu':
+    '本机模型准备或引擎启动耗时偏长，可查看日志排查或取消重试。',
   'studio.stage.videoLongWaitHint.cloud-api': '远端 API 响应耗时偏长，可查看日志排查或取消重试。',
   'studio.stage.videoElapsed': '已耗时',
   'studio.stage.videoPipelineLabel': '视频生成阶段',
@@ -1486,7 +1494,8 @@ export const zh = {
   'studio.queue.title': '任务队列',
   'studio.queue.pause': '暂停派发',
   'studio.queue.paused': '已暂停',
-  'studio.queue.pausedSubmitNotice': '已加入队列（当前队列已暂停，请在顶栏「已暂停」中点恢复后开始）',
+  'studio.queue.pausedSubmitNotice':
+    '已加入队列（当前队列已暂停，请在顶栏「已暂停」中点恢复后开始）',
   'studio.queue.resume': '继续',
   'studio.queue.more': '更多队列操作',
   'studio.queue.affinity': '同模型优先聚类',
@@ -1577,6 +1586,7 @@ export const zh = {
   'settings.nav.compute': '生图算力',
   'settings.nav.localModels': '本机模型',
   'settings.nav.appearance': '外观与通用',
+  'settings.nav.experimental': '实验特性',
   'settings.nav.update': '版本与更新',
   'settings.nav.stats': '性能与统计',
 
@@ -1938,15 +1948,18 @@ export const zh = {
   'studio.compute.salad.billingHint':
     '运行期间按秒计费，模型下载与空闲也计费。完成或取消任务后仍需手动「停止容器」；当前不显示实时账单。',
   'studio.compute.cloudInventory.pillBadge': '云端计费 {count}',
-  'studio.compute.cloudInventory.pillTitle': '云端控制面检测到 {count} 个付费实例仍在运行并计费，点击查看并销毁',
+  'studio.compute.cloudInventory.pillTitle':
+    '云端控制面检测到 {count} 个付费实例仍在运行并计费，点击查看并销毁',
   'studio.compute.cloudInventory.title': '云端计费实例',
   'studio.compute.cloudInventory.sync': '同步云端',
   'studio.compute.cloudInventory.syncing': '同步中…',
   'studio.compute.cloudInventory.destroy': '销毁',
   'studio.compute.cloudInventory.destroying': '销毁中…',
   'studio.compute.cloudInventory.console': '控制台',
-  'studio.compute.cloudInventory.unverified': '无法连接 {providers} 控制面，暂未确认云端是否已停止计费，请重试同步或前往控制台核对。',
-  'studio.compute.cloudInventory.desyncedHint': '即便当前会话已报错或断开，以下云端付费实例仍在后台运行并扣费，请及时销毁。',
+  'studio.compute.cloudInventory.unverified':
+    '无法连接 {providers} 控制面，暂未确认云端是否已停止计费，请重试同步或前往控制台核对。',
+  'studio.compute.cloudInventory.desyncedHint':
+    '即便当前会话已报错或断开，以下云端付费实例仍在后台运行并扣费，请及时销毁。',
   'studio.control.title': '结构控制',
   'studio.control.sketchTitle': '线稿 / 草图参考',
   'studio.control.sketchExpand': '展开',
@@ -2370,6 +2383,13 @@ export const zh = {
   'settings.ui.title': '界面',
   'settings.ui.hint': '选择后立即生效，并保存在全局应用设置里。',
   'settings.ui.saved': '界面设置已保存',
+  'settings.experimental.intro': '以下能力仍在迭代验证中，可按需开启体验，随时关闭不会影响常规创作流程。',
+  'settings.experimental.on': '已开启',
+  'settings.experimental.off': '已关闭',
+  'settings.experimental.saved': '实验特性设置已保存',
+  'settings.experimental.saveFailed': '实验特性设置保存失败',
+  'settings.experimental.sketchControl.label': '线稿 / 草图参考',
+  'settings.experimental.sketchControl.hint': '在支持 SDXL ControlNet 的模型下，于左侧创作栏展示「线稿 / 轻涂 / 轮廓」参考卡片，并启用导入图「线稿/草图上色」快捷入口；不影响姿势库（深度控制）。',
   'settings.ui.saveFailed': '保存界面设置失败',
   'settings.ui.language.label': '语言',
   'settings.ui.language.zh': '中文',
@@ -2824,15 +2844,19 @@ export const zh = {
   'studio.video.audioFoleyPreset.nsfw_mm': '社区亲密人声（NSFW_MM · large_44k）',
   'studio.video.audioFoleyPreset.custom': '自定义权重',
   'studio.video.audioFoleyPrompt': '音效提示词（可选）',
-  'studio.video.audioFoleyPromptPlaceholder': '留空自动跟随画面提示词，例如：soft breathing, fabric rustling',
+  'studio.video.audioFoleyPromptPlaceholder':
+    '留空自动跟随画面提示词，例如：soft breathing, fabric rustling',
   'studio.video.audioFoleyNegative': '音效负面词（可选）',
   'studio.video.audioFoleyNegativePlaceholder': '留空使用预设默认值，例如：singing, music, talking',
   'studio.video.audioFoleySeed': '音效 Seed（可选）',
   'studio.video.audioFoleySeedPlaceholder': '留空跟随视频 Seed；单独填写可只重抽音轨',
-  'studio.video.audioFoleyNsfwHint': 'NSFW_MM 为 large_44k 架构微调，选用时自动切到 large_44k 并默认排除 singing / music / talking',
-  'studio.video.audioFoleyCustomHint': '自定义权重支持本地路径 / 直链 URL / HF repo+file，架构需与所选 variant 一致',
+  'studio.video.audioFoleyNsfwHint':
+    'NSFW_MM 为 large_44k 架构微调，选用时自动切到 large_44k 并默认排除 singing / music / talking',
+  'studio.video.audioFoleyCustomHint':
+    '自定义权重支持本地路径 / 直链 URL / HF repo+file，架构需与所选 variant 一致',
   'studio.video.audioFoleyCheckpoint': '自定义 V2A 权重（可选）',
-  'studio.video.audioFoleyCheckpointPlaceholder': '填写本地路径 / 直链 URL / HF repo+file；留空回落到通用拟音',
+  'studio.video.audioFoleyCheckpointPlaceholder':
+    '填写本地路径 / 直链 URL / HF repo+file；留空回落到通用拟音',
   'studio.video.checkpointPlaceholder': 'models/custom.gguf 或 https://huggingface.co/...',
   'studio.video.checkpointClear': '恢复默认',
   'studio.video.nativeGpuBadge': '云卡 / 本机独享',
@@ -2892,7 +2916,8 @@ export const zh = {
   'studio.video.draftCardDismiss': '收起草稿卡',
   'studio.video.continueContext': '续写第 {n} 段 · 首帧取自 #{from} 尾帧',
   'studio.video.i2vDraftContext': '图生视频草稿 · 首帧已锁定',
-  'studio.video.continueNextHint': '在左侧输入这一段的动作与运镜，点「生成」即可接在 #{from} 后方。',
+  'studio.video.continueNextHint':
+    '在左侧输入这一段的动作与运镜，点「生成」即可接在 #{from} 后方。',
   'studio.video.i2vDraftNextHint': '在左侧输入这一段的动作与运镜，点「生成」即可让这张首帧动起来。',
   'studio.video.draftFramesFirst': '首帧已锁定',
   'studio.video.draftFramesFirstLast': '首尾帧已锁定',
@@ -3039,7 +3064,8 @@ export const zh = {
   'studio.reference.strength': '重绘强度',
   'studio.reference.localSizeHint': '本机 GPU 使用这里设置的出图尺寸。',
   'studio.reference.cloudSizeHint': '云端 Worker 按底图尺寸出图，长边超过 1536px 时会缩小。',
-  'studio.reference.img2imgProviderUnsupported': '商业 API 暂不支持单图垫图重绘，请切换到云端 GPU Worker 或本机 GPU。',
+  'studio.reference.img2imgProviderUnsupported':
+    '商业 API 暂不支持单图垫图重绘，请切换到云端 GPU Worker 或本机 GPU。',
   'studio.reference.singleBaseOnly': '此模型仅支持一张底图重绘；第 1 张以外的图片仍保留在槽位中。',
   'studio.reference.keepFirst': '仅保留第 1 张',
   'studio.reference.keptFirst': '已仅保留第 1 张底图',
@@ -3924,6 +3950,8 @@ export const zh = {
   'studio.chat.agent.toolDone': '已完成',
   'studio.chat.agent.toolFailed': '失败',
   'studio.chat.agent.stop': '停止',
-  'studio.imageTool.controlBackendMissing': '当前后端未就绪或不支持重绘与结构控制组合，请连接或更新后端。',
-  'studio.imageTool.controlMemory': '当前可用显存或内存不足，请释放资源，或在本机 GPU 设置中启用换页。',
+  'studio.imageTool.controlBackendMissing':
+    '当前后端未就绪或不支持重绘与结构控制组合，请连接或更新后端。',
+  'studio.imageTool.controlMemory':
+    '当前可用显存或内存不足，请释放资源，或在本机 GPU 设置中启用换页。',
 }

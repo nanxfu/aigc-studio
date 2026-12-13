@@ -32,12 +32,14 @@ import {
 import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.ts'
 import { setLanguage } from '../i18n.js'
 import {
+  buildExperimentalPatch,
   buildImageApiPatch,
   buildLlmPatch,
   buildSaladPatch,
   buildUiPatch,
   buildVastPatch,
   buildWorkerPatch,
+  experimentalFormOf,
   hasAppSettingsChanges,
   imageApiFormOf,
   imageApiVendorSwitchPatch,
@@ -62,6 +64,7 @@ import { useFocusTrap } from './hooks/useFocusTrap.js'
 import { useSlidingThumb } from './hooks/useSlidingThumb.js'
 import { Icon } from './icons.jsx'
 import { SettingsLlmSection, SettingsUiSection } from './settings/SettingsAppSections.jsx'
+import { SettingsExperimentalSection } from './settings/SettingsExperimentalSection.tsx'
 import { SettingsForm } from './settings/SettingsForm.jsx'
 import { SettingsLocalModelsSection } from './settings/SettingsLocalModelsSection.jsx'
 import { SettingsUpdateSection } from './settings/SettingsUpdateSection.jsx'
@@ -74,6 +77,7 @@ const SETTINGS_TABS = [
   { id: 'stats', icon: 'clock', labelKey: 'settings.nav.stats' },
   { id: 'local-models', icon: 'folder', labelKey: 'settings.nav.localModels' },
   { id: 'appearance', icon: 'sun', labelKey: 'settings.nav.appearance' },
+  { id: 'experimental', icon: 'flask', labelKey: 'settings.nav.experimental' },
   { id: 'update', icon: 'download', labelKey: 'settings.nav.update' },
 ]
 
@@ -150,6 +154,9 @@ export function SettingsDrawer(props) {
   const [uiForm, setUiForm] = React.useState(null)
   const [uiSaving, setUiSaving] = React.useState(false)
   const [uiError, setUiError] = React.useState(null)
+  const [experimentalForm, setExperimentalForm] = React.useState(null)
+  const [experimentalSaving, setExperimentalSaving] = React.useState(false)
+  const [experimentalError, setExperimentalError] = React.useState(null)
   const [workerForm, setWorkerForm] = React.useState(null)
   const [imageApiForm, setImageApiForm] = React.useState(null)
   const [saladForm, setSaladForm] = React.useState(null)
@@ -248,6 +255,7 @@ export function SettingsDrawer(props) {
     setAppView(next)
     setLlmForm(llmFormOf(next))
     setUiForm(uiFormOf(next))
+    setExperimentalForm(experimentalFormOf(next))
     setWorkerForm(workerFormOf(next))
     setSaladForm(saladFormOf(next))
     setVastForm(vastFormOf(next))
@@ -553,7 +561,7 @@ export function SettingsDrawer(props) {
   const auxiliaryBusy = Object.values(auxiliary).some((state) => state.busy)
   const auxiliaryCanSave = Object.values(auxiliary).every((state) => !state.dirty || state.canSave)
   const hasUnsavedChanges = computeHasChanges || assistantDirty || auxiliaryHasChanges
-  const anySaving = saving || llmSaving || uiSaving || closeWorking || auxiliaryBusy
+  const anySaving = saving || llmSaving || uiSaving || experimentalSaving || closeWorking || auxiliaryBusy
 
   React.useEffect(() => {
     if (!hasUnsavedChanges) return undefined
@@ -722,6 +730,35 @@ export function SettingsDrawer(props) {
     }
   }
 
+  async function changeExperimental(next) {
+    if (!experimentalForm || anySaving || saveLockRef.current) return
+    const target = { ...experimentalForm, ...next }
+    setExperimentalForm(target)
+    setExperimentalError(null)
+    const patch = buildExperimentalPatch(target)
+    if (!hasAppSettingsChanges(patch)) return
+    saveLockRef.current = true
+    setExperimentalSaving(true)
+    let nextView
+    try {
+      nextView = await saveAppSettingsMutation.mutateAsync(patch)
+    } catch (cause) {
+      saveLockRef.current = false
+      setExperimentalSaving(false)
+      setExperimentalError(normalizeError(cause))
+      setExperimentalForm(experimentalFormOf(appView || {}))
+      return
+    }
+    saveLockRef.current = false
+    setExperimentalSaving(false)
+    appliedAppRef.current = nextView
+    setAppView(nextView)
+    setExperimentalForm(experimentalFormOf(nextView))
+    setLlmForm((previous) => previous || llmFormOf(nextView))
+    setSavedTabs((previous) => ({ ...previous, experimental: true }))
+    if (ui && typeof ui.showToast === 'function') ui.showToast(t('settings.experimental.saved'))
+  }
+
   function renderComputeLoadError() {
     return (
       <div className="ofs-settings-error-state">
@@ -749,6 +786,7 @@ export function SettingsDrawer(props) {
     stats: false,
     'local-models': auxiliary['local-models']?.dirty,
     appearance: false,
+    experimental: false,
     update: auxiliary.update?.dirty,
   }
 
@@ -978,6 +1016,20 @@ export function SettingsDrawer(props) {
                     {t('onboarding.reopen.action')}
                   </button>
                 </div>
+              ) : null}
+
+              {activeTab === 'experimental' ? (
+                <SettingsExperimentalSection
+                  t={t}
+                  status={appStatus}
+                  loadError={appLoadError}
+                  onRetry={() => setAppReloadKey((value) => value + 1)}
+                  form={experimentalForm}
+                  saving={experimentalSaving}
+                  error={experimentalError}
+                  saved={savedTabs.experimental === true}
+                  onChange={changeExperimental}
+                />
               ) : null}
             </fieldset>
             {visitedTabs.has('local-models') ? (

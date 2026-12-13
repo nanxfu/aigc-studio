@@ -1066,6 +1066,7 @@ export const tracesRunsView = [
  */
 export const appSettingsView = {
   ui: { lang: 'zh', theme: 'system' },
+  experimental: { sketchControl: false },
   llm: {
     provider: 'openai',
     baseUrl: 'https://api.example.com/v1',
@@ -1144,6 +1145,9 @@ export async function mountSettingsDrawer(props = {}, options = {}) {
       const merged = options.appSavedView ?? {
         ...appView,
         ...(body && body.ui ? { ui: { ...appView.ui, ...body.ui } } : {}),
+        ...(body && body.experimental
+          ? { experimental: { ...(appView.experimental || {}), ...body.experimental } }
+          : {}),
       }
       return { ok: true, status: 200, json: async () => ({ ok: true, settings: merged }) }
     }
