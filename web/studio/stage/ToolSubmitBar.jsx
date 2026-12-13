@@ -29,6 +29,25 @@ import { ToolAdvancedParameters } from './ToolAdvancedParameters.tsx'
 export function ToolSubmitBar(props) {
   const [advancedOpen, setAdvancedOpen] = React.useState(false)
   const advancedId = React.useId()
+  const advancedRef = React.useRef(null)
+
+  React.useEffect(() => {
+    if (!advancedOpen) return undefined
+    function onPointerDown(event) {
+      if (advancedRef.current && !advancedRef.current.contains(event.target)) {
+        setAdvancedOpen(false)
+      }
+    }
+    function onKeyDown(event) {
+      if (event.key === 'Escape') setAdvancedOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [advancedOpen])
   const {
     t,
     tool,
@@ -66,13 +85,20 @@ export function ToolSubmitBar(props) {
   const defaults = imageToolParametersOf(preset)
   const { stepsRange, cfgRange } = imageToolRangesOf(preset)
   const changedCount = [
-    (props.count ?? 1) !== 1,
     String(props.seed ?? '').trim() !== '',
     props.negativeActive && props.negativePromptEdited,
     stepsRange && props.steps != null && props.steps !== defaults.steps,
     cfgRange && props.cfg != null && props.cfg !== defaults.cfg,
     Boolean(props.styleLora),
   ].filter(Boolean).length
+
+  function resetAdvancedParameters() {
+    props.onSeedChange?.('')
+    if (props.negativeActive && props.negativePromptEdited) props.onResetNegativePrompt?.()
+    if (stepsRange) props.onStepsChange?.(String(defaults.steps))
+    if (cfgRange) props.onCfgChange?.(String(defaults.cfg))
+    if (props.styleLora) props.onToolLoraChange?.(null)
+  }
 
   return (
     <div className="ofs-tool-bar">
@@ -133,14 +159,59 @@ export function ToolSubmitBar(props) {
         ) : null}
 
         {showAdvanced ? (
-          <button type="button" className="ofs-tool-advanced-toggle" aria-expanded={advancedOpen} aria-controls={advancedId} onClick={() => setAdvancedOpen((open) => !open)}>
-            {t('studio.imageTool.advanced')}
-            {changedCount > 0 ? <span className="ofs-tool-advanced-count" aria-label={formatText(t('studio.imageTool.advancedChanged'), { count: changedCount })}>{changedCount}</span> : null}
-            <Icon name="chevronDown" size={12} />
-          </button>
+          <div className="ofs-tool-advanced-anchor" ref={advancedRef}>
+            <button
+              type="button"
+              className="ofs-tool-advanced-toggle"
+              aria-expanded={advancedOpen}
+              aria-controls={advancedId}
+              onClick={() => setAdvancedOpen((open) => !open)}
+            >
+              {t('studio.imageTool.advanced')}
+              <span
+                className={
+                  changedCount > 0 ? 'ofs-tool-advanced-state is-changed' : 'ofs-tool-advanced-state'
+                }
+              >
+                {changedCount > 0
+                  ? formatText(t('studio.imageTool.advancedChanged'), { count: changedCount })
+                  : t('studio.imageTool.advancedRecommended')}
+              </span>
+              <Icon name="chevronDown" size={12} />
+            </button>
+            {showAdvanced && advancedOpen ? (
+              <ToolAdvancedParameters
+                {...props}
+                effectivePreset={preset}
+                id={advancedId}
+                changedCount={changedCount}
+                advancedHasOverrides={changedCount > 0}
+                onResetAdvanced={resetAdvancedParameters}
+              />
+            ) : null}
+          </div>
         ) : null}
 
         <div className="ofs-tool-actions">
+          {showAdvanced ? (
+            <div className="ofs-tool-count-inline" role="group" aria-label={t('studio.imageTool.countLabel')}>
+              {Array.from(
+                { length: LIMITS.count.max - LIMITS.count.min + 1 },
+                (_, index) => index + LIMITS.count.min,
+              ).map((count) => (
+                <button
+                  key={count}
+                  type="button"
+                  className="ofs-chip"
+                  aria-label={formatText(t('studio.imageTool.countOption'), { count })}
+                  aria-pressed={(props.count ?? 1) === count}
+                  onClick={() => props.onCountChange?.(count)}
+                >
+                  {count}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <button
             type="button"
             ref={toolSubmitRef}
@@ -156,8 +227,6 @@ export function ToolSubmitBar(props) {
           </button>
         </div>
       </div>
-
-      {showAdvanced && advancedOpen ? <ToolAdvancedParameters {...props} effectivePreset={preset} id={advancedId} /> : null}
 
       {showCoverage || blocked ? (
         <div className="ofs-tool-meta">

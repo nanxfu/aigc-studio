@@ -125,6 +125,151 @@
   overflow: hidden;
 }
 
+.ofs-panel--inpaint {
+  container-type: inline-size;
+}
+
+.ofs-inpaint-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--ofs-hairline);
+}
+
+.ofs-inpaint-head .ofs-text-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ofs-inpaint-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow: auto;
+  padding: 16px 15px;
+  scrollbar-color: color-mix(in oklab, var(--ofs-ink-4) 72%, transparent) transparent;
+  scrollbar-gutter: stable;
+}
+
+.ofs-inpaint-model-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ofs-inpaint-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ofs-inpaint-prompt textarea {
+  width: 100%;
+  min-height: 84px;
+  max-height: 180px;
+  padding: 9px 10px;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink);
+  font: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.ofs-inpaint-prompt textarea:focus-visible {
+  outline: 2px solid var(--ofs-accent);
+  outline-offset: 1px;
+}
+
+.ofs-inpaint-strength {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ofs-inpaint-strength-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.ofs-inpaint-strength input[type="range"] {
+  width: 100%;
+  accent-color: var(--ofs-accent);
+}
+
+.ofs-inpaint-advanced-toggle {
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 2px;
+  border-top: 1px solid var(--ofs-hairline);
+  border-radius: 0;
+}
+
+.ofs-inpaint-advanced-toggle .ofs-icon {
+  margin-left: auto;
+}
+
+.ofs-inpaint-scroll .ofs-tool-advanced {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: 100%;
+  max-height: none;
+  margin: -8px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+  animation: none;
+}
+
+.ofs-inpaint-scroll .ofs-tool-advanced-group {
+  gap: 10px;
+  padding: 0;
+  border: 0;
+}
+
+.ofs-inpaint-scroll .ofs-tool-advanced-group h3 {
+  display: none;
+}
+
+.ofs-inpaint-scroll .ofs-tool-advanced-group.is-negative {
+  padding-top: 12px;
+  border-top: 1px solid var(--ofs-hairline);
+}
+
+.ofs-inpaint-foot {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 15px 14px;
+  border-top: 1px solid var(--ofs-hairline);
+  background: var(--ofs-card);
+}
+
+.ofs-inpaint-foot .ofs-qty-row {
+  margin: 0;
+}
+
+.ofs-inpaint-foot .ofs-generate {
+  min-height: 42px;
+}
+
 .ofs-panel-body.is-enter-right {
   animation: ofs-panel-slide-right var(--ofs-time-slide) var(--ofs-ease-out) backwards;
 }

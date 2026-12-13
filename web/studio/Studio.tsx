@@ -77,6 +77,7 @@ function StudioView(props: StudioProps) {
 
   const mesh3dMode = ui.panelMode === 'mesh3d'
   const chatMode = !mesh3dMode && ui.panelMode === 'chat'
+  const inpaintMode = Boolean(studio.imageTool.editorOpen && studio.imageTool.activeTool?.id === 'inpaint')
   const logs = useStudioLogs(ui.logsOpen)
   const logsPresence = usePresence(ui.logsOpen, 175)
   const settingsPresence = usePresence(ui.settingsOpen, 175)
@@ -130,25 +131,27 @@ function StudioView(props: StudioProps) {
 
   const panel = (
     <aside
-      className={`ofs-panel ${mesh3dMode ? 'ofs-panel--mesh3d' : chatMode ? 'ofs-panel--chat' : 'ofs-panel--form'}`}
+      className={`ofs-panel ${inpaintMode ? 'ofs-panel--inpaint' : mesh3dMode ? 'ofs-panel--mesh3d' : chatMode ? 'ofs-panel--chat' : 'ofs-panel--form'}`}
       data-view-enter={enteringStudio ? 'true' : undefined}
     >
-      <PanelModeTabs
-        t={t}
-        mode={ui.panelMode}
-        setMode={ui.setPanelMode}
-        creationMode={form.creationMode}
-        switchCreationMode={actions.switchCreationMode}
-        hasVideo={compute.presets.some((preset: any) => preset && preset.mediaType === 'video')}
-        onNewCreation={
-          mesh3dMode
-            ? typeof actions?.newMesh3dCreation === 'function'
-              ? actions.newMesh3dCreation
+      {inpaintMode ? null : (
+        <PanelModeTabs
+          t={t}
+          mode={ui.panelMode}
+          setMode={ui.setPanelMode}
+          creationMode={form.creationMode}
+          switchCreationMode={actions.switchCreationMode}
+          hasVideo={compute.presets.some((preset: any) => preset && preset.mediaType === 'video')}
+          onNewCreation={
+            mesh3dMode
+              ? typeof actions?.newMesh3dCreation === 'function'
+                ? actions.newMesh3dCreation
+                : startNewCreation
               : startNewCreation
-            : startNewCreation
-        }
-      />
-      <div key={ui.panelMode} className={`ofs-panel-body${panelEnterClass}`}>
+          }
+        />
+      )}
+      <div key={inpaintMode ? 'inpaint' : ui.panelMode} className={`ofs-panel-body${panelEnterClass}`}>
         {chatMode ? <ChatPanel embedded /> : <Rail embedded />}
       </div>
     </aside>

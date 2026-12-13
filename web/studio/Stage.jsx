@@ -42,13 +42,13 @@ import { InspirationWall } from './stage/InspirationWall.jsx'
 import { Lightbox } from './stage/Lightbox.jsx'
 import { MaskEditor } from './stage/MaskEditor.jsx'
 import { OutpaintEditor } from './stage/OutpaintEditor.jsx'
-import { ToolSubmitBar } from './stage/ToolSubmitBar.jsx'
 import { Mesh3DStage } from './stage/Mesh3DStage.jsx'
 import { Mesh3DViewer } from './stage/Mesh3DViewer.jsx'
 import { useEvaluatePromptAttributionMutation } from '../query/useStageQueries.ts'
 import { pickDefaultTokenIndex, useAttributionStore } from './editor/attributionStore.ts'
 import { AttributionOverlay, decodeAttributionTokens, topTokensAtPoint } from './stage/AttributionOverlay.jsx'
 import { ShotStrip } from './stage/ShotStrip.tsx'
+import { ToolSubmitBar } from './stage/ToolSubmitBar.jsx'
 import { VideoDraftStage } from './stage/VideoDraftStage.jsx'
 import { VideoWaitingMonitor } from './stage/VideoWaitingMonitor.jsx'
 import { useOptionalStudioContext } from './StudioContext.tsx'
@@ -1273,13 +1273,15 @@ export function Stage(props) {
         {activeTool.form === 'canvas' ? (
           <>
             <figure className="ofs-figure">{editorNode}</figure>
-            <ToolSubmitBar
-              {...submitProps}
-              promptPlaceholder={promptPlaceholder}
-              maskCoverage={imageTool ? imageTool.coverage : 0}
-              metaLabel={activeTool.id === 'outpaint' ? t('studio.outpaint.coverage') : undefined}
-              metaPercent={activeTool.id === 'outpaint' ? (imageTool ? imageTool.coverage : 0) : undefined}
-            />
+            {activeTool.id === 'outpaint' ? (
+              <ToolSubmitBar
+                {...submitProps}
+                promptPlaceholder={promptPlaceholder}
+                maskCoverage={imageTool ? imageTool.coverage : 0}
+                metaLabel={t('studio.outpaint.coverage')}
+                metaPercent={imageTool ? imageTool.coverage : 0}
+              />
+            ) : null}
           </>
         ) : null}
         {activeJob ? (

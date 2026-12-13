@@ -43,7 +43,6 @@ export interface ToolAdvancedProps {
   effectivePreset?: ToolSamplingPreset | null
   variantId?: string
   provider?: string
-  count?: number
   seed?: string
   negativePrompt?: string
   negativePromptEdited?: boolean
@@ -51,7 +50,6 @@ export interface ToolAdvancedProps {
   steps?: number
   cfg?: number
   styleLora?: ToolLora | null
-  onCountChange?: (value: number) => void
   onSeedChange?: (value: string) => void
   onNegativePromptChange?: (value: string) => void
   onResetNegativePrompt?: () => void
@@ -72,13 +70,19 @@ function loraKey(lora: ToolLora): string {
 }
 
 /** 读取同一份 LoRA 卡片缓存；只选择已可挂载的规格，导入与下载仍由现有风格工具负责。 */
-export function ToolAdvancedParameters(props: ToolAdvancedProps & { id: string }) {
+export function ToolAdvancedParameters(
+  props: ToolAdvancedProps & {
+    id: string
+    changedCount?: number
+    onResetAdvanced?: () => void
+    advancedHasOverrides?: boolean
+  },
+) {
   const {
     t,
     effectivePreset: preset,
     variantId = '',
     provider = '',
-    count = 1,
     seed = '',
     negativePrompt = '',
     negativePromptEdited,
@@ -128,33 +132,16 @@ export function ToolAdvancedParameters(props: ToolAdvancedProps & { id: string }
       role="group"
       aria-label={t('studio.imageTool.advanced')}
     >
-      <div className="ofs-tool-advanced-field">
-        <span className="ofs-tool-label">{t('studio.imageTool.countLabel')}</span>
-        <div className="ofs-tool-count" role="group" aria-label={t('studio.imageTool.countLabel')}>
-          {Array.from(
-            { length: LIMITS.count.max - LIMITS.count.min + 1 },
-            (_, i) => i + LIMITS.count.min,
-          ).map((value) => (
-            <button
-              key={value}
-              type="button"
-              className="ofs-chip"
-              aria-pressed={count === value}
-              onClick={() => props.onCountChange?.(value)}
-            >
-              {value}
-            </button>
-          ))}
+      <section className="ofs-tool-advanced-group">
+        <h3>{t('studio.imageTool.groupSampling')}</h3>
+        <div className="ofs-tool-advanced-field is-seed">
+          <SeedField
+            t={t}
+            seed={seed}
+            patchForm={(patch: { seed: string }) => props.onSeedChange?.(patch.seed)}
+            resetSeed={() => props.onSeedChange?.('')}
+          />
         </div>
-      </div>
-      <div className="ofs-tool-advanced-field is-seed">
-        <SeedField
-          t={t}
-          seed={seed}
-          patchForm={(patch: { seed: string }) => props.onSeedChange?.(patch.seed)}
-          resetSeed={() => props.onSeedChange?.('')}
-        />
-      </div>
       {stepsRange && stepsRange.min < stepsRange.max ? (
         <label className="ofs-tool-advanced-field">
           <span className="ofs-tool-label">{t('studio.imageTool.stepsLabel')}</span>
@@ -189,8 +176,11 @@ export function ToolAdvancedParameters(props: ToolAdvancedProps & { id: string }
           </span>
         </label>
       ) : null}
+      </section>
       {loraSupported ? (
-        <div className="ofs-tool-advanced-field is-lora">
+        <section className="ofs-tool-advanced-group">
+          <h3>{t('studio.imageTool.groupStyle')}</h3>
+          <div className="ofs-tool-advanced-field is-lora">
           <label className="ofs-tool-label" htmlFor={`${props.id}-lora`}>
             {t('studio.imageTool.loraLabel')}
           </label>
@@ -225,10 +215,12 @@ export function ToolAdvancedParameters(props: ToolAdvancedProps & { id: string }
               {t('studio.imageTool.loraLoadFailed')}
             </p>
           ) : null}
-        </div>
+          </div>
+        </section>
       ) : null}
       {negativeActive ? (
-        <div className="ofs-tool-advanced-field is-negative">
+        <section className="ofs-tool-advanced-group is-negative">
+          <div className="ofs-tool-advanced-field is-negative">
           <div className="ofs-tool-negative-head">
             <label className="ofs-tool-label" htmlFor={`${props.id}-negative`}>
               {t('studio.imageTool.negativeLabel')}
@@ -250,7 +242,17 @@ export function ToolAdvancedParameters(props: ToolAdvancedProps & { id: string }
             placeholder={t('studio.imageTool.negativePlaceholder')}
             onChange={(event) => props.onNegativePromptChange?.(event.target.value)}
           />
-        </div>
+          </div>
+        </section>
+      ) : null}
+      {props.advancedHasOverrides ? (
+        <button
+          type="button"
+          className="ofs-tool-advanced-reset"
+          onClick={props.onResetAdvanced}
+        >
+          {t('studio.imageTool.advancedReset')}
+        </button>
       ) : null}
     </div>
   )

@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithQuery } from '../../test/render-with-query.tsx'
@@ -64,13 +64,27 @@ describe('image tool advanced controls', () => {
     renderWithQuery(<ToolSubmitBar {...props()} count={3} seed="42" />)
     const toggle = screen.getByRole('button', { name: /Advanced/ })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByLabelText('2 custom parameters')).toHaveTextContent('2')
+    expect(screen.getByRole('button', { name: /1 customized/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Generate 3 images' })).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Seed' })).not.toBeInTheDocument()
     expect(api.cards).not.toHaveBeenCalled()
     await user.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('textbox', { name: 'Seed' })).toHaveValue('42')
     await user.click(toggle)
+    expect(screen.queryByRole('textbox', { name: 'Seed' })).not.toBeInTheDocument()
+  })
+
+  it('keeps advanced settings anchored to the trigger and closes on Escape or outside click', async () => {
+    const user = userEvent.setup()
+    renderWithQuery(<ToolSubmitBar {...props()} />)
+    const toggle = screen.getByRole('button', { name: /Advanced/ })
+    await user.click(toggle)
+    expect(screen.getByRole('group', { name: 'Advanced' })).toHaveClass('ofs-tool-advanced')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('textbox', { name: 'Seed' })).not.toBeInTheDocument()
+    await user.click(toggle)
+    await user.click(screen.getByRole('button', { name: 'Redraw' }))
     expect(screen.queryByRole('textbox', { name: 'Seed' })).not.toBeInTheDocument()
   })
 
@@ -91,10 +105,9 @@ describe('image tool advanced controls', () => {
     })
     renderWithQuery(<ToolSubmitBar {...handlers} negativePromptEdited />)
     await user.click(screen.getByRole('button', { name: /Advanced/ }))
-    await user.click(
-      within(screen.getByRole('group', { name: 'Images' })).getByRole('button', { name: '4' }),
-    )
+    await user.click(screen.getByRole('button', { name: 'Generate 4 images' }))
     expect(handlers.onCountChange).toHaveBeenCalledWith(4)
+    await user.click(screen.getByRole('button', { name: /Advanced/ }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Seed' }), { target: { value: '123' } })
     expect(handlers.onSeedChange).toHaveBeenCalledWith('123')
     await user.click(screen.getByRole('button', { name: 'Draw and lock a seed' }))
@@ -140,6 +153,30 @@ describe('image tool advanced controls', () => {
     expect(handlers.onToolLoraChange).toHaveBeenCalledWith(null)
   })
 
+  it('restores all advanced values to the active model recommendations', async () => {
+    const user = userEvent.setup()
+    const handlers = props()
+    renderWithQuery(
+      <ToolSubmitBar
+        {...handlers}
+        count={3}
+        seed="42"
+        steps={30}
+        cfg={6}
+        negativePromptEdited
+        styleLora={{ id: 'custom', repo: 'artist/ink', weight: 'ink.safetensors' }}
+      />,
+    )
+    await user.click(screen.getByRole('button', { name: /Advanced/ }))
+    await user.click(screen.getByRole('button', { name: 'Restore model defaults' }))
+    expect(handlers.onCountChange).not.toHaveBeenCalled()
+    expect(handlers.onSeedChange).toHaveBeenCalledWith('')
+    expect(handlers.onStepsChange).toHaveBeenCalledWith('25')
+    expect(handlers.onCfgChange).toHaveBeenCalledWith('5')
+    expect(handlers.onResetNegativePrompt).toHaveBeenCalledOnce()
+    expect(handlers.onToolLoraChange).toHaveBeenCalledWith(null)
+  })
+
   it('hides unsupported sampling and negative controls for distilled models and keeps inpaint advanced controls', async () => {
     const user = userEvent.setup()
     renderWithQuery(
@@ -150,7 +187,7 @@ describe('image tool advanced controls', () => {
         negativeActive={false}
       />,
     )
-    await user.click(screen.getByRole('button', { name: 'Advanced' }))
+    await user.click(screen.getByRole('button', { name: /Advanced/ }))
     expect(screen.queryByRole('slider', { name: 'Steps' })).not.toBeInTheDocument()
     expect(screen.queryByRole('slider', { name: 'Guidance · CFG' })).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Negative prompt' })).not.toBeInTheDocument()
@@ -162,10 +199,10 @@ describe('image tool advanced controls', () => {
     const { client } = renderWithQuery(<ToolSubmitBar {...props()} />)
     // 共享测试外壳默认 gcTime=0；这里按真实应用保留已经读取的卡片缓存。
     client.setDefaultOptions({ queries: { retry: false, gcTime: 60_000 } })
-    await user.click(screen.getByRole('button', { name: 'Advanced' }))
+    await user.click(screen.getByRole('button', { name: /Advanced/ }))
     await waitFor(() => expect(api.cards).toHaveBeenCalledOnce())
-    await user.click(screen.getByRole('button', { name: 'Advanced' }))
-    await user.click(screen.getByRole('button', { name: 'Advanced' }))
+    await user.click(screen.getByRole('button', { name: /Advanced/ }))
+    await user.click(screen.getByRole('button', { name: /Advanced/ }))
     expect(api.cards).toHaveBeenCalledOnce()
   })
 })

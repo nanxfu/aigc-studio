@@ -14,6 +14,7 @@ import React from 'react'
 
 import { formatText, percentOf } from '../../logic/format.js'
 import { referenceFileName } from '../../logic/reference.js'
+import { Icon } from '../icons.jsx'
 import {
   MASK_BRUSH,
   MASK_CANVAS_EDGE,
@@ -812,6 +813,12 @@ export function MaskEditor(props) {
             onKeyDown={onMaskKeyDown}
             onBlur={hideMaskCursor}
           />
+          {maskPercent === 0 ? (
+            <div className="ofs-mask-empty-cue" aria-hidden="true">
+              <Icon name="brush" size={18} />
+              <span>{t('studio.mask.paintCue')}</span>
+            </div>
+          ) : null}
           <span
             ref={cursorRef}
             className="ofs-mask-cursor"
