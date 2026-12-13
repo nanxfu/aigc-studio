@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { publicPresets, RATIO_IDS } from '../../shared/contract.js'
+import { evaluateDeviceCapability, matchGpuProfile } from '../../shared/gpu-benchmark.js'
 import { cloudPresetsFor } from '../../shared/image-providers.js'
 import { LOCAL_MODELS } from '../../shared/local-models.js'
 
@@ -956,6 +957,19 @@ export function buildScenarios() {
     },
   }
   // Offline fixtures for the real Local GPU settings surface.
+  const localGpuHardwareFor = (presetId, shortName, tierBadge) => {
+    const profile = matchGpuProfile({ presetId })
+    return {
+      evaluation: {
+        ...evaluateDeviceCapability(profile),
+        profile: { ...profile, shortName },
+        tier: {
+          ...evaluateDeviceCapability(profile).tier,
+          badge: tierBadge,
+        },
+      },
+    }
+  }
   const localGpuSettings = {
     kind: 'settings',
     tab: 'compute',
@@ -1325,7 +1339,133 @@ export function buildScenarios() {
       kind: 'studio',
       state: states.ready,
       history: [],
-      props: { defaultOnboardingOpen: true, defaultOnboardingStep: 1 },
+      props: {
+        defaultOnboardingOpen: true,
+        defaultOnboardingStep: 1,
+        defaultOnboardingProvider: 'local-gpu',
+      },
+      localGpuHardware: localGpuHardwareFor('rtx-4070-12g', 'RTX 4070', 'B · 均衡主力'),
+      localGpuView: { ok: true, engineReady: true },
+      localGpuSetup: {
+        supported: true,
+        phase: 'idle',
+        engineReady: true,
+        engineLabel: 'Vulkan (sd-server)',
+        engineBytes: 0,
+        downloadedBytes: 0,
+        totalBytes: 3.4 * 1024 ** 3,
+        missingBytes: 3.4 * 1024 ** 3,
+        freeBytes: 86 * 1024 ** 3,
+      },
+    },
+    'onboarding-compute-en': {
+      kind: 'studio',
+      state: states.ready,
+      history: [],
+      lang: 'en',
+      props: {
+        defaultOnboardingOpen: true,
+        defaultOnboardingStep: 1,
+        defaultOnboardingProvider: 'local-gpu',
+      },
+      localGpuHardware: localGpuHardwareFor('rtx-4070-12g', 'RTX 4070', 'B · Mainstream'),
+      localGpuView: { ok: true, engineReady: true },
+      localGpuSetup: {
+        supported: true,
+        phase: 'idle',
+        engineReady: true,
+        engineLabel: 'Vulkan (sd-server)',
+        engineBytes: 0,
+        downloadedBytes: 0,
+        totalBytes: 3.4 * 1024 ** 3,
+        missingBytes: 3.4 * 1024 ** 3,
+        freeBytes: 86 * 1024 ** 3,
+      },
+    },
+    'onboarding-compute-local-downloading': {
+      kind: 'studio',
+      state: states.ready,
+      history: [],
+      props: {
+        defaultOnboardingOpen: true,
+        defaultOnboardingStep: 1,
+        defaultOnboardingProvider: 'local-gpu',
+      },
+      localGpuHardware: localGpuHardwareFor('rtx-4070-12g', 'RTX 4070', 'B · 均衡主力'),
+      localGpuView: { ok: true, engineReady: true },
+      localGpuState: {
+        engineReady: true,
+        modelStates: { 'flux2-klein-4b::local-q8': { ready: true } },
+      },
+      localGpuSetup: {
+        supported: true,
+        phase: 'downloading',
+        presetId: 'flux2-klein-4b::local-q8',
+        engineReady: true,
+        engineLabel: 'Vulkan (sd-server)',
+        engineBytes: 0,
+        downloadedBytes: 1.65 * 1024 ** 3,
+        totalBytes: 3.4 * 1024 ** 3,
+        missingBytes: 1.75 * 1024 ** 3,
+        freeBytes: 86 * 1024 ** 3,
+        speedBps: 42.5 * 1024 ** 2,
+        etaSec: 42,
+      },
+    },
+    'onboarding-compute-local-ready': {
+      kind: 'studio',
+      state: states.ready,
+      history: [],
+      props: {
+        defaultOnboardingOpen: true,
+        defaultOnboardingStep: 1,
+        defaultOnboardingProvider: 'local-gpu',
+      },
+      localGpuHardware: localGpuHardwareFor('rtx-4090-24g', 'RTX 4090', 'A · 旗舰高显存'),
+      localGpuView: { ok: true, engineReady: true },
+      localGpuState: {
+        engineReady: true,
+        modelStates: { 'flux2-klein-4b::local-q8': { ready: true } },
+      },
+      localGpuSetup: {
+        supported: true,
+        phase: 'ready',
+        presetId: 'flux2-klein-4b::local-q8',
+        engineReady: true,
+        engineLabel: 'Vulkan (sd-server)',
+        engineBytes: 0,
+        downloadedBytes: 3.4 * 1024 ** 3,
+        totalBytes: 3.4 * 1024 ** 3,
+        missingBytes: 0,
+        freeBytes: 142 * 1024 ** 3,
+      },
+    },
+    'onboarding-compute-local-unsupported': {
+      kind: 'studio',
+      state: states.ready,
+      history: [],
+      props: {
+        defaultOnboardingOpen: true,
+        defaultOnboardingStep: 1,
+        defaultOnboardingProvider: 'local-gpu',
+      },
+      localGpuHardware: {
+        evaluation: {
+          profile: null,
+          tier: null,
+        },
+      },
+      localGpuSetup: {
+        supported: false,
+        phase: 'idle',
+        engineReady: false,
+        engineLabel: 'Vulkan (sd-server)',
+        engineBytes: 30 * 1024 ** 2,
+        downloadedBytes: 0,
+        totalBytes: 3.4 * 1024 ** 3,
+        missingBytes: 3.4 * 1024 ** 3,
+        freeBytes: 24 * 1024 ** 3,
+      },
     },
     'onboarding-polish': {
       kind: 'studio',

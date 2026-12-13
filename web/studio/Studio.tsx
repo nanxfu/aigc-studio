@@ -42,6 +42,7 @@ export interface StudioProps {
   defaultOnboardingOpen?: boolean
   defaultOnboardingStep?: number
   defaultOnboardingFeature?: string
+  defaultOnboardingProvider?: string
   defaultDemoSettled?: boolean
   defaultModelOpen?: boolean
   defaultQueueOpen?: boolean
@@ -168,6 +169,7 @@ function StudioView(props: StudioProps) {
             ui={ui}
             defaultStep={props.defaultOnboardingStep}
             defaultFeature={props.defaultOnboardingFeature}
+            defaultComputeProvider={props.defaultOnboardingProvider}
             defaultDemoSettled={Boolean(props.defaultDemoSettled)}
             onClose={({ settingsTab }: { settingsTab?: string | { tab?: string; provider?: string } } = {}) => {
               setOnboardingOpen(false)

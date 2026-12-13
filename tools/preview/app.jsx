@@ -272,14 +272,23 @@ function installApiMock(scenario, library) {
       return jsonResponse({ ok: true, settings: computeSettings })
     }
     if (url.pathname === '/api/local-gpu/config' && scenario.localGpuView) {
+      if (init?.method === 'POST') {
+        Object.assign(scenario.localGpuView, JSON.parse(init.body || '{}'))
+      }
+      return jsonResponse({ ok: true, config: scenario.localGpuView })
+    }
+    if (url.pathname === '/api/local-gpu/config' && init?.method === 'POST') {
+      const patch = JSON.parse(init.body || '{}')
+      scenario.localGpuView = { ...(scenario.localGpuView || {}), ...patch }
       return jsonResponse({ ok: true, config: scenario.localGpuView })
     }
     if (url.pathname === '/api/local-gpu/setup' && localGpuSetup) {
       if (init?.method === 'POST') {
-        const { action } = JSON.parse(init.body || '{}')
+        const { action, presetId = '', variantId = '' } = JSON.parse(init.body || '{}')
+        if (presetId) localGpuSetup.presetId = [presetId, variantId].filter(Boolean).join('::')
         localGpuSetup = {
           ...localGpuSetup,
-          phase: action === 'cancel' ? 'cancelled' : 'downloading',
+          phase: action === 'cancel' ? 'cancelled' : 'checking',
           downloadedBytes: 15 * 1024 ** 2,
         }
       }

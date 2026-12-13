@@ -170,6 +170,13 @@
 .ofs-onboarding-dot.is-ok {
   background: var(--ofs-ok);
 }
+.ofs-onboarding-dot.is-warn {
+  background: var(--ofs-warn);
+}
+.ofs-onboarding-dot.is-active {
+  background: var(--ofs-ink);
+  animation: ofs-onboarding-dot 780ms ease-in-out infinite alternate;
+}
 
 /* Step 0: Discover feature choices */
 .ofs-onboarding-features {
@@ -798,6 +805,15 @@
   font-size: 11px;
   font-weight: 500;
 }
+.ofs-onboarding-path-hw {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--ofs-ink-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 .ofs-onboarding-path-choices .is-selected .ofs-onboarding-path-tag {
   background: var(--ofs-card-solid);
   color: var(--ofs-ink);
@@ -870,6 +886,44 @@
 }
 .ofs-onboarding-path-panel {
   animation: ofs-onboarding-step-in 180ms var(--ofs-ease-out);
+}
+.ofs-onboarding-path-panel.is-local-gpu {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 380px;
+}
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-path-header {
+  margin-bottom: 0;
+}
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-path-desc,
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-spec-strip,
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-hw-card,
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-disk-warn,
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-unsupported-box,
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-error {
+  margin-top: 0;
+}
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-path-desc {
+  line-height: 1.55;
+}
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-spec-strip {
+  margin-top: 2px;
+}
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-spec-strip span {
+  padding-block: 3px;
+}
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-hw-card {
+  padding: 10px 12px;
+}
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-hw-grid {
+  gap: 10px;
+}
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-local-recommendations {
+  margin-top: 2px;
+}
+.ofs-onboarding-path-panel.is-local-gpu .ofs-onboarding-path-actions {
+  margin-top: 2px;
 }
 .ofs-onboarding-path-header {
   display: flex;
@@ -974,6 +1028,281 @@
 .ofs-onboarding-download small {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+/* Local GPU hardware status and setup progress */
+.ofs-onboarding-hw-card {
+  margin-top: 16px;
+  padding: 13px 15px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: var(--ofs-r-md);
+  background: var(--ofs-card-solid);
+}
+.ofs-onboarding-hw-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.ofs-onboarding-hw-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.ofs-onboarding-hw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--ofs-ink-3);
+  font-size: 11px;
+  font-weight: 500;
+}
+.ofs-onboarding-hw-refresh {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ofs-ink-3);
+  cursor: pointer;
+  transition:
+    background var(--ofs-time-control),
+    color var(--ofs-time-control);
+}
+.ofs-onboarding-hw-refresh:hover:not(:disabled) {
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink);
+}
+.ofs-onboarding-hw-cell strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ofs-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ofs-onboarding-hw-cell small {
+  color: var(--ofs-ink-2);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.ofs-onboarding-hw-cell small.is-warn {
+  color: var(--ofs-warn-ink);
+  font-weight: 500;
+}
+
+.ofs-onboarding-local-recommendations {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.ofs-onboarding-local-recommendations-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.ofs-onboarding-local-recommendations-head h3 {
+  margin: 0;
+  color: var(--ofs-ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ofs-onboarding-local-recommendations-head > span {
+  color: var(--ofs-ink-2);
+  font-size: 11.5px;
+}
+.ofs-onboarding-local-recommendations ul {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ofs-onboarding-local-recommendations li {
+  min-height: 0;
+  border-top: 1px solid var(--ofs-hairline);
+}
+.ofs-onboarding-recommendation-choice {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 50px;
+  padding: 5px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--ofs-r-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--ofs-time-control),
+    border-color var(--ofs-time-control);
+}
+.ofs-onboarding-recommendation-choice:hover:not(:disabled),
+.ofs-onboarding-recommendation-choice[aria-pressed="true"] {
+  background: var(--ofs-card-solid);
+  border-color: var(--ofs-card-border);
+}
+.ofs-onboarding-recommendation-choice:disabled {
+  cursor: default;
+}
+.ofs-onboarding-recommendation-fit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ofs-ok);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ofs-onboarding-recommendation-fit[data-fit="tight"] {
+  color: var(--ofs-warn-ink);
+}
+.ofs-onboarding-recommendation-fit .ofs-onboarding-dot {
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+}
+.ofs-onboarding-recommendation-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 1px;
+}
+.ofs-onboarding-recommendation-copy strong {
+  overflow: hidden;
+  color: var(--ofs-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ofs-onboarding-recommendation-copy small {
+  color: var(--ofs-ink-2);
+  font-size: 11px;
+}
+.ofs-onboarding-recommendation-state {
+  justify-self: end;
+  color: var(--ofs-ink-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.ofs-onboarding-local-prepare-caption {
+  margin: 0;
+  color: var(--ofs-ink-2);
+  font-size: 12px;
+}
+
+.ofs-onboarding-disk-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in oklab, var(--ofs-warn) 28%, transparent);
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-warn-soft);
+  color: var(--ofs-warn-ink);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ofs-onboarding-disk-warn .ofs-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--ofs-warn);
+}
+
+.ofs-onboarding-local-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-card-solid);
+  color: var(--ofs-ink-2);
+  font-size: 12px;
+}
+.ofs-onboarding-path-panel.is-local-gpu:has(.ofs-onboarding-local-progress) {
+  min-height: 0;
+}
+.ofs-onboarding-local-progress-head,
+.ofs-onboarding-local-progress-head > span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ofs-onboarding-local-progress-head > span:first-child {
+  justify-content: flex-start;
+}
+.ofs-onboarding-local-progress-head > span:last-child {
+  color: var(--ofs-ink);
+  font-variant-numeric: tabular-nums;
+}
+.ofs-onboarding-local-progress .ofs-onboarding-progress-bar {
+  width: 100%;
+}
+.ofs-onboarding-local-progress .ofs-onboarding-telemetry-meta {
+  margin-top: 0;
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.ofs-onboarding-progress-bar {
+  height: 4px;
+  border-radius: var(--ofs-r-pill);
+  background: var(--ofs-sunken);
+  overflow: hidden;
+}
+.ofs-onboarding-progress-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: var(--ofs-r-pill);
+  background: var(--ofs-ink);
+  transition: width 180ms linear;
+}
+.ofs-onboarding-telemetry-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 7px;
+  color: var(--ofs-ink-2);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ofs-onboarding-unsupported-box {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: var(--ofs-r-md);
+  background: var(--ofs-card-solid);
+}
+.ofs-onboarding-unsupported-box p {
+  margin: 0 0 12px;
+  color: var(--ofs-ink-2);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.ofs-onboarding-unsupported-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ofs-onboarding-unsupported-actions .ofs-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .ofs-onboarding-path-detail .ofs-cloud-api {
   padding: 0;
@@ -1580,9 +1909,13 @@
     flex-wrap: wrap;
   }
   .ofs-onboarding-content,
-  .ofs-onboarding-paths {
+  .ofs-onboarding-paths,
+  .ofs-onboarding-hw-grid {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
+  }
+  .ofs-onboarding-hw-grid {
+    gap: 10px;
   }
   .ofs-onboarding-demo-result.is-agent {
     grid-template-columns: minmax(0, 1fr);

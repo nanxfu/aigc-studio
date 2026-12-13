@@ -34,6 +34,7 @@ export function Onboarding({
   onClose,
   defaultStep = 0,
   defaultFeature = 'translate',
+  defaultComputeProvider = '',
   defaultDemoSettled = false,
   compute = {},
   ui = {},
@@ -424,7 +425,7 @@ export function Onboarding({
                 compute={compute}
                 ui={ui}
                 appView={view}
-                initialProvider={draftPath}
+                initialProvider={draftPath || defaultComputeProvider}
                 onSelect={setDraftPath}
                 onError={setError}
                 onBusyChange={setComputeBusy}
