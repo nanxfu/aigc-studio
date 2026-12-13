@@ -12,7 +12,7 @@ import { cloudPresetById } from './image-providers.js'
 export { PRESETS }
 export { PUBLIC_PRESETS }
 
-export const DEFAULT_PRESET = 'sdxl-lightning'
+export const DEFAULT_PRESET = 'realvisxl-lightning'
 
 /**
  * 按 id 取预设；未知 id 回退到默认项。

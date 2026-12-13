@@ -212,7 +212,7 @@ async function main() {
   const fake = createFakeContext(workspace)
   const host = await startHost(fake.routes)
   fake.setOrigin(host.origin)
-  const app = createApp({ ctx: fake.ctx, config: { devEndpoint: mock.endpoint, devToken: DEV_TOKEN } })
+  const app = createApp({ ctx: fake.ctx, config: { provider: 'kaggle', devEndpoint: mock.endpoint, devToken: DEV_TOKEN } })
   // 缩短远端轮询间隔：生产默认 2s，离线用例只需要验证链路。
   app.queue.options.pollMs = 20
   app.queue.options.pollFailureGraceMs = 1000

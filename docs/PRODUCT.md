@@ -16,7 +16,7 @@ desktop（Electron 44 + React 19 + Vite + 本地 Node.js 20+ Standalone Host）
 
 ## Positioning
 
-界面留在本地、算力自由切换的开源跨平台 AIGC 桌面工作台。不绑死高端本机独显、不经过第三方商业图床、无需在多个独立软件间来回切换即可完成生成与游戏/设计资产后处理。
+本机部署、算力可插拔的开源个人 AIGC 桌面工作台。控制面、作品库、工坊后处理与 MCP 服务 100% 留在本地，默认支持本机 Vulkan / CUDA 离线推理，同时可按需挂载私有 Worker、按秒云卡、商业 API 与 Kaggle / Colab 免费云端额度，无需在多个独立软件间来回切换。
 
 ## Operating Context
 

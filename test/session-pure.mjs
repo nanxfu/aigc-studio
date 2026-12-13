@@ -781,8 +781,9 @@ async function scenarioProviderSwitch() {
     ctx: {},
     defaultPreset: "sdxl-lightning",
     deps: { getSettings: () => settings },
+    options: { provider: "kaggle" },
   })
-  await check("默认构造为 KaggleProvider", app.provider.id === "kaggle", app.provider.id)
+  await check("按配置构造 KaggleProvider", app.provider.id === "kaggle", app.provider.id)
   const before = app.effectiveSettings()
   await check("effectiveSettings 读取 provider 字段", before.provider === "kaggle" && before.colabGpu === "L4")
 

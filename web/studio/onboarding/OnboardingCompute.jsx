@@ -17,7 +17,7 @@ import exampleImage from '../posters/inspire-4.webp'
 import { ProviderIcon } from '../settings/providerIcons.jsx'
 import { SettingsCloudApiSection } from '../settings/SettingsCloudApiSection.jsx'
 
-const OPTIONS = ['kaggle', 'colab', 'local-gpu']
+const OPTIONS = ['local-gpu', 'kaggle', 'colab']
 const ACTIVE_SETUP = ['probing', 'checking', 'downloading', 'saving']
 
 const DEFAULT_SPECS = {

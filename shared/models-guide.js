@@ -260,7 +260,7 @@ const LOCAL_PROVIDER_IDS = PROVIDER_IDS.filter((id) => PROVIDERS[id]?.kind !== '
  */
 const DEFAULT_PROVIDER_IDS = LOCAL_PROVIDER_IDS.filter((id) => id !== 'local-gpu')
 
-/** 归一算力来源 id：非法 / 缺失回退契约默认来源（当前是 kaggle）。 */
+/** 归一算力来源 id：非法 / 缺失回退契约默认来源（SETTINGS.defaultProvider）。 */
 export function providerIdOf(provider) {
   return PROVIDER_IDS.includes(provider) ? provider : SETTINGS.defaultProvider
 }

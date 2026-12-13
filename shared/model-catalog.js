@@ -14,7 +14,7 @@
 import { PUBLIC_PRESETS as UI_PRESETS } from './models.ui.generated.js'
 import { cloudPresetById } from './image-providers.js'
 
-export const DEFAULT_PRESET = 'sdxl-lightning'
+export const DEFAULT_PRESET = 'realvisxl-lightning'
 
 /** 前端可见的模型目录（顺序即模型卡顺序）。 */
 export const PUBLIC_PRESETS = UI_PRESETS

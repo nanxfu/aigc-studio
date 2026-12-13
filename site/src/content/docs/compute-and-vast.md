@@ -14,19 +14,19 @@ features:
 updatedAt: "2026-12-09"
 ---
 
-AIGC Studio 本机只运行界面与文件存储，推理任务按需发往选定的算力来源。不需要一开始就买显卡或租长期服务器，按单次任务量选对应档位即可。
+AIGC Studio 本机运行工作台、作品库、资产工坊与默认离线推理，重显存或长耗时任务可按需发往选定的云端或私有算力来源，按单次任务量自由切换。
 
 ## 一、7 种算力怎么选
 
 | 算力来源 | 常见配置 | 计费方式 | 适用任务 |
 | :--- | :--- | :--- | :--- |
-| **Kaggle（默认）** | 2× Tesla T4（30GB） | 每周 30 小时免费 | 日常抽卡与主流轻量模型（FLUX.2 Klein 4B / SDXL Lightning / SANA / Anima） |
-| **Google Colab** | T4 / L4 / A100 | 免费 / Pro 订阅 | 24GB+ 显存模型（Qwen-Image 2.1、FLUX.2 Klein 9B 满血） |
-| **Vast.ai** | RTX 4090 / 3090 / 48GB 卡（Ampere / Ada） | 按秒计费 | 自定义 LoRA、原生视频（Wan 2.2）、集中批量出图 |
+| **本机 GPU** | Vulkan / CUDA（含 AMD / Intel / Nvidia） | 无额外算力费 | 离线运行 GGUF 量化模型与本地工坊工具，隐私不出本机 |
+| **私有 Worker** | 自有 Linux GPU / 持久盘主机 | 固定成本 | 权重一次缓存、常驻免冷启 |
+| **Vast.ai** | RTX 4090 / 3090 / 48GB 卡（Ampere / Ada） | 按秒计费 | 自定义 LoRA、原生视频（Wan 2.2 / LTX-2.5）、3D 与集中批量出图 |
 | **SaladCloud** | RTX 3060–A6000 | 按秒计费，无持久盘 | 临时连跑出图（社区节点冷启带宽波动较大） |
 | **商业 API** | 硅基流动 / 魔搭 / fal / OpenAI | 按次或按秒计费 | 只出少量图、不想等 GPU 冷启动，或快速试片图生视频 |
-| **私有 Worker** | 自有 Linux GPU / 持久盘主机 | 固定成本 | 权重一次缓存、常驻免冷启 |
-| **本机 GPU** | Vulkan / CUDA（含 AMD / Intel） | 无额外算力费 | 离线运行部分 GGUF 模型与本地工坊工具 |
+| **Kaggle** | 2× Tesla T4（30GB） | 每周 30 小时免费 | 零成本云端体验与主流轻量模型（FLUX.2 Klein 4B / SDXL Lightning / SANA / Anima） |
+| **Google Colab** | T4 / L4 / A100 | 免费 / Pro 订阅 | 24GB+ 显存模型（Qwen-Image 2.1、FLUX.2 Klein 9B 满血） |
 
 > **切换规则**：顶栏切换算力只影响后续新提交的任务，已经在队列中的任务继续在原算力完成。连接新云端来源前，应等当前任务结束并关闭旧会话。
 

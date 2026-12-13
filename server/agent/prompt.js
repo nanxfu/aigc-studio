@@ -19,7 +19,7 @@
  * 会话状态与后端摘要由装配层传入快照，舞台焦点 / 参考图来自客户端请求体。
  */
 
-import { LIMITS, PROVIDERS, RATIO_IDS } from '../../shared/contract.js'
+import { LIMITS, PROVIDERS, RATIO_IDS, SETTINGS } from '../../shared/contract.js'
 import { modelCatalogText, promptGuideOf, providerDisplayName, supportsReferenceOf } from '../../shared/models-guide.js'
 import { localGpuAssetsForPreset, localGpuModelStateOf } from '../../shared/local-gpu-assets.js'
 import { resolveVariant } from '../../shared/variants.js'
@@ -88,7 +88,7 @@ function sessionLine(snapshot, provider) {
  * 把两者混为一谈，就会出现「改用 SiliconFlow 也要关本机会话、冷启动几分钟」这种违背事实的话。
  */
 function backendLines(input) {
-  const current = typeof input.provider === 'string' && input.provider ? input.provider : 'kaggle'
+  const current = typeof input.provider === 'string' && input.provider ? input.provider : SETTINGS.defaultProvider
   const backends = Array.isArray(input.backends)
     ? input.backends
       .filter((item) => item && typeof item.id === 'string' && item.id)
@@ -228,7 +228,7 @@ function queueLine(stats) {
 export function buildAgentSystemPrompt(input = {}) {
   const locale = input.locale === 'en' ? 'en' : 'zh'
   const uiLanguage = LOCALE_NAME[locale]
-  const provider = typeof input.provider === 'string' && input.provider ? input.provider : 'kaggle'
+  const provider = typeof input.provider === 'string' && input.provider ? input.provider : SETTINGS.defaultProvider
   const configuredBackends = Array.isArray(input.backends)
     ? input.backends.filter((item) => item && item.configured === true && typeof item.id === 'string').map((item) => item.id)
     : (Array.isArray(input.providers) ? input.providers : [])

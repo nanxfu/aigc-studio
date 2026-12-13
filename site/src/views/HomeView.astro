@@ -104,15 +104,15 @@ const homeJsonLd = [
         </div>
         <h1 class="p95-h1">
           {isEn ? (
-            <>No GPU. No Setup.<br />Run Open Image Models.</>
+            <>Local-First.<br />Your Personal AIGC Workbench.</>
           ) : (
-            <>免显卡，免配置，<br />运行主流开源模型。</>
+            <>本机部署，<br />你的个人 AIGC 工作台。</>
           )}
         </h1>
         <p class="p95-lead">
           {isEn
-            ? 'The studio runs locally while GPUs mount on demand. Connect to Kaggle’s free 30 hrs/week dual-T4 quota, Colab, private servers, or cloud APIs—all outputs and parameters stay on your own drive.'
-            : '桌面端运行在本机，算力由云端提供。默认接入 Kaggle 每周 30 小时免费双卡，也支持 Colab、私有服务器与商业 API；原图、参数与衍生文件全部保存在本地硬盘。'}
+            ? 'Image, video, 3D, and asset post-processing in one desktop studio. Run locally on Vulkan / CUDA GPUs or mount Vast.ai, SaladCloud, private workers, commercial APIs, and free Kaggle / Colab quotas on demand—every output stays on your own drive.'
+            : '图像、视频、3D 与资产工坊一站式留在本地。支持本机核显 / 独显离线运行，也可按需挂载 Vast.ai、SaladCloud、私有 GPU、商业 API 或 Kaggle / Colab 免费额度；所有原图、参数与衍生文件完全保存在本地硬盘。'}
         </p>
         <div class="p95-hero-actions">
           <a href={download.winUrl} class="btn btn-lg p95-btn-white" data-os-download="hero" data-umami-event-slot="hero" target="_blank" rel="noopener noreferrer">

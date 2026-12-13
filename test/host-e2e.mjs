@@ -294,7 +294,7 @@ async function main() {
   fake.setOrigin(host.origin)
 
   // standalone 版装配入口是工厂函数（原 index.js 的 apply 已移除）：用 fake ctx 注册路由。
-  createApp({ ctx: fake.ctx, config: { devEndpoint: mock.endpoint, devToken: DEV_TOKEN } })
+  createApp({ ctx: fake.ctx, config: { provider: 'kaggle', defaultPreset: 'sdxl-lightning', devEndpoint: mock.endpoint, devToken: DEV_TOKEN } })
   await new Promise((resolve) => setTimeout(resolve, 50))
 
   await check('路由已注册', () => {

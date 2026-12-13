@@ -98,7 +98,7 @@ try {
 
   await check('RUNNING startup timeout is independent of the queue budget', async () => {
     assert.ok(TIMEOUTS.provisionMs <= 10 * 60_000)
-    const mgr = new SessionManager({ ctx, options: { remoteStartTimeoutMs: 10, provisionTimeoutMs: 60_000 }, deps: {
+    const mgr = new SessionManager({ ctx, options: { provider: 'kaggle', remoteStartTimeoutMs: 10, provisionTimeoutMs: 60_000 }, deps: {
       kernelStatus: async () => ({ ok: true, status: 'RUNNING' }), kernelLogs: async () => ({ tail: '' }),
       deleteKernel: async () => ({ ok: true }), requestShutdown: async () => false,
     } })

@@ -184,6 +184,7 @@ function makeSession({ ntfyPort, deps = {}, options = {} }) {
     defaultPreset: PRESET,
     deps,
     options: {
+      provider: 'kaggle',
       ntfyBase: `http://127.0.0.1:${ntfyPort}`,
       provisionTimeoutMs: 60 * 60 * 1000,
       tunnelTimeoutMs: 10 * 60 * 1000,

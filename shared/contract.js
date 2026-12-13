@@ -29,7 +29,7 @@ export {
  * 同步升级 Worker，「长驻」就失去意义。产品版本可以自由前进，协议版本只在
  * Host↔Worker 字段/语义不兼容时才提升主版本。
  */
-export const APP_VERSION = '0.23.0'
+export const APP_VERSION = '0.24.0'
 
 /**
  * Host ↔ Worker 协议版本（语义化）。
@@ -1358,12 +1358,12 @@ export const PROVIDERS = Object.freeze({
  *  - private：私有部署（本机 GPU 直连 + 远程私有 Worker）
  */
 export const PROVIDER_GROUPS = Object.freeze([
+  Object.freeze({ id: 'private', providers: Object.freeze(['local-gpu', 'private-worker']) }),
+  Object.freeze({ id: 'cloud-api', providers: Object.freeze(['cloud-api']) }),
   Object.freeze({
     id: 'cloud-gpu',
     providers: Object.freeze(['kaggle', 'colab', 'salad', 'vast']),
   }),
-  Object.freeze({ id: 'cloud-api', providers: Object.freeze(['cloud-api']) }),
-  Object.freeze({ id: 'private', providers: Object.freeze(['local-gpu', 'private-worker']) }),
 ])
 
 /** 全部已知算力来源 id（含尚未开放选择的）。 */
@@ -1401,13 +1401,11 @@ export const SETTINGS = {
   // modelscope = 优先通过魔搭 ModelScope Hub 拉取权重（国内免梯子，失败自动回退 HF）。
   modelSources: ['huggingface', 'hf-mirror', 'modelscope'],
   defaultModelSource: 'huggingface',
-  // 远端算力来源（当前可选集合，= PROVIDERS 里 enabled 的项）：kaggle 默认；colab 需要先完成
-  // 一次 Google 授权（tools/colab/probe-auth.mjs），且只在 Colab Pro 账号下有意义（免费档
-  // 申请不到 L4/A100）。切换在下次唤醒/启动时生效。
-  // private-worker 需要先在设置里填写地址与 Token；local-gpu 需要在应用数据目录放
-  // local-gpu.json（或设置 AIGC_STUDIO_LOCAL_GPU_* 环境变量）后才能连接。
+  // 算力来源（当前可选集合，= PROVIDERS 里 enabled 的项）：默认本机 GPU（local-gpu），
+  // 按需可切换到私有 Worker、商业 API 或云端 GPU（Vast.ai / SaladCloud / Kaggle / Colab）。
+  // 切换在下次唤醒/启动时生效。
   providers: [...ENABLED_PROVIDER_IDS],
-  defaultProvider: 'kaggle',
+  defaultProvider: 'local-gpu',
   // Colab 可用加速器：必须在 assign 接口接受的白名单内；H100 等按账号权益可能被后端 400。
   colabGpus: ['T4', 'L4', 'A100', 'G4'],
   defaultColabGpu: 'L4',

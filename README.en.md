@@ -6,10 +6,10 @@
 
 <img src="docs/assets/banner.png" alt="AIGC Studio banner" width="100%">
 
-**No discrete GPU? No problem. Run open-source image models anyway.**<br/>
-A desktop AIGC workbench built with Electron, React, and Node.js.<br/>
-You do not need to install Python, PyTorch, or ComfyUI. Use free GPUs on Kaggle or Colab, rent a GPU by the second, connect a commercial API, or try local AMD / Intel integrated graphics. Generation, video, inpainting, and upscaling all happen in one workspace.<br/>
-After an image is generated, you can align pixel art, remove backgrounds, convert artwork to SVG, and split images into PBR texture maps without switching between several applications.<br/>
+**A local-first personal AIGC desktop workbench—your data stays local, your compute plugs in on demand.**<br/>
+An open-source desktop studio built with Electron, React, and Node.js.<br/>
+No Python, PyTorch, or ComfyUI setup required. Run quantized models offline on your own Vulkan / CUDA GPU, or mount private GPU workers, per-second cloud GPUs (Vast.ai / SaladCloud), commercial APIs, and free Kaggle / Colab quotas whenever heavier models need more VRAM.<br/>
+Image generation, native video, image-to-3D, inpainting, upscaling, and 8 offline post-processing tools (pixel alignment, cutout, SVG vectorization, PBR texture extraction, and more) all live in one local workspace.
 
 [![Version](https://img.shields.io/badge/Version-0.23.0-blue?style=flat-square)](https://github.com/nanxfu/aigc-studio/releases)
 [![Website](https://img.shields.io/badge/Website-aigc--studio--8rj.pages.dev%2Fen-e6613e?style=flat-square)](https://aigc-studio-8rj.pages.dev/en)
@@ -28,16 +28,15 @@ After an image is generated, you can align pixel art, remove backgrounds, conver
 
 ## Overview
 
-AIGC Studio started as a practical way to run open-source image models when a local GPU is not powerful enough. Instead of buying a new computer or assembling a full ComfyUI setup, the desktop client connects to cloud GPUs and API providers while keeping the creative workflow in one place.
+AIGC Studio started as a practical way to run open-source image models without a complicated Python/ComfyUI setup, and has grown into a **local-first personal AIGC workbench** with pluggable compute.
 
-The workbench supports several execution modes:
+The interface, gallery, version tree, prompt lexicon, asset workshop, and MCP server all run 100% locally on your machine, while inference compute switches freely per task:
 
-- **Kaggle / Google Colab**: use available free quotas for open-source models and batch generation.
-- **Vast.ai**: rent 16GB–48GB cloud GPUs by the second with built-in bandwidth/egress cost-guard host selection, ideal for custom LoRAs, native Wan 2.2 video, and batch runs.
-- **SaladCloud**: rent a larger GPU by the second when a model needs more memory.
-- **Commercial APIs**: call an online service directly when you do not want to wait for a worker to start.
-- **Private workers**: connect a Linux, RunPod, Vast.ai, or other self-managed worker.
-- **Local Vulkan / CUDA**: try selected GGUF models on AMD, Intel, or Nvidia GPUs without sending the prompt to a cloud worker.
+- **Local GPU (Vulkan / CUDA)**: run GGUF models and offline workshop tools directly on AMD, Intel, or Nvidia GPUs with zero cloud cost and complete local privacy.
+- **Private workers**: connect your own Linux, RunPod, or Vast.ai long-running GPU host with v2 binary streaming and application-layer E2EE.
+- **Vast.ai / SaladCloud**: rent 16GB–48GB cloud GPUs by the second for custom LoRAs, native video (Wan 2.2 / LTX-2.5), 3D PBR, and batch runs (Vast.ai includes 4-dimension egress cost-guard selection).
+- **Commercial APIs**: call SiliconFlow, ModelScope, fal.ai, OpenAI, or custom compatible endpoints with zero cold start.
+- **Kaggle / Google Colab**: optional zero-cost cloud entry paths using free platform GPU quotas for lightweight generation.
 
 The workflow continues after generation. Game artists can clean up pixel grids, organize colors, cut sprite sheets, and preview animation frames. Illustrators can remove backgrounds, convert flat artwork to editable SVG paths, and extract PBR maps. These tools are included so a generated asset can be prepared for production without opening several additional applications.
 
@@ -223,23 +222,23 @@ On December 3, 2026, MOSS-Image and Krea 2 Turbo each completed nine fixed-promp
 
 ## Compute providers
 
-If your local GPU is not enough, hand the inference job to a cloud provider. The active source can be changed from the workbench to match the model and task.
+The studio runs locally on your PC for everyday generation and offline post-processing; when heavier models, video, or 3D jobs need more VRAM, mount a cloud or private GPU on demand.
 
 Switching changes the provider you are viewing and will use for new submissions. Existing tasks keep the provider selected when they were queued, and tasks for another provider run in queue order. Before connecting elsewhere manually, wait for current tasks to finish and close the old session. Switching to Local GPU preserves your model and parameters; missing models or precision variants show a **Download model** action. Switching alone does not start the engine or download files.
 
 | Provider | Typical hardware | Cost | Best for |
 | :--- | :--- | :--- | :--- |
-| **Kaggle** (default) | 2× Tesla T4 | Free quota | Everyday open-source generation and batch jobs |
-| **Google Colab** | T4 / L4 / A100 | Free / Pro | Models that need more VRAM |
-| **Vast.ai** | RTX 4090 / 3090 / 48GB GPUs | Per second | Custom LoRAs, native video (Wan 2.2), and batch generation with built-in cost-guard selection |
+| **Local Vulkan / CUDA** | AMD / Intel / Nvidia | No extra compute fee | Offline GGUF generation & local workshop tools with full privacy |
+| **Private worker** | Linux / RunPod / self-hosted GPU | Your own cost | Existing server or dedicated GPU without cold starts |
+| **Vast.ai** | RTX 4090 / 3090 / 48GB GPUs | Per second | Custom LoRAs, native video (Wan 2.2 / LTX-2.5), 3D, and batch runs with cost-guard selection |
 | **SaladCloud** | RTX 3060–A6000 | Per second | Renting a GPU only when you need it |
-| **Commercial APIs** | SiliconFlow / ModelScope / fal.ai / OpenAI | Usage based | Immediate image or video generation |
-| **Private worker** | Linux / RunPod / Vast.ai | Your own cost | An existing server or GPU |
-| **Local Vulkan / CUDA** | AMD / Intel / Nvidia | No extra compute fee | Offline generation with selected GGUF models |
+| **Commercial APIs** | SiliconFlow / ModelScope / fal.ai / OpenAI | Usage based | Zero-cold-start image or video generation |
+| **Kaggle** | 2× Tesla T4 | Free quota | Zero-cost cloud trial for lightweight open-source models |
+| **Google Colab** | T4 / L4 / A100 | Free / Pro | Extra free or subscription cloud VRAM |
 
 > Full guides (Vast.ai host selection, LoRA card library & recipes, Pose Library, Shot Studio video & 3D, troubleshooting) are available in the [Help Center](https://aigc-studio-8rj.pages.dev/en/docs).
 
-Kaggle is configured for a dual-T4 environment and provides 30 free GPU hours per week to eligible verified accounts. A cloud session is shut down automatically after 30 minutes of inactivity. When the window is closed while a task is running, the application stays in the system tray. Choosing **Quit completely** cleans up the related cloud instance or container so that a forgotten session does not continue consuming quota.
+All cloud GPU sessions include idle auto-shutdown and teardown guardrails. When the window is closed while a task is running, the application stays in the system tray; choosing **Quit completely** cleans up active cloud instances or containers so forgotten sessions do not keep consuming quota or balance.
 
 <table>
 <tr>

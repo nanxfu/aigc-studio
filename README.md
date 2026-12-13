@@ -6,11 +6,10 @@
 
 <img src="docs/assets/banner.png" alt="AIGC Studio Banner" width="100%">
 
-**没有独显？没关系，开源生图模型照样跑。**<br/>
-一个基于 Electron + React + Node.js 的桌面端 AIGC 工作台。<br/>
-不用安装 Python、PyTorch，也不用折腾 ComfyUI。算力可以用 Kaggle / Colab 的免费 GPU，也可以按秒租卡、接商业 API，甚至直接调用本机 AMD / Intel 核显。<br/>
-生图、视频、局部重绘、高清放大都能在这里完成。生成的图片还可以继续做像素对齐、背景移除、SVG 转换和 PBR 贴图拆解，不用为了处理一张图在几个软件之间来回切换。<br/>
-简单说，就是想办法让手头这台普通电脑，也能玩得起开源 AIGC。
+**本机部署的个人 AIGC 工作台，数据留在本地，算力按需切换。**<br/>
+一个基于 Electron + React + Node.js 的开源桌面端创作工作台。<br/>
+免 Python、免 PyTorch、免折腾 ComfyUI，安装包打开即用。支持本机核显 / 独显离线推理（Vulkan / CUDA），也可按需挂载私有 GPU、按秒云卡（Vast.ai / SaladCloud）、商业 API 或 Kaggle / Colab 免费云端额度。<br/>
+生图、原生视频、图生 3D、局部重绘、高清放大与 8 项离线资产工坊（像素对齐、背景抠图、SVG 矢量化、PBR 贴图拆解等）全部收在一处，所有原图与参数完全保存在本地硬盘。
 
 [![Version](https://img.shields.io/badge/Version-0.23.0-blue?style=flat-square)](https://github.com/nanxfu/aigc-studio/releases)
 [![Website](https://img.shields.io/badge/Website-aigc--studio--8rj.pages.dev-e6613e?style=flat-square)](https://aigc-studio-8rj.pages.dev)
@@ -27,18 +26,15 @@
 
 ## 项目介绍
 
-做这个项目，最初其实是因为自己想用开源生图模型，但本地显卡实在有点吃力。
+做这个项目，最初是为了让普通电脑也能免折腾跑开源生图模型；随着功能逐步完善，它现在已经演进为一个**本机部署、算力可插拔的个人 AIGC 桌面工作台**。
 
-换电脑不现实，自己搭一套 ComfyUI 环境又嫌麻烦。后来发现 Kaggle、Colab 都能提供免费的 GPU，于是干脆做了个桌面端，把这些算力接起来。
+界面、作品库、版本树、提示词词库、资产工坊与 MCP 服务 100% 运行并留存在本机，推理算力则按当前任务自由切换：
 
-现在 AIGC Studio 支持几种不同的运行方式：
-
-- **Kaggle / Colab**：免费额度能用就先用免费额度，适合跑开源模型、批量抽卡。
-- **Vast.ai**：按秒租用 16GB–48GB 云端 GPU，内置四维防流量费膨胀选机，适合自定义 LoRA、Wan 2.2 原生视频与集中批量出图。
-- **SaladCloud**：需要更大显存时，临时租张卡，按秒付费。
-- **商业 API**：不想等 GPU 启动，直接调用在线服务。
-- **私有 Worker**：接入自有 Linux / RunPod / Vast.ai GPU 主机。
-- **本机 Vulkan / CUDA**：AMD、Intel、Nvidia 显卡可直接离线运行部分 GGUF 模型与本地工坊工具。
+- **本机 GPU（Vulkan / CUDA）**：AMD、Intel、Nvidia 显卡与核显直接离线运行 GGUF 量化模型与本地工坊工具，零额外算力费、数据不出本机。
+- **私有 Worker**：接入自有 Linux / RunPod / Vast.ai 长驻 GPU 主机，支持协议 v2 二进制直传与端到端加密（E2EE）。
+- **Vast.ai / SaladCloud**：跑自定义 LoRA、Wan 2.2 / LTX-2.5 原生视频或 3D PBR 等重显存任务时按秒租卡（Vast.ai 内置四维防流量费膨胀选机），用完即毁。
+- **商业 API**：接入硅基流动、魔搭 ModelScope、fal.ai、OpenAI 等在线服务，零冷启动即点即出。
+- **Kaggle / Colab**：作为零成本云端体验通道，利用免费 GPU 额度快速试玩开源模型与轻量抽卡。
 
 另一件让我觉得值得做的事，是生成图片之后的处理。
 
@@ -230,27 +226,23 @@
 
 ## 算力支持
 
-本地显卡不够用，就把计算任务交给云端。
-
-目前接入了几种算力来源，可以根据模型和任务需要随时切换。
+工作台本身部署在本机，日常出图与资产后处理可直接离线完成；遇到大显存模型、视频或 3D 任务时，按需挂载云端算力即可。
 
 切换只改变当前查看和后续提交的来源，已有任务继续使用入队时选定的算力。新来源的任务按队列顺序执行；主动连接其他来源前，请等待当前任务结束并关闭旧会话。切到本机 GPU 会保留模型与参数，未下载的模型或精度档在面板内提供「下载模型」入口，切换本身不启动引擎或下载。
 
 | 算力来源 | 配置 | 费用 | 用途 |
 | :--- | :--- | :--- | :--- |
-| **Kaggle**（默认） | 2× Tesla T4 | 免费额度 | 日常跑开源模型，能白嫖就先白嫖 |
-| **Google Colab** | T4 / L4 / A100 | 免费 / Pro | 跑一些显存要求更高的模型 |
-| **Vast.ai** | RTX 4090 / 3090 / 48GB 卡 | 按秒计费 | 挂自定义 LoRA、原生视频（Wan 2.2）与集中批量出图（内置流量费防膨胀选机） |
-| **SaladCloud** | RTX 3060–A6000 | 按秒计费 | 临时租卡，不用长期养着一张 GPU |
-| **商业 API** | 硅基流动 / 魔搭 ModelScope / fal.ai / OpenAI | 按量计费 | 不想等 Worker 启动时直接调用 |
-| **私有 Worker** | Linux / RunPod / Vast.ai | 自定 | 已经有服务器或 GPU 的用户 |
-| **本机 Vulkan** | AMD / Intel / Nvidia | 无额外算力费用 | 不联网也能跑部分 GGUF 模型 |
+| **本机 GPU** | Vulkan / CUDA（AMD / Intel / Nvidia） | 无额外算力费用 | 离线运行 GGUF 模型与本地工坊工具，隐私不出本机 |
+| **私有 Worker** | 自有 Linux / RunPod / 持久盘主机 | 自定 | 已有服务器或独显主机，常驻免冷启 |
+| **Vast.ai** | RTX 4090 / 3090 / 48GB 卡 | 按秒计费 | 挂自定义 LoRA、原生视频（Wan 2.2 / LTX-2.5）、3D 与批量出图（内置流量费防膨胀选机） |
+| **SaladCloud** | RTX 3060–A6000 | 按秒计费 | 临时按需租卡，不用长期养着一张 GPU |
+| **商业 API** | 硅基流动 / 魔搭 ModelScope / fal.ai / OpenAI | 按量计费 | 零冷启动即点即出 |
+| **Kaggle** | 2× Tesla T4 | 免费额度 | 零成本云端体验，适合无独显用户轻量抽卡 |
+| **Google Colab** | T4 / L4 / A100 | 免费 / Pro | 补充云端免费或订阅显存额度 |
 
 > 完整功能说明（Vast.ai 选机、LoRA 卡片库与配方、姿势库、Shot Studio 视频与 3D、排障手册）与分步实例见 [在线帮助文档](https://aigc-studio-8rj.pages.dev/docs)（源码位于 `site/src/content/docs/`）。
 
-Kaggle 默认使用双 T4 环境，每周有 30 小时免费额度。程序会管理云端会话，空闲 30 分钟后自动关机。
-
-还有个容易忘记的地方：云端 GPU 用完一定要关。窗口关闭时，如果任务还在运行，程序会缩到系统托盘；选择「彻底退出」后，会处理对应的云端实例和容器，尽量避免忘记关机、额度白白流失。
+所有云端 GPU 会话都内置空闲自动关机与退出清理护栏：窗口关闭时若仍有任务在跑会缩到系统托盘，选择「彻底退出」后会主动回收对应的云端实例和容器，避免忘记关机导致额度或余额流失。
 
 <table>
 <tr>
