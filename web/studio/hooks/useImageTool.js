@@ -66,8 +66,6 @@ import {
 import { OUTPAINT_EXPAND_ID, outpaintAnchorOf, outpaintRatioIdOf } from '../../logic/outpaint.js'
 import { runLocalUpscale as runLocalUpscaleEngine } from '../../logic/localUpscale.js'
 import { runConditionsOf } from '../../logic/runConditions.js'
-import { controlFingerprintOf, controlStateOf, imageToolControlAvailable, imageToolControlEnd, supportsControlNetOf } from '../../logic/control.js'
-import { useControlNetEditQuery } from '../../query/useControlNetQueries.ts'
 
 function epDisplayLabel(ep) {
   if (ep === 'webgpu') return 'WebGPU'
@@ -140,7 +138,6 @@ function emptyDraft() {
     seed: '',
     negativePrompt: '',
     negativePromptEdited: false,
-    control: null,
     mask: null,
     // 扩图草稿：只存小对象（比例 + 锚点）；运行时导出的画布 base64 另存 `canvas`，
     // 不进 workDrafts（避免几 MB 的快照进入 LRU 表），重开时由编辑器重新导出。
@@ -150,7 +147,7 @@ function emptyDraft() {
   }
 }
 
-const TOOL_PARAMETER_FIELDS = ['variantId', 'styleLora', 'steps', 'cfg', 'count', 'seed', 'negativePrompt', 'negativePromptEdited', 'control']
+const TOOL_PARAMETER_FIELDS = ['variantId', 'styleLora', 'steps', 'cfg', 'count', 'seed', 'negativePrompt', 'negativePromptEdited']
 
 /**
  * 条目 / 图片 → 底图绑定对象。
@@ -183,7 +180,7 @@ function targetOf(entry) {
   }
 }
 
-/** 工具当前可选的预设：只保留支持该工具能力的模型（inpaintOnly 不进整图重绘）。 */
+/** 工具当前可选的预设：只保留支持画布工具能力的模型。 */
 function presetsForTool(list, tool) {
   if (!tool || !tool.capability) return []
   if (tool.id === 'outpaint') {
@@ -195,9 +192,6 @@ function presetsForTool(list, tool) {
   }
   if (tool.id === 'inpaint') {
     return list.filter((item) => item.supportsInpaint === true)
-  }
-  if (tool.id === 'img2img') {
-    return list.filter((item) => item.supportsImg2Img === true && item.inpaintOnly !== true)
   }
   return []
 }
@@ -278,8 +272,6 @@ export function useImageTool({
   const [draft, setDraft] = React.useState(() => emptyDraft())
   const [editorOpen, setEditorOpen] = React.useState(false)
   const [submitting, setSubmitting] = React.useState(false)
-  const [controlProcessing, setControlProcessing] = React.useState(false)
-  const controlProcessingRef = React.useRef(false)
   // 本机放大任务队列：与顶栏任务队列共用同一套 job 形状，支持串行排队、实时进度/ETA、取消与完成回看。
   const [localUpscale, setLocalUpscale] = React.useState(null)
   const [localUpscaleJobs, setLocalUpscaleJobs] = React.useState([])
@@ -365,7 +357,6 @@ export function useImageTool({
           variantId: draft.variantId, styleLora: draft.styleLora, steps: draft.steps, cfg: draft.cfg,
           count: draft.count, seed: draft.seed,
           negativePrompt: draft.negativePrompt, negativePromptEdited: draft.negativePromptEdited,
-          control: draft.control,
           mask: draft.mask,
           outpaint: out,
           changed,
@@ -386,27 +377,15 @@ export function useImageTool({
   const outpaint = draft.outpaint || defaultOutpaint()
   const loraConflict = Boolean(draft.styleLora && activeTool?.id !== 'outpaint' && !styleLoraCompatibility(draft.styleLora, preset, provider, activeQualityModeOf(preset, draft.variantId)).ok)
   // 扩图必然带蒙版（新增区域），画布还没导出时也按「有蒙版」钳制强度上限，
-  // 否则默认 1.0 会被暂时压到 img2img 的通用上限 0.9。
+  // 否则默认 1.0 会被暂时压到无蒙版场景的通用上限 0.9。
   const hasMask = Boolean(draft.mask) || Boolean(activeTool && activeTool.id === 'outpaint')
   // 强度读数按「本次是否带蒙版」钳制：清空蒙版后上限回落到通用 max。
   const strength = clampMaskStrength(draft.strength, hasMask)
   const strengthMax = toolStrengthMaxOf(draft.toolId, hasMask)
-  const controlEdit = { variantId: draft.variantId || '', width: draft.target?.width || 1024, height: draft.target?.height || 1024 }
-  const localControlQuery = useControlNetEditQuery(preset?.id || '', controlEdit,
-    provider === 'local-gpu' && editorOpen && activeTool?.id === 'img2img' && supportsControlNetOf(effectivePreset))
-  const controlAvailable = imageToolControlAvailable({ toolId: activeTool?.id, preset: effectivePreset,
-    provider, session: getRunContext?.()?.session, localReadiness: localControlQuery.data })
-  const controlBlockedKey = draft.control
-    ? !controlAvailable ? 'studio.imageTool.controlBackendMissing'
-      : draft.mask || (Array.isArray(effectivePreset?.controlNetModes) && !effectivePreset.controlNetModes.includes(draft.control.mode))
-        ? 'studio.imageTool.controlBackendMissing'
-      : provider === 'local-gpu' && localControlQuery.data?.runnable !== true
-        ? localControlQuery.data?.blockedKey || 'studio.imageTool.controlChecking' : ''
-    : ''
   const coverage = activeTool && activeTool.id === 'outpaint'
     ? (draft.canvas ? draft.canvas.coverage : 0)
     : (draft.mask ? draft.mask.coverage : 0)
-  const blockedKey = controlBlockedKey || imageToolBlockedKeyOf({
+  const blockedKey = imageToolBlockedKeyOf({
     tool: draft.toolId,
     target: draft.target,
     targetPath: draft.target ? draft.target.path : '',
@@ -418,7 +397,7 @@ export function useImageTool({
     mask: draft.mask,
     canvas: draft.canvas,
   })
-  const canSubmit = Boolean(activeTool && activeTool.ready && draft.target) && blockedKey === '' && !submitting && !loraConflict && !controlProcessing
+  const canSubmit = Boolean(activeTool && activeTool.ready && draft.target) && blockedKey === '' && !submitting && !loraConflict
 
   function setPrompt(value) {
     const text = String(value ?? '').slice(0, LIMITS.prompt.maxChars)
@@ -448,7 +427,7 @@ export function useImageTool({
    *   宿主默认预设），不支持时切到工具兜底预设并 toast 说明，**不改左栏表单**；
    * - 同一作品同一工具再次打开时恢复草稿；换作品 / 换工具重置草稿。
    *
-   * @param {'inpaint'|'img2img'|'upscale'|'outpaint'|object|string} kind 工具 id（也接受描述符）
+   * @param {'inpaint'|'upscale'|'outpaint'|object|string} kind 工具 id（也接受描述符）
    * @param {object|null} entry 胶卷 / 作品库条目 `{ image, item }` 或裸 image
    * @param {{ presetId?: string }} [options] 左栏单图入口显式沿用当前模型；常规打开仍优先恢复作品草稿。
    * @returns {boolean|Promise<boolean>} 是否成功打开 / 提交（即时工具返回提交结果）
@@ -563,9 +542,6 @@ export function useImageTool({
         ? String(inherited.negativePrompt ?? '').slice(0, LIMITS.negativePrompt.maxChars)
         : '',
       negativePromptEdited,
-      // Only tool drafts restore this condition. The left creation form never
-      // contributes its independent control slot to an image edit.
-      control: tool.id === 'img2img' ? controlStateOf(restored?.control || (sameTool ? previous.control : null)) : null,
       ...outpaintPatch,
       mask,
       outpaint: nextOutpaint,
@@ -1049,20 +1025,6 @@ export function useImageTool({
     return true
   }
 
-  function setToolControl(value) {
-    if (value && !controlAvailable) return false
-    const control = value ? controlStateOf(value) : null
-    if (value && !control) return false
-    if (control && Array.isArray(effectivePreset?.controlNetModes) && !effectivePreset.controlNetModes.includes(control.mode)) return false
-    setDraft((prev) => controlFingerprintOf(prev.control) === controlFingerprintOf(control) ? prev : { ...prev, control })
-    return true
-  }
-
-  function setToolControlProcessing(value) {
-    controlProcessingRef.current = value === true
-    setControlProcessing(value === true)
-  }
-
   /** 用户拖动强度：立即退出自动档，值按当前上限钳制。 */
   function setStrength(value) {
     setDraft((prev) => {
@@ -1199,7 +1161,7 @@ export function useImageTool({
    * 「继续编辑」恢复。卸载边界沿用组合层的 `alive()`。
    */
   async function submit() {
-    if (inFlightRef.current || controlProcessingRef.current) return false
+    if (inFlightRef.current) return false
     const instant = imageToolOf(draftRef.current.toolId)
     if (instant?.form === 'instant') return sendInstant(instant, draftRef.current.target)
     inFlightRef.current = true
@@ -1210,16 +1172,6 @@ export function useImageTool({
       if (!targetProvider && typeof runContextRef.current.waitForProvider === 'function') return false
       const current = draftRef.current
       const targetPreset = rawList.find(item => item.id === current.presetId)
-      if (current.control) {
-        const supported = imageToolControlAvailable({ toolId: current.toolId, preset: targetPreset, provider: targetProvider,
-          session: runContextRef.current.getRunContext?.()?.session, localReadiness: localControlQuery.data })
-        let key = supported ? '' : 'studio.imageTool.controlBackendMissing'
-        if (supported && targetProvider === 'local-gpu') {
-          const fresh = await localControlQuery.refetch()
-          if (fresh.isError || fresh.data?.runnable !== true) key = fresh.data?.blockedKey || 'studio.imageTool.controlChecking'
-        }
-        if (key) { ui.showToast(t(key)); return false }
-      }
       const conditions = runConditionsOf({ provider: targetProvider, preset: targetPreset, variantId: current.variantId,
         operation: current.toolId,
         nativeOutpaint: current.toolId === 'outpaint' && targetPreset?.id === OUTPAINT_ENGINE.presetId && !current.canvas?.mask,
@@ -1293,7 +1245,6 @@ export function useImageTool({
         count: current.count, seed: current.seed,
         negativePrompt: current.negativePrompt, negativePromptEdited: current.negativePromptEdited,
         provider: targetProvider,
-        control: current.control,
         negativeActive,
       })
     }
@@ -1381,14 +1332,6 @@ export function useImageTool({
     styleLora: draft.styleLora,
     setToolLora,
     provider,
-    control: draft.control,
-    setToolControl,
-    controlAvailable,
-    controlReadiness: localControlQuery.data,
-    controlChecking: localControlQuery.isFetching,
-    controlProcessing,
-    setToolControlProcessing,
-    controlEffectiveEnd: draft.control ? imageToolControlEnd(draft.control.end, parameters.steps, strength) : null,
     // 蒙版：{ data, coverage, digest } | null。
     mask: draft.mask,
     coverage,

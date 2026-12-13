@@ -2149,7 +2149,7 @@
 
 /* ── 图片工具：舞台下方单行紧凑提交条 ──────────────────────────── */
 /*
- * 局部涂抹画布与整图重绘条共用这一条，直接落在光桌下方替代动作坞，
+ * 局部涂抹画布与扩图共用这一条，直接落在光桌下方替代动作坞，
  * 不占光桌内部高度。主行单行横排，窄屏温和换行；覆盖率 / 拦截状态收在下方细注。
  */
 .ofs-tool-bar {
@@ -2506,44 +2506,6 @@
   .ofs-tool-advanced-field.is-lora {
     grid-column: auto;
   }
-}
-
-/* ── 图片工具：整图重绘条 ─────────────────────────────────────── */
-/*
- * 不切画布：上方沿用光桌质感与 .ofs-print 的容器单位尺寸，
- * 下方接同一条单行提交栏。
- */
-.ofs-inline-tool {
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 10px;
-  width: 100%;
-  min-height: 0;
-}
-
-.ofs-inline-stage {
-  position: relative;
-  flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  min-height: 0;
-  border: 1px solid var(--ofs-card-border);
-  border-radius: var(--ofs-r-xl);
-  background:
-    radial-gradient(76% 58% at 50% 34%, var(--ofs-mat-lit) 0%, transparent 72%),
-    var(--ofs-mat);
-  box-shadow: var(--ofs-mat-inner);
-  overflow: hidden;
-  container-type: size;
-}
-
-/* 这是预览而不是可放大的相纸按钮：不显示缩放光标。 */
-.ofs-inline-stage .ofs-print {
-  cursor: default;
 }
 
 /* ── 阶段十三：显式新建绘图态（模糊动态背景 + 取景框）────────────────── */
@@ -4916,38 +4878,5 @@
 .ofs-import-quick-btn:disabled {
   opacity: 0.52;
   cursor: default;
-}
-
-.ofs-tool-advanced-field.is-control {
-  grid-column: 1 / -1;
-  border-bottom: 1px solid var(--ofs-hairline);
-  padding-bottom: 10px;
-}
-
-.ofs-tool-control-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-
-.ofs-tool-control-row img {
-  width: 36px;
-  height: 36px;
-  object-fit: contain;
-  background: var(--ofs-sunken);
-  border: 1px solid var(--ofs-hairline);
-}
-
-.ofs-tool-control-row select {
-  max-width: 130px;
-}
-
-.ofs-tool-control-row input[type='range'] {
-  width: 100px;
-}
-
-.ofs-tool-control-row input[type='checkbox'] {
-  accent-color: var(--ofs-accent);
 }
 

@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderWithQuery } from '../../test/render-with-query.tsx'
 import { fallbackTranslate } from '../i18n.js'
 import { ToolSubmitBar } from '../studio/stage/ToolSubmitBar.jsx'
-import { InlineTool } from '../studio/stage/InlineTool.jsx'
 
 const api = vi.hoisted(() => ({ cards: vi.fn() }))
 vi.mock('../api/localModels.ts', () => ({ fetchLocalLoraCards: api.cards }))
@@ -23,7 +22,7 @@ const preset = {
 function props() {
   return {
     t,
-    tool: { id: 'img2img', labelKey: 'studio.imageTool.img2img' },
+    tool: { id: 'inpaint', labelKey: 'studio.imageTool.inpaint' },
     presets: [preset],
     presetId: preset.id,
     effectivePreset: preset,
@@ -75,7 +74,7 @@ describe('image tool advanced controls', () => {
     expect(screen.queryByRole('textbox', { name: 'Seed' })).not.toBeInTheDocument()
   })
 
-  it('forwards count, seed, sampling, negative prompt and LoRA changes through InlineTool', async () => {
+  it('forwards count, seed, sampling, negative prompt and LoRA changes through the inpaint submit bar', async () => {
     const user = userEvent.setup()
     const handlers = props()
     const card = {
@@ -90,13 +89,7 @@ describe('image tool advanced controls', () => {
       ok: true,
       cards: [card, { ...card, name: 'Wrong family', family: 'flux2' }],
     })
-    renderWithQuery(
-      <InlineTool
-        {...handlers}
-        negativePromptEdited
-        target={{ path: 'outputs/source.png', url: '/source.png', width: 1024, height: 1024 }}
-      />,
-    )
+    renderWithQuery(<ToolSubmitBar {...handlers} negativePromptEdited />)
     await user.click(screen.getByRole('button', { name: /Advanced/ }))
     await user.click(
       within(screen.getByRole('group', { name: 'Images' })).getByRole('button', { name: '4' }),

@@ -2969,9 +2969,6 @@ export const zh = {
     '推荐搭配参考图与 0.5–0.7 强度使用，用于恢复皮肤与物体高频写实纹理。',
   'studio.style.providerUnsupported':
     '当前商业 API 不支持使用自定义 LoRA，请切换到本机 GPU 或 Kaggle / Colab / Salad / 私有算力节点。',
-  // 左栏不再承载图片处理：告诉用户入口在舞台底部动作坞。
-  'studio.rail.imageToolsHint': '图片处理（局部重绘 / 整图重绘）在舞台底部的动作坞里。',
-
   // ── 导入图焦点隔离（M2.6） ──────────────────────────────────
   // 舞台停在裸导入图或其无参数放大产物时，左栏表单 / 助手整体停用，只留「新建创作」出口。
   'studio.lock.title': '本地导入图',
@@ -2995,8 +2992,16 @@ export const zh = {
   // ── 原生参考图槽（阶段十五 Phase C2） ────────────────────────
   // 文案口径：Klein 4B 的参考条件是弱条件（真机实测），不宣称「强一致参考」。
   'studio.reference.title': '参考图',
-  'studio.reference.tooltip':
-    '参考图作为弱条件参与左侧生成新图（可改画幅、批量抽卡）；若要对原图局部涂抹、整图重绘、扩图或高清放大，请把图放到右侧舞台使用底部工具。',
+  'studio.reference.baseTitle': '参考图 / 底图',
+  'studio.reference.strength': '重绘强度',
+  'studio.reference.localSizeHint': '本机 GPU 使用这里设置的出图尺寸。',
+  'studio.reference.cloudSizeHint': '云端 Worker 按底图尺寸出图，长边超过 1536px 时会缩小。',
+  'studio.reference.img2imgProviderUnsupported': '商业 API 暂不支持单图垫图重绘，请切换到云端 GPU Worker 或本机 GPU。',
+  'studio.reference.singleBaseOnly': '此模型仅支持一张底图重绘；第 1 张以外的图片仍保留在槽位中。',
+  'studio.reference.keepFirst': '仅保留第 1 张',
+  'studio.reference.keptFirst': '已仅保留第 1 张底图',
+  'studio.reference.hiresFixConflict': '参考图或底图不能与 2K 精修同时使用，请先关闭精修。',
+  'studio.reference.tooltip': '原生参考模型将图片作为生成条件；整图重绘模型将单张图片作为底图。',
   'studio.reference.optional': '（可选）',
   'studio.reference.empty': '添加参考图（最多 {count} 张）',
   'studio.reference.addMore': '添加参考图（{count}/{max}）',
@@ -3004,13 +3009,7 @@ export const zh = {
   'studio.reference.maxForModel': '当前本机模型最多支持 {max} 张参考图',
   'studio.reference.remove': '移除参考图',
   'studio.reference.pickWork': '从作品选择',
-  'studio.reference.redrawTitle': '垫图重绘',
-  'studio.reference.redrawChoose': '导入图片',
-  'studio.reference.redrawHint': '选择或拖入一张图片，在舞台用当前模型重绘',
-  'studio.reference.redrawDrop': '松开重绘',
-  'studio.reference.redrawImporting': '正在导入…',
-  'studio.reference.redrawPickerTitle': '选择重绘底图',
-  'studio.reference.redrawUnavailable': '当前模型不支持整图重绘，请切换模型后重试',
+  'studio.reference.redrawInForm': '整图重绘',
   'studio.reference.pickClose': '收起作品列表',
   'studio.reference.pickEmpty': '还没有可加入的作品',
   'studio.workPicker.title': '从作品选择',
@@ -3044,11 +3043,9 @@ export const zh = {
   'studio.workPicker.noMatchHint': '试试更换关键词，或切换回全部作品。',
   'studio.workPicker.resetFilter': '清空筛选',
   'studio.reference.unsupported': '当前模型不支持原生参考生图',
-  'studio.reference.unsupportedHint':
-    '换到支持参考的模型可以直接使用这些参考图；也可以改用整图重绘。',
+  'studio.reference.unsupportedHint': '已保留参考图。选择支持参考图或底图重绘的模型后即可生成。',
   'studio.reference.switchPreset': '切换到 {preset}',
   'studio.reference.switched': '已切换到 {preset}，参考图保留',
-  'studio.reference.useImg2img': '改用整图重绘',
   'studio.reference.uploading': '正在导入参考图…',
   'studio.reference.tooLarge': '参考图超过 {size} MiB',
   'studio.reference.added': '已加入 {count} 张参考图',
@@ -3060,16 +3057,15 @@ export const zh = {
   'studio.reference.invalidPath': '只能使用当前工作区已保存的作品作为参考图',
   'studio.reference.noTarget': '没有可设为参考图的作品，请先在舞台选中一张',
   'studio.reference.noPreset': '当前没有支持原生参考生图的模型',
-  'studio.reference.emptySlot': '参考图槽还是空的',
+  'studio.reference.img2imgUnavailable': '当前没有可用于整图重绘的模型',
   'studio.reference.blockedUnsupported':
-    '当前模型不支持原生参考生图：请换成支持参考的模型，或先移除参考图。',
+    '当前模型不支持参考图：请换成支持参考的模型，或先移除图片。',
   'studio.reference.setAsReference': '设为参考图',
 
-  // ── 舞台图片工具（动作坞 / 轻量提交栏） ───────────────────────
+  // ── 舞台图片工具（局部重绘、高清放大与扩图） ─────────────────
   'studio.imageTool.title': '图片工具',
   'studio.imageTool.groupLabel': '图片处理',
   'studio.imageTool.inpaint': '局部重绘',
-  'studio.imageTool.img2img': '整图重绘',
   'studio.imageTool.upscale': '高清放大',
   'studio.imageTool.outpaint': '扩图',
   'studio.imageTool.planned': '规划中，暂未开放',
@@ -3885,9 +3881,6 @@ export const zh = {
   'studio.chat.agent.toolDone': '已完成',
   'studio.chat.agent.toolFailed': '失败',
   'studio.chat.agent.stop': '停止',
-  'studio.imageTool.controlLabel': '结构控制图',
   'studio.imageTool.controlBackendMissing': '当前后端未就绪或不支持重绘与结构控制组合，请连接或更新后端。',
-  'studio.imageTool.controlChecking': '正在检查本机权重与可用内存…',
   'studio.imageTool.controlMemory': '当前可用显存或内存不足，请释放资源，或在本机 GPU 设置中启用换页。',
-  'studio.imageTool.controlShortSteps': '采样步数较少，控制结束已调整为 {percent}%，确保至少一步生效。',
 }

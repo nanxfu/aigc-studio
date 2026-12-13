@@ -1,18 +1,16 @@
 /**
- * 舞台图片工具（方案 B）的纯逻辑。
+ * 舞台画布工具与高清放大的纯逻辑。
  *
- * 阶段十二把「针对已生成作品的二次处理」从文生图主表单里彻底抽离：
- * 工具注册表、自动选模、强度档位、提示词回退与请求体拼装都收敛在这里，
+ * 工具注册表、自动选模、强度档位、提示词回退与请求体拼装收敛在这里，
  * 不依赖 React / DOM，便于离线断言；状态编排见 `src/studio/hooks/useImageTool.js`，
  * 画布交互见 `src/studio/stage/MaskEditor.jsx`（涂抹）与 `OutpaintEditor.jsx`（扩图，
  * 版面几何在 `src/logic/outpaint.js`）。
  *
  * 交互形态：
  *  - `instant`：无参工具，点击即按当前图片提交（高清放大）；
- *  - `inline`：舞台下方展开一条轻量参数（整图重绘）；
  *  - `canvas`：整块舞台切成交互画布（局部涂抹 / 扩图）。
  *
- * 阶段十二只有 inpaint（canvas）与 img2img（inline）两个真实可用的工具；
+ * 局部涂抹与扩图由舞台画布处理，整图重绘由左栏创作表单承接；
  * 阶段十五 Phase B 点亮了高清放大（instant，远端轻量超分）与扩图（canvas，
  * 客户端合成画布 + 蒙版后按普通 inpaint 提交）。
  *
@@ -39,14 +37,12 @@ import {
   hintOf,
   inpaintOnlyOf,
   referencePresetOf,
-  supportsImg2Img,
   supportsInpaint,
 } from './preset.js'
 import { buildOutpaintContentBody } from './outpaint.js'
-import { controlBodyOf } from './control.js'
 
-/** 工具交互形态：新增工具时必须落在三类之一，动作坞按它决定打开方式。 */
-export const IMAGE_TOOL_FORMS = Object.freeze(['instant', 'inline', 'canvas'])
+/** 工具交互形态：动作坞按它决定即时提交或进入画布。 */
+export const IMAGE_TOOL_FORMS = Object.freeze(['instant', 'canvas'])
 
 /** 动作坞分组：图片处理（针对当前作品的二次处理）与创作复用（继续创作）。 */
 export const IMAGE_TOOL_GROUPS = Object.freeze(['process', 'reuse'])
@@ -81,15 +77,6 @@ export const IMAGE_TOOLS = Object.freeze([
     icon: 'focus',
     capability: 'supportsInpaint',
     labelKey: 'studio.imageTool.inpaint',
-    ready: true,
-  }),
-  Object.freeze({
-    id: 'img2img',
-    form: 'inline',
-    group: 'process',
-    icon: 'image',
-    capability: 'supportsImg2Img',
-    labelKey: 'studio.imageTool.img2img',
     ready: true,
   }),
   Object.freeze({
@@ -135,8 +122,6 @@ function resolveTool(value) {
  *  - inpaint：当前预设支持 Inpaint 就沿用；否则若有专用权重（`INPAINT_PRESET_ID`，阶段十七
  *    下线后生产列表无命中）则用它，再退 `referencePresetOf()` 的通用垫图兜底；
  *    一个都没有 → preset: null。
- *  - img2img：当前预设支持整图垫图就沿用；否则退 `referencePresetOf()`。
- *    专用局部重绘权重（inpaintOnly）不能做纯整图重绘，即使它声明 supportsImg2Img 也不沿用。
  *  - outpaint：优先现代扩图引擎 `flux2-klein-4b`（`OUTPAINT_ENGINE.presetId`，纯绿画布条件
  *    生图）；预设列表缺失它时才依次回退专用 inpaint 权重、当前预设（支持 Inpaint 时）、
  *    通用垫图兜底。
@@ -196,15 +181,6 @@ export function toolPresetOf(presets, currentId, toolId) {
     return { preset: null, switched: false, fallback: true }
   }
 
-  if (tool.id === 'img2img') {
-    if (supportsImg2Img(current) && !inpaintOnlyOf(current)) {
-      return { preset: current, switched: false, fallback: false }
-    }
-    const fallback = referencePresetOf(list)
-    if (fallback) return { preset: fallback, switched: true, fallback: true }
-    return { preset: null, switched: false, fallback: true }
-  }
-
   return missing
 }
 
@@ -213,7 +189,7 @@ export function toolPresetOf(presets, currentId, toolId) {
  *
  * - inpaint：专用 inpaint 权重 0.9，通用模型 0.8（真机验收结论，见 logic/mask.js）；
  * - outpaint：扩图覆盖面积大，默认走契约 `OUTPAINT.strength`（1.0，带蒙版上限之内）；
- * - img2img / 其它：契约默认 0.6。
+ * - 其它：契约默认 0.6。
  */
 export function toolStrengthDefaultOf(toolId, preset) {
   const tool = imageToolOf(toolId)
@@ -359,8 +335,8 @@ export function buildImageToolBody(input) {
   const tool = resolveTool(source.tool)
   if (!tool || !tool.ready) return null
   // 高清放大 / 扩图有各自的请求体（buildUpscaleToolBody / buildOutpaintToolBody）：
-  // 这个通用构造器只服务「参考图 + 可选蒙版」的局部重绘与整图重绘。
-  if (tool.form === 'instant' || tool.id === 'outpaint') return null
+  // 这个构造器只服务「底图 + 蒙版」的局部重绘。
+  if (tool.id !== 'inpaint') return null
 
   const targetPath = typeof source.targetPath === 'string' ? source.targetPath.trim() : ''
   if (!targetPath) return null
@@ -413,12 +389,7 @@ export function buildImageToolBody(input) {
     },
   }
   if (data) body.reference.mask = data
-  if (source.control) {
-    if (tool.id !== 'img2img' || data || preset.supportsControlNet !== true) return null
-    const control = controlBodyOf(source.control)
-    if (!control || (Array.isArray(preset.controlNetModes) && !preset.controlNetModes.includes(control.mode))) return null
-    body.control = control
-  }
+  if (source.control) return null
   if (source.variantId) body.variantId = source.variantId
   const photoRetouch = source.photoRetouch && typeof source.photoRetouch === 'object' ? source.photoRetouch : null
   if (photoRetouch && typeof photoRetouch.id === 'string' && photoRetouch.id.trim()) {
@@ -608,7 +579,7 @@ export function normalizeOutpaintCanvas(input) {
  * 检查顺序与界面提示一致：工具可提交 → 有底图。之后按工具分支：
  *  - upscale：源图长边超过 `UPSCALE.maxInputEdge` → `upscaleTooLarge`；宽高未知时放行（远端兜底）；
  *  - outpaint：有可用预设 → 有画布 → 有提示词（含回退）；
- *  - inpaint / img2img：有可用预设 → 有提示词 → 专用局部重绘权重必须有蒙版。
+ *  - inpaint：有可用预设 → 有提示词 → 专用局部重绘权重必须有蒙版。
  * 最后一条复用既有 `studio.mask.onlyHint` 文案，不再新增键。
  */
 export function imageToolBlockedKeyOf(input) {
@@ -639,7 +610,7 @@ export function imageToolBlockedKeyOf(input) {
   }
   const typed = typeof source.prompt === 'string' ? source.prompt.trim() : ''
   if (!typed && !toolPromptFallback(source.targetPrompt)) return 'studio.imageTool.blockedNoPrompt'
-  // 专用局部重绘权重必须带蒙版；只对画布形态生效（整图重绘在选模阶段就会换成通用垫图模型）。
+  // 专用局部重绘权重必须带蒙版。
   if (tool.form === 'canvas' && inpaintOnlyOf(source.preset) && !maskForSubmit(tool, source.mask)) {
     return 'studio.mask.onlyHint'
   }

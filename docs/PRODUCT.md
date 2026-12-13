@@ -46,9 +46,9 @@ desktop（Electron 44 + React 19 + Vite + 本地 Node.js 20+ Standalone Host）
   - 支持 **8 种画幅比例**（`1:1`、`16:9`、`9:16`、`4:3`、`3:4`、`3:2`、`2:3`、`21:9`）与 **3 档清晰度**（`1K`、`1.5K`、`2K`）正交组合，外加折叠自定义宽高与推荐面积提示。
   - 全局绝对尺寸上限为长边 **3072px**、总像素 **4,227,072px²（约 4.23MP）**；对齐步长按家族区分（SDXL 为 8px，FLUX / Qwen / Z-Image / Chroma / MOSS / Krea / Anima 为 16px）。各模型通过 `sizeRange` 与 `recommendedMaxPixels` 限定安全范围，跨模型切换自动保留画幅并安全回落；`sdxl-lightning` 在左栏开放两阶段归一化分块 `2K · 精修`（Hires Fix）；高分请求自动启用动态 VAE Tiling/Slicing、本机 `--clip-on-cpu` 与 FP8 Layerwise Casting 等显存保护。
 - **能力驱动的显隐与编辑工作流**：
-  - 负向提示词、模型原生参考图（1~2 张）、局部涂抹重绘、整图重绘、扩图（绿边画布 + `flux2-klein-4b` Outpaint LoRA 或 ModelScope 在线扩图）与一键 2× 高清放大（云端 CUDA Real-ESRGAN 或本机端侧 ONNX WebGPU/WASM 超分）均按当前模型与算力能力动态呈现。
-  - 裸导入图及其无参数放大产物实行焦点隔离与左栏锁定，避免编辑态与纯文生图态混杂。
-  - SDXL ControlNet Union ProMax（`lineart` / `scribble` / `canny` / `depth`）已完成全栈接入，当前版本（`v0.19.0`）通过 `LIMITS.controlEnabled = false` 临时关闸，待后续集中修复重启持久化等已知问题后重新开放。
+  - 左栏共用「参考图 / 底图」槽：FLUX.2 / Qwen 等原生参考模型支持 1~2 张条件图，SDXL `supportsImg2Img` 模型使用单张底图、重绘强度与统一的提示词 / 姿势 / LoRA / 张数 / Seed / 立即生成流程。舞台动作坞只保留局部涂抹、扩图与一键 2× 高清放大（云端 CUDA Real-ESRGAN 或本机端侧 ONNX WebGPU/WASM 超分）。
+  - 裸导入图及其无参数放大产物实行焦点隔离与左栏锁定，避免导入素材误触发无来源的原参数重抽；用户可明确将作品设为参考图或整图重绘底图。
+  - SDXL ControlNet Union ProMax（`lineart` / `scribble` / `canny` / `depth`）由左栏人物姿势 / 结构控制入口配置；单图底图可在 Worker 或本机能力协商和本机权重预检通过时共同提交，原生多图参考仍与 ControlNet 互斥。
 - **资产工坊（Workshop）与创作 3D**：
   - 资产工坊内置 **8 项后处理工具**，覆盖游戏与设计素材全链路：像素对齐（`pixel-snap`）、序列帧切分（`sprite-slice`）、无缝平铺（`tile`）、SVG 矢量化（`vectorize`）、背景抠图（`cutout`）、PBR 材质拆解（`pbr`，支持 Ubisoft CHORD 云端/本机 CUDA 混合调度）、深度空间特效（`depth-fx`）与动态打光（`relight`）；配套场景化引导与端侧 ONNX 视觉感知。
   - **图生 3D（`mesh3d` / `mesh3d-paint`，创作域）**：从「创作 → 3D」或舞台动作坞原地进入，提交前在本机显式去背并在中央棋盘格光桌预览前景与边缘（合格透明 RGBA 直接复用）；支持 `seed` 与分辨率档位、`Hunyuan3D-2mini`（纯几何白模 + FlashVDM 可选加速）、`Hunyuan3D-2.1`（PBR 贴图及独立 `mesh3d-paint` 白模上色，24GB+ `3d-devel` 容器）与 `TRELLIS.2 4B`（原生 PBR，512 / 1024 分辨率，独立瘦身镜像 3.787 GB）；内置 Three.js 交互预览、保 UV/PBR 的多格式交付（`.glb` / `.obj` + 贴图拆包 / `.stl`）以及当前视角截深度图/法线图/参考图回流 2D 创作。执行节点由 Host 按工具能力自动借用，顶栏算力胶囊展示借用状态。

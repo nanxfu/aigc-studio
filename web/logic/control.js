@@ -27,7 +27,7 @@ const POSE_ADHERENCE_BASE = Object.freeze({
 const NO_AUTO_INVERT_MODES = new Set(['canny', 'depth'])
 
 /**
- * 结构控制功能总闸（发版前临时关闭；恢复只改 `LIMITS.controlEnabled`）。
+ * Structure-control availability follows the shared contract gate `LIMITS.controlEnabled`.
  *
  * 面板、工坊入口、客户端预检都从这里读，避免在组件里散落开关判断。
  */
@@ -53,18 +53,12 @@ export function supportsControlNetOf(preset) {
     && Boolean(preset && typeof preset === 'object' && preset.supportsControlNet === true)
 }
 
-/** Optional stage control input requires an explicit, current backend handshake. */
-export function imageToolControlAvailable({ toolId, preset, provider, session, localReadiness } = {}) {
-  if (toolId !== 'img2img' || !supportsControlNetOf(preset)) return false
+/** Whether the active compute backend negotiated the img2img + ControlNet combination. */
+export function controlImg2imgAvailable({ preset, provider, session, localReadiness } = {}) {
+  if (!supportsControlNetOf(preset)) return false
   if (provider === 'local-gpu') return localReadiness?.controlImg2img === true
   return provider !== 'cloud-api' && session?.state === 'ready' && session.provider === provider
     && session.capabilities?.control_img2img === true
-}
-
-/** Record the effective short-schedule cutoff in the same terms as Diffusers. */
-export function imageToolControlEnd(end, steps, strength) {
-  const budget = Math.max(1, Math.floor(Number(steps) * Number(strength)))
-  return Math.min(1, Math.max(Number(end), 1 / budget))
 }
 
 export function controlModesOf(preset) {

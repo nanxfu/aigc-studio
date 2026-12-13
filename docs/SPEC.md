@@ -520,10 +520,11 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 
 > `presets` 是 `publicPresets()` 的结果：不含 `pipeline`（下发远端 daemon 用的加载描述），避免同一份数据在
 > 客户端快照里出现两份；`supportsImg2Img` / `supportsInpaint` / `supportsReference` / `supportsNegative`
-> 等能力字段随公开视图下发，客户端据此决定参考图槽位（原生参考 / 垫图重绘是两条互斥路径）、涂抹入口与
+> 等能力字段随公开视图下发，客户端据此决定统一参考图 / 底图槽的单图或多图形态、涂抹入口与
 > 「排除项」是否可用；旧 Host 缺某个能力字段时客户端一律按 `false` 处理，不影响纯文生图。
-> 阶段十五 Phase C2 的客户端用法：`supportsReference === true` 且 `inpaintOnly !== true` 的预设才显示左栏
-> 原生参考图槽（见 §5.21）；首期只有 `flux2-klein-4b` 为 `true`，且与 `supportsImg2Img` 互斥。
+> 当前客户端在同一左栏槽位承接两种不同请求：`supportsReference === true` 使用原生多图 `references`；
+> `supportsImg2Img === true && supportsReference !== true && inpaintOnly !== true` 使用单图重绘 `reference + strength`。
+> 两个模型能力位仍互斥；`inpaint`、`outpaint` 与 `upscale` 保持在舞台工具域。
 >
 > `queuePolicy` 是排队分级阈值（毫秒）：客户端据此决定「排队比平时久」提示与「换新实例重排」横幅的出现时机。
 > 旧 Host 不下发该字段时，客户端回落到契约 `TIMEOUTS.queueSlowMs` / `queueStalledMs`。
@@ -691,8 +692,8 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `count` | integer | 1~4，默认 1 |
 | `waitSeconds` | integer | 0~600：>0 时该请求最多等待任务结束 N 秒再返回（默认 0，立即返回） |
 | `autoStart` | boolean | 默认 `true`；`false` 时不自动唤醒会话 |
-| `reference` | object | 可选。图生图 / 局部重绘参考图（M3 / 0.12.0）：`{ path?, image?, strength?, mask?, sourcePath?, outpaintContent? }`，`path` 与 `image` 二选一，`mask` 可叠加；`sourcePath` 是 `image` 来源的溯源路径（扩图用），`outpaintContent` 是 `image` 来源的原图内容框（扩图用，见下方「本地画布来源」）；详见下方「图生图参考图」 |
-| `references` | string[] | 可选。模型原生参考图列表（阶段十五 Phase C1，`supportsReference`）：1~`LIMITS.referenceImages.maxCount`（2）个 `outputs/` 内作品路径；与 `reference` **互斥**，只允许 `tool=generate`，且所选预设必须 `supportsReference = true`；详见下方「模型原生参考图」 |
+| `reference` | object | 可选。单图整图重绘 / 局部重绘 / 舞台画布处理（M3 / 0.12.0）：`{ path?, image?, strength?, mask?, sourcePath?, outpaintContent? }`，`path` 与 `image` 二选一，`mask` 可叠加；`sourcePath` 是 `image` 来源的溯源路径（扩图用），`outpaintContent` 是 `image` 来源的原图内容框（扩图用，见下方「本地画布来源」）；详见下方「图生图参考图」 |
+| `references` | string[] | 可选。仅原生参考模型使用 1~`LIMITS.referenceImages.maxCount`（2）个 `outputs/` 内路径；单图重绘由表单槽位转换成 `reference: { path, strength }`，不会发送 `references`。两种请求形状互斥；任何非空左栏参考槽都与 Hires Fix 互斥 |
 | `duration` | integer | 可选，仅视频模型（M4.1）：5~15 秒，按模型 `video.duration` 钳制；固定时长模型（Wan 系列）忽略该字段 |
 | `resolution` | string | 可选，仅视频模型：`480p` / `768p`，不在模型档位内时回落到模型默认值 |
 | `targetFaces` | integer | 可选，仅 `tool=mesh3d`：4000~200000，越界按契约钳制；缺省 40000 |
@@ -752,7 +753,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 - `reference.path`：`outputs/` 内作品的工作区相对路径（与 `/api/file?path=` 同一口径，
   严格限定在输出目录内、拒绝绝对路径与 `..`）；`reference.image`：前端上传/缩放后的 base64
   （可带 `data:image/png;base64,` 前缀），两者只能二选一。
-- 体积上限 `LIMITS.reference.maxBytes`（8 MiB 原始字节），只接受 PNG / JPEG；长边上限
+- 体积上限 `LIMITS.reference.maxBytes`（24 MiB 原始字节），只接受 PNG / JPEG；长边上限
   `LIMITS.reference.maxEdge`（1536）由远端解码后等比缩小，小于 `LIMITS.reference.minEdge` 的图直接拒绝。
 - `reference.strength`：重绘强度，按契约 `LIMITS.strength` 钳制并对齐（步长 0.05，默认 `0.6`）。
   不带蒙版的垫图上限是 `LIMITS.strength.max`（0.9）；带 `mask` 的局部重绘上限放宽到
@@ -2104,7 +2105,7 @@ SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高�
 ### 5.2 布局结构规范
 
 工作台采用桌面优先的**单轨创作面板 + 居中画面自适应预览**布局：
-1. **单轨面板 (320px 恒定)**：固定在左侧，自上而下为：提示词（输入框 / 英译与润色 / 英文软提示；灵感示例仅在提示词为空时出现，润色建议可收起）；参考图槽位（仅已有参考图时，含重绘强度）；画面设置（有参考图时只说明「出图尺寸跟随参考图」；文生图时是画幅比例 → 分辨率档位（长边）→「自定义宽高」折叠）；高级设置（默认折叠：可用时的排除项 + 步数 / 引导强度 / 随机种子，折叠态标题右侧显示读数摘要）；页脚（生成张数 1~4 → 立即生成 → 规格摘要）。
+1. **单轨面板 (320px 恒定)**：固定在左侧，自上而下为：提示词（输入框 / 英译与润色 / 英文软提示；灵感示例仅在提示词为空时出现，润色建议可收起）；参考图 / 底图槽（按模型能力使用原生多图参考或单图整图重绘；单图模式挂图后显示 `strength`）；人物姿势 / 结构控制；画面设置（出图宽高由当前算力与任务能力决定）；高级设置（默认折叠：可用时的排除项 + 步数 / 引导强度 / 随机种子，折叠态标题右侧显示读数摘要）；页脚（生成张数 1~4 → 立即生成 → 规格摘要）。
 2. **顶部生图流水线 (约 40px 高)**：顶栏下方一条节点条，只在有等待时出现；等待超过 1.5 秒淡入（高度与透明度约 200ms 过渡）。左侧固定五节点「推送内核 → Kaggle 排队 → 建立隧道 → 准备模型 → 生成」，右侧「另有 K 个排队 · 已等待 mm:ss」。节点映射、生命周期与异常态见 §5.13。
 3. **画面预览区 (自适应填充)**：大图按比例 contain 居中渲染，图下配操作胶囊（带回参数、生成变体、复制绝对路径、在文件夹中打开）。
 4. **最近生成栏 (底部常驻)**：横向滚动展示待执行任务与最近批次缩略图（62×62、12px 圆角），支持快速点选切图。队列串行执行，但待执行任务可能不止一个：每个任务各占一张卡，按真实执行顺序从左到右排列——进行中的卡带一份显影扫描光与已用时间，排队中的卡只写位次与已排队时长。
@@ -2182,6 +2183,8 @@ SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高�
    （401 / 网络）按鉴权失败与网络错误分别归类，token 不出现在界面错误详情与诊断文本里。
 
 ### 5.9 第六批交互补充（图生图 / 垫图重绘）
+
+> **历史交互记录**：后续阶段将图生图入口迁至舞台；2026-12-13 又统一收回左栏参考图 / 底图槽。该节旧入口、显隐和切换规则不再代表当前行为，按 §5.35 执行。
 
 1. **参考图槽位**：文生图界面与改造前完全一致——当前模型支持垫图（`supportsImg2Img`）且还没有参考图时，
    左栏出现空槽位（普通模型一行轻量入口；专用局部重绘模型展示虚线框与「先选参考图 → 再涂抹蒙版」两步
@@ -2403,6 +2406,9 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 ### 5.17 第十三批交互补充（舞台图片处理工具栏与交互解耦，阶段十二）
 
 > 设计依据：[STAGE_IMAGE_TOOLS_PLAN.md](archive/completed-plans/STAGE_IMAGE_TOOLS_PLAN.md)（方案 B）。
+>
+> **当前状态（2026-12-13）**：早期「左栏回归纯文生图、舞台提供整图 img2img inline 工具」方案已由 §5.21 后续的
+> 统一参考图 / 底图槽取代。舞台工具现只提供局部重绘、扩图与一键高清放大；以下条目保留为阶段十二的历史实现记录。
 
 1. **左栏主表单回归纯文生图**：参数面板不再承载参考图、蒙版与重绘强度，任何一次面板生成都是纯文生图
    （请求体不出现 `reference`）；「以此图重绘 / 挂参考图」链路与 `ReferenceSection` 一并删除。
@@ -2476,6 +2482,7 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 ### 5.19 第十五批交互补充（交互语义对齐、双向助手闭环与本地导入，阶段十五 Phase A）
 
 > 设计依据：[STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md](archive/completed-plans/STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md) §四 Phase A。
+> **当前状态（2026-12-13）**：第 4 条列出的整图重绘助手镜像记录对应当时的舞台独立工具；当前整图重绘回填左栏并作为表单生成任务提交。
 
 1. **动作语义收敛**：舞台动作坞下线「带回参数」（胶片条点击已自动回填），「生成变体」统一改名
    **「重新生成」**（按当前作品提示词与参数、换随机种子重抽 1 张纯文生图，产生新根 `v1`）。
@@ -2522,6 +2529,9 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 > 设计依据：[STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md](archive/completed-plans/STUDIO_UX_POLISH_AND_MODERN_PIPELINE_PLAN.md) §四 Phase B。
 > 两个工具都在舞台动作坞（`ImageDock`）里一步直达，产物统一作为当前作品的派生子版本进入版本树；
 > 编辑态与左栏表单完全隔离，不写 `form`、不污染 `intentHistory`。
+>
+> **当前状态（2026-12-13）**：高清放大和扩图仍由舞台动作坞发起，局部重绘仍保留完整提交栏；整图重绘已改为回填左栏底图槽。
+> 本节的旧蒙版扩图路径与四项工具清单仅作阶段十五历史实现记录，当前舞台注册表以 §5.35 为准。
 >
 > **阶段十六升级**：扩图默认路径已切到 `flux2-klein-4b` + Outpaint LoRA 的纯绿画布条件生图
 > （协议见 §2.2「扩图」）。下文关于 9 通道权重 / 蒙版 / 边缘延拓的条目保留为阶段十五的历史实现说明；
@@ -2594,6 +2604,11 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 > 1 张 21~22s → 2 张 31s），显存几乎不变。因此界面**不出现**「强一致 / 换脸级锁定」等承诺；实测口径留在本文，
 > 左栏小节不再常驻解释文字（槽位本身即说明），只在能力不匹配时给降级引导。
 
+> **当前统一语义（2026-12-13）**：本节早期仅针对 `supportsReference` 的交互已扩展为左栏共用「参考图 / 底图」槽。
+> 原生参考模型继续使用多图 `references`；支持 `supportsImg2Img` 且不支持原生参考的模型使用单图底图与
+> `strength`，写为 `reference: { path, strength }`。详细当前行为以 §5.35 为准；本节下方未更新内容仅作 Phase C2
+> 历史记录，不再代表当前降级入口或模型切换行为。
+
 1. **入口与位置**：左栏单轨面板新增「参考图」小节，位于**提示词之后、画面设置之前**，复用 `Fieldset` 结构与
    `ofs-*` 令牌。当前预设 `supportsReference !== true` 且槽位为空时整节隐藏（旧宿主 / SDXL 系不占左栏空间）；
    槽位非空时无论能力如何都显示（用户不能丢图）。
@@ -2614,16 +2629,9 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
    **点胶片条 / 画廊回填作品时清空槽位**（展示的是那张作品的干净基准，未提交槽位已在草稿卡里）；
    **新建创作 / 还原原图**清空槽位；点草稿卡恢复草稿时槽位一起回来；删除作品时按 `removed` 路径摘掉槽位里
    指向已删作品的项（避免生成时以 `invalid_path` 失败）。
-5. **能力不匹配的降级引导**：当前预设不支持原生参考但槽位非空时，小节内显示「当前模型不支持原生参考生图」+
-   两个动作：**「切换到 {支持参考的预设}」**（保留参考图，首期目标 `FLUX.2 Klein 4B`；没有候选时明确说明）与
-   **「改用整图重绘」**（以第一张参考图为底图打开舞台 img2img 工具）。点生成时组合层前置拦下并 toast，
-   **不发请求、不静默丢图、不自动换模型**。
-6. **请求链路统一出口**：主表单、助手确认卡「按此生成」、重新生成 / 重试（按任务参数 `referenceSources`
-   或上一次提交体恢复）全部走 `useStudio.generate → form.buildBody`：槽位非空时请求体写
-   `references: string[]`（有序、去重、按上限裁剪），空槽时请求体与纯文生图逐字一致；
-   `references` 与单图 `reference` 互斥（同时存在时以原生参考为准，不混两种图片条件）。
-   生成前置预检（`generateCapabilityOf`）在有参考图时只判断 `supportsReference`：不支持就拦下，
-   不退回 `inpaintOnly` 的「自动改用文生图预设」策略（那会静默丢图）。
+5. （阶段 C2 历史）当时不支持原生参考的预设会提示并提供模型切换 / 舞台整图重绘入口；当前模型能力切换与
+   多图转单图提示改按 §5.35 执行。
+6. **请求链路统一出口**：阶段 C2 的原生参考请求形状保持不变；当前单图底图序列化与能力预检按 §5.35 执行。
 7. **画幅 / 张数 / 种子不变**：参考图不锁定画幅，画面设置、张数分段与种子行为与纯文生图一致；
    提交成功后槽位保留，便于同一组参考图连续换提示词 / 画幅抽卡。
 8. **产物归属**：参考生图产物是**独立新根 `v1`**，不折叠进参考图版本树；溯源字段 `meta.referenceSources`
@@ -2690,6 +2698,9 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 5. **验证**：客户端新增 17 项、队列/会话新增 7 项；客户端 34/34 步、后端 51/51 步、契约 4/4 步、应用/官网构建通过。真实 Chromium 核对浅/深色及窄屏，切换查看只保存来源，明确点击 Q8 下载才发相应准备请求；未运行真实 GPU 生图。详情见 [`PROVIDER_INTERACTION_RULES.md`](PROVIDER_INTERACTION_RULES.md)。
 
 ### 5.23 第十九批交互补充（无参数导入图焦点隔离与左栏锁定，已完成）
+
+> **当前状态（2026-12-13）**：本节提到的舞台四项图片处理工具和重绘派生链路是当时的工具清单。当前舞台动作坞
+> 仅注册 `inpaint`、`outpaint`、`upscale`；「整图重绘」会把作品回填左栏底图槽，按 §5.35 走表单生成流程。
 
 > 背景与语义收敛：此前在舞台选中裸本地导入图时，左栏虽已 `detachOrigin`，但一旦用户在左栏输入提示词
 > 会临时弹出 `纯文生图 + 设为参考图 / 整图重绘` 胶囊条（`showStageLinkChip` / `.is-unlinked`），导致
@@ -2911,3 +2922,28 @@ Kaggle 免费 GPU 的排队时长不可控：本机历史日志里 6 次正常�
 3. **续写上下文与焦点闭环**：点击续写后先锁定来源段尾帧（当前舞台正播放该段时直接复用 `<video>`，否则离屏加载并 seek 尾帧后释放，确保不抽错段），以隐藏参考帧落盘（`POST /api/import` 带 `purpose: "frame_ref"`，`meta.hidden = true`，`/history`、`/history/tree`、胶片条与画廊整条跳过；主动「取首帧 / 取尾帧」仍正常入库），切入 `VideoDraftStage` 展示锁定尾帧、上下文与「聚焦动作词输入 / 回到 `#N` 预览」，并自动聚焦左侧提示词编辑器。
 4. **跨视图持久与防串台**：接力工作台状态由独立 Zustand Store（`useShotStripStore`）维护，切去画廊再切回创作页不丢失，切换工作区时级联清空；工作台展开期间若预览链外视频，顶部显式展示「加入末尾 / 以此新建接力」上下文横条（旧链 ≥2 段或有草稿时需二次确认，按唯一路径重置确认态），不再把主按钮劫持成旧链草稿。
 5. **收编有据**：只有真正由当前草稿尾帧派生的新视频才会被收进接力条并收起草稿卡；编辑草稿期间点看无关旧视频不会误吞草稿。
+
+### 5.35 第二十七批交互收口（左栏整图重绘与舞台画布工具分域，2026-12-13）
+
+1. **统一左栏槽位**：`useFormStore` 的 `references` 同时承载原生参考和单图底图，不复制第二份图片状态。
+   `supportsReference === true` 时保持多图槽且不显示强度；`!supportsReference && supportsImg2Img && !inpaintOnly`
+   时将同一槽位显示为单图底图，文件导入、从作品选择、作品拖入槽位及作品条拖放全部沿用现有动作，挂图后显示
+   `LIMITS.strength` 范围内、步进 0.05 的滑块。其他预设空槽时隐藏该节；已有图时保留内容、提示能力不匹配并拦截生成。
+2. **模型切换与多图保护**：SDXL 单图与 FLUX.2 / Qwen 原生多图共享并保留槽位数据，只切换能力呈现。多图切到单图
+   模型时明确提示并提供「仅保留第 1 张」动作；生成预检要求恰好一张，不静默裁图。移除最后一张图后强度值保留，
+   供下次单图重绘继续使用；新建创作按契约默认值重置。
+3. **生成体与能力预检**：单图模式生成 `reference: { path, strength }`，原生参考模式生成 `references: string[]`；
+   单图不输出 `references`，原生多图不输出单图 `reference`。ControlNet / 姿势可与单图底图共同提交，但仅在当前 Worker
+   或本机能力协商通过时放行；本机还需 ControlNet 权重和运行内存就绪。原生多图继续与 ControlNet 互斥。任何非空
+   参考槽都与 Hires Fix 互斥，面板与生成前预检使用同一规则。商业 `cloud-api` 不支持单图重绘，客户端明确拦截。
+4. **尺寸语义**：本机 GPU 图生图按左栏所选宽高输出；云端 Worker 图生图跟随底图实际尺寸（解码长边上限
+   `LIMITS.reference.maxEdge = 1536`）。因此，单图底图已挂载时 Hires Fix 不可选，画幅控件仍可用于本机 GPU；
+   云端 Worker 的尺寸设置不改变图生图结果尺寸。
+5. **舞台与高级参数边界**：舞台动作坞「整图重绘」把当前作品放入左栏单图槽，必要时切换到当前算力可用的
+   `supportsImg2Img` 预设，转入表单面板并聚焦提示词。`IMAGE_TOOLS` 仅注册 `inpaint`、`outpaint`、`upscale`；
+   `ToolSubmitBar` 与 `ToolAdvancedParameters` 继续完整服务 `inpaint` 的张数、Seed、负向词、Steps、CFG、LoRA，
+   ControlNet 与姿势统一归左栏。旧 `Img2imgEntry`、`useImg2imgImport`、`InlineTool`、舞台 ControlNet 组件及专属样式删除。
+6. **导入、回填与验证**：单图本地底图按 `LIMITS.reference.maxBytes = 24 MiB` 导入，原生多图仍按
+   `LIMITS.referenceImages.maxBytes = 4 MiB`；两者都通过 `useImportImageMutation` 和 `/api/import` 落盘。
+   重绘作品回填、重新生成与失败重试恢复 `reference.sourcePath` 与原 `strength`。客户端测试覆盖请求体、ControlNet
+   协商、模型切换、多图保护、舞台动作回填与 Inpaint 高级参数；桌面和窄屏 Chromium 已检查中英文与明暗主题布局。

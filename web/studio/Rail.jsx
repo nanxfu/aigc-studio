@@ -5,7 +5,7 @@
  *
  * 0.13.0 布局（320px 单轨，自上而下）：
  *  1. 提示词：输入框 / 英译与润色 / 空白态灵感示例 / 润色建议。
- *  2. 参考图（原生参考或槽位非空），无原生参考能力时提供单行垫图重绘入口。
+ *  2. 参考图 / 底图（按模型能力使用原生多图参考或单图整图重绘）。
  *  3. 画面设置：标题栏实时显示当前像素读数；5 个画幅比例 → 「自定义宽高」折叠。
  *  4. 高级设置（折叠）：排除项仅在当前模型/CFG 可用时出现；步数、CFG、随机种子。
  *  5. 页脚：生成张数 1~4 → 立即生成 → 规格摘要。
@@ -13,9 +13,7 @@
  * 阶段十五 Phase A1：面板顶部在有未提交修改时显示「已修改… · 尚未生成」+
  * 「恢复原参数」，替代原来的「正在微调：{prompt}」行（两者互斥）。
  *
- * 主表单只做纯文生图：参考图 / 蒙版 / 重绘强度随左栏参考图区一起删除，
- * 图片处理入口统一在舞台底部动作坞（见 `studio.rail.imageToolsHint`）。
- * Phase C2 的参考图槽只提交作品路径（`references`），不传 base64、不吃 strength。
+ * 主表单承接文本生图、原生多图参考和单图底图整图重绘；画布处理入口在舞台动作坞。
  *
  * M2.6（导入图焦点隔离）：舞台停在裸导入图或其无参数放大产物时，整块表单与本面板
  * 页脚一起 `inert`（字段值原样保留），顶部换成锁定引导 + 「新建创作」出口；
@@ -32,7 +30,6 @@ import { formSectionChangesOf, styleLoraChangedOf } from '../logic/form.js'
 import { formatText } from '../logic/format.js'
 import { presetLabelOf } from '../logic/generate.js'
 import { referenceListOf } from '../logic/reference.js'
-import { img2imgEntryAvailableOf } from '../logic/preset.js'
 import { controlFeatureEnabled, controlFingerprintOf, controlModesOf } from '../logic/control.js'
 import { Icon } from './icons.jsx'
 import { PanelModeTabs } from './PanelModeTabs.jsx'
@@ -414,16 +411,17 @@ export function Rail(props) {
         />
         </div>
 
-        {/* 原生参考图槽与单图舞台入口按模型能力择一展示；重绘参数属于舞台工具。 */}
+        {/* 原生参考多图与单图重绘底槽共用同一份表单 references。 */}
         <ReferenceSection
           t={t}
           references={fields.references}
           referenceSupported={referenceSupported === true}
           referenceSwitchLabel={referenceSwitchLabel || ''}
           referenceMax={referenceMax}
-          img2imgAvailable={img2imgEntryAvailableOf(activePreset)}
-          img2imgBusy={Boolean(actions && actions.img2imgUploading)}
-          presetId={activePreset?.id}
+          img2imgMode={Boolean(form.img2imgMode)}
+          provider={compute && typeof compute.provider === 'string' ? compute.provider : ''}
+          strength={fields.strength}
+          onStrengthChange={(strength) => patchForm({ strength })}
           mode={isVideo ? 'video' : 'image'}
           works={library && Array.isArray(library.gallery) ? library.gallery : []}
           favorites={library && Array.isArray(library.favorites) ? library.favorites : []}
@@ -477,6 +475,7 @@ export function Rail(props) {
           preset={framePreset || activePreset}
           hiresFix={fields.hiresFix}
           hiresFixAvailable={activePreset?.supportsHiresFix === true
+            && referenceListOf(fields.references).length === 0
             && !['local-gpu', 'cloud-api'].includes(compute && compute.provider)}
           video={isVideo ? (activePreset?.video || {}) : null}
           resolution={fields.resolution}

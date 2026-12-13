@@ -8,8 +8,8 @@
  * 0.10.0：删除风格与风格后缀；排除项是否可用统一由 shared/models-guide.js 的
  * `negativePromptActive()` 判定，展示与提交用同一个布尔值。
  *
- * 0.13.0：参考图 / 蒙版 / 重绘强度整块迁到舞台图片工具（`useImageTool`），
- * 这里只剩纯文生图状态；请求体不再产出 reference 字段。
+ * 原生多图参考与单图底图重绘共用 references；strength 属于本表单与草稿。
+ * 蒙版绘制与局部重绘参数由舞台图片工具（`useImageTool`）负责。
  *
  * 阶段十五 Phase A1：左栏未提交修改不再拦胶片条回填，而是「托管」进最左端草稿卡：
  *  - `origin`：当前表单参数的来源作品 `{ path, prompt, patch }`；
@@ -40,6 +40,7 @@ import { providerVariantPatch } from '../../../shared/variants.js'
 import { supportsStyleLora } from '../../../shared/game-styles.js'
 
 import { useRuntimePlanQuery } from '../../query/useCatalogQueries.ts'
+import { useControlNetEditQuery } from '../../query/useControlNetQueries.ts'
 import { clampInt, clampNumber } from '../../logic/clamp.js'
 import { formatText } from '../../logic/format.js'
 import {
@@ -62,6 +63,7 @@ import {
   detectCjk,
   effectivePresetForVariant,
   hintOf,
+  img2imgModeOf,
   inpaintOnlyOf,
   presetAvailableForProvider,
   presetNeedsEnglish,
@@ -331,14 +333,21 @@ export function useStudioForm({
   // 原生参考图能力（Phase C2）：能力位来自当前预设；切换目标取列表里第一个 supportsReference
   // 的预设（首期只有 FLUX.2 Klein 4B），没有候选时界面只给说明、不静默换模型。
   const referenceSupported = supportsReferenceOf(activePreset)
+  const img2imgMode = img2imgModeOf(activePreset)
   const controlSupported = supportsControlNetOf(activePreset)
   const controlModes = controlModesOf(activePreset)
   const controlDefaults = controlDefaultsOf(activePreset)
   const referenceSwitchPreset = nativeReferencePresetOf(presets)
   const referenceSwitchLabel = referenceSwitchPreset ? presetLabelOf(referenceSwitchPreset) : ''
-  const referenceMax = activePreset?.mediaType === 'video' && Number.isFinite(Number(activePreset?.video?.maxReferences))
+  const referenceMax = img2imgMode ? 1
+    : activePreset?.mediaType === 'video' && Number.isFinite(Number(activePreset?.video?.maxReferences))
     ? Number(activePreset.video.maxReferences)
     : provider === 'local-gpu' ? localGpuAssetOf(activePreset?.id, form.variantId)?.maxReferences || referenceMaxCount() : referenceMaxCount()
+  const controlReadinessQuery = useControlNetEditQuery(
+    activePreset?.id || '',
+    { variantId: form.variantId || '', width: form.width || 1024, height: form.height || 1024 },
+    provider === 'local-gpu' && img2imgMode && Boolean(form.control) && supportsControlNetOf(activePreset),
+  )
 
   const prevProviderRef = React.useRef(provider)
   const samplingContractsRef = React.useRef(null)
@@ -487,7 +496,10 @@ export function useStudioForm({
     const previousSize = [formRef.current.width, formRef.current.height]
     const sizedNext = sizePresetFor(next)
     const selectedBase = applyNegativePatch(formRef.current, presetSelectPatch(sizedNext, formRef.current, presets))
-    const updated = reconcileForm(selectedBase, next, { provider: targetProvider })
+    const reconciled = reconcileForm(selectedBase, next, { provider: targetProvider })
+    const updated = img2imgModeOf(next) && referenceListOf(reconciled.references).length > 0
+      ? { ...reconciled, hiresFix: null }
+      : reconciled
     if (ui && typeof ui.showToast === 'function'
       && (Number(updated.width) !== Number(previousSize[0]) || Number(updated.height) !== Number(previousSize[1]))) {
       ui.showToast(formatText(t('studio.toast.sizeAdjusted'), {
@@ -566,9 +578,34 @@ export function useStudioForm({
    * @returns {{ok: boolean, reason: 'added'|'duplicate'|'full'|'invalid', list: Array<object>, item: object|null}}
    */
   function addReference(value) {
-    const result = referenceAdd(formRef.current.references, value)
+    const current = formRef.current
+    const currentPreset = presets.find((item) => item.id === current.presetId) || null
+    const max = currentPreset?.mediaType === 'video' ? Number(currentPreset.video?.maxReferences) || referenceMaxCount()
+      : img2imgModeOf(currentPreset) ? 1
+        : provider === 'local-gpu' ? localGpuAssetOf(currentPreset?.id, current.variantId)?.maxReferences || referenceMaxCount()
+          : referenceMaxCount()
+    const result = referenceAdd(current.references, value, max)
     if (result.ok) {
-      useFormStore.getState().commitSession({ form: { ...formRef.current, references: result.list } })
+      useFormStore.getState().commitSession({ form: {
+        ...formRef.current,
+        references: result.list,
+        ...(img2imgModeOf(currentPreset) ? { hiresFix: null } : {}),
+      } })
+    }
+    return result
+  }
+
+  /** 替换整个参考槽为单张底图；预检失败时保留原槽位。 */
+  function setBaseReference(value) {
+    const current = formRef.current
+    const currentPreset = presets.find((item) => item.id === current.presetId) || null
+    const result = referenceAdd([], value, 1)
+    if (result.ok) {
+      useFormStore.getState().commitSession({ form: {
+        ...current,
+        references: result.list,
+        ...(img2imgModeOf(currentPreset) ? { hiresFix: null } : {}),
+      } })
     }
     return result
   }
@@ -580,6 +617,14 @@ export function useStudioForm({
     const nextList = referenceRemove(current, path)
     useFormStore.getState().commitSession({ form: { ...formRef.current, references: nextList } })
     return nextList
+  }
+
+  function keepFirstReference() {
+    const current = referenceListOf(formRef.current.references)
+    if (current.length <= 1) return false
+    useFormStore.getState().commitSession({ form: { ...formRef.current, references: current.slice(0, 1) } })
+    ui?.showToast?.(t('studio.reference.keptFirst'))
+    return true
   }
 
   /** 视频模式下对调首帧与尾帧顺序。 */
@@ -798,7 +843,11 @@ export function useStudioForm({
       const outcome = referenceAdd([], options.referenceEntry)
       referenceReason = outcome.reason
       if (outcome.ok) {
-        nextForm = { ...nextForm, references: outcome.list }
+        nextForm = {
+          ...nextForm,
+          references: outcome.list,
+          ...(img2imgModeOf(resolvedPreset) ? { hiresFix: null } : {}),
+        }
         referenceAdded = true
       }
     }
@@ -1118,6 +1167,7 @@ export function useStudioForm({
       },
       {
         defaultPreset,
+        preset: effectivePreset,
         overrides,
         negativeActive: negativePromptActive(effectivePreset, effectiveCfg),
         loraActive: supportsStyleLora(effectivePreset, options.provider || provider),
@@ -1134,7 +1184,11 @@ export function useStudioForm({
   }
 
   function applyRatio(id) {
-    const current = presets.find((item) => item.id === formRef.current.presetId) || null
+    const currentForm = formRef.current
+    const current = presets.find((item) => item.id === currentForm.presetId) || null
+    const referenceAttached = referenceListOf(currentForm.references).length > 0
+    const allowHiresFix = current?.supportsHiresFix === true
+      && !(img2imgModeOf(current) && referenceAttached)
     if (current && current.mediaType === 'video') {
       const ratios = Array.isArray(current.video?.ratios) ? current.video.ratios : []
       if (ratios.length > 0 && !ratios.includes(id)) return
@@ -1149,17 +1203,17 @@ export function useStudioForm({
       formRef.current.width,
       formRef.current.height,
       preset,
-      { availableOnly: true, allowHiresFix: preset?.supportsHiresFix === true },
+      { availableOnly: true, allowHiresFix },
     )
     const tierSize = preset
-      ? tierGenerationSize(id, tierId, preset, { allowHiresFix: preset.supportsHiresFix === true })
+      ? tierGenerationSize(id, tierId, preset, { allowHiresFix })
       : null
     const size = tierSize || ratioToSize(ratio)
     patchForm({
       ratio: '',
       width: size.width,
       height: size.height,
-      hiresFix: size.hiresFixRequired
+      hiresFix: !referenceAttached && size.hiresFixRequired
         ? normalizeHiresFix({ enabled: true, scale: 2, strength: 0.35, tiled: 'auto' })
         : null,
     })
@@ -1169,23 +1223,26 @@ export function useStudioForm({
   function applyResolutionTier(tierId) {
     const currentPreset = sizePresetFor(presets.find((item) => item.id === formRef.current.presetId) || null)
     if (!currentPreset || Array.isArray(currentPreset.sizeVariants)) return
+    const referenceAttached = referenceListOf(formRef.current.references).length > 0
+    const allowHiresFix = currentPreset.supportsHiresFix === true
+      && !(img2imgModeOf(currentPreset) && referenceAttached)
     const ratioId = ratioIdOf(formRef.current.width, formRef.current.height)
     const size = ratioId
       ? tierGenerationSize(ratioId, tierId, currentPreset, {
-          allowHiresFix: currentPreset.supportsHiresFix === true,
+          allowHiresFix,
         })
       : tierGenerationSizeForAspect(
           Number(formRef.current.width) / Number(formRef.current.height),
           tierId,
           currentPreset,
-          { allowHiresFix: currentPreset.supportsHiresFix === true },
+          { allowHiresFix },
         )
     if (!size || !size.available) return
     patchForm({
       ratio: '',
       width: size.width,
       height: size.height,
-      hiresFix: size.hiresFixRequired
+      hiresFix: !referenceAttached && size.hiresFixRequired
         ? normalizeHiresFix({ enabled: true, scale: 2, strength: 0.35, tiled: 'auto' })
         : null,
     })
@@ -1258,7 +1315,8 @@ export function useStudioForm({
     const currentPreset = sizePresetFor(presets.find((item) => item.id === formRef.current.presetId) || null)
     const current = formRef.current
     const input = partial && typeof partial === 'object' ? partial : {}
-    const supportsHiresFix = currentPreset?.supportsHiresFix === true
+    const hasImg2imgBase = img2imgModeOf(currentPreset) && referenceListOf(current.references).length > 0
+    const supportsHiresFix = currentPreset?.supportsHiresFix === true && !hasImg2imgBase
     const size = normalizeGenerationSize(
       Object.hasOwn(input, 'width') ? input.width : current.width,
       Object.hasOwn(input, 'height') ? input.height : current.height,
@@ -1266,7 +1324,7 @@ export function useStudioForm({
       { hiresFix: supportsHiresFix },
     )
     const nativeSize = normalizeGenerationSize(size.width, size.height, currentPreset || {})
-    const requiresHiresFix = supportsHiresFix
+    const requiresHiresFix = !hasImg2imgBase && supportsHiresFix
       && (nativeSize.width !== size.width || nativeSize.height !== size.height)
     patchForm({
       width: size.width,
@@ -1407,12 +1465,17 @@ export function useStudioForm({
     creationMode,
     // 原生参考图槽（Phase C2）：槽位本体在 form 上，读写动作与能力派生在这里。
     addReference,
+    setBaseReference,
     removeReference,
+    keepFirstReference,
     swapReferences,
     referenceSupported,
     referenceSwitchPreset,
     referenceSwitchLabel,
     referenceMax,
+    img2imgMode,
+    controlReadiness: controlReadinessQuery.data,
+    controlReadinessChecking: controlReadinessQuery.isFetching,
     // SDXL ControlNet Union 结构控制：单图槽、能力位与模式默认值。
     controlSupported,
     controlModes,

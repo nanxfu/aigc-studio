@@ -1,18 +1,17 @@
 /**
- * 左栏「参考图」小节（阶段十五 Phase C2，模型原生参考生图）。
+ * 左栏统一参考图 / 底图槽：原生多图参考与单图整图重绘共享表单状态。
  *
- * 位置：提示词之后、画面设置之前。整节只服务一件事——把 1~N 张已落盘作品挂成
- * 本次生成的 `references`（Host 协议见 SPEC §2.2「模型原生参考图」）。
+ * 位置：提示词之后、画面设置之前。原生参考模型可挂多张；整图重绘模型只挂一张，
+ * 提交时按能力序列化为 references 或 reference。
  *
  * 布局：一行 96px 方格。已挂的缩略图与两个入口（选择图片 / 从作品选择）同尺寸、同圆角，
  * 所以「挂了几张、还能加、从哪加」在一条线上就说完；满额后入口收起、只留图与一句满额说明
  * （SPEC §5.21 §3）。缩略图右上角是移除按钮，视觉 22px、热区 44px。
  *
  * 交互边界（SPEC §5.21）：
- *  - 当前预设不支持原生参考且槽位为空：支持整图重绘时展示单行舞台入口，否则隐藏；
- *  - 整节自身是 drop target：拖入 PNG / JPEG → 交给组合层走 `/import` 落盘后入槽；
- *  - 当前预设不支持但槽位非空：明确提示 + 两个动作（切到支持参考的模型 / 改用整图重绘），
- *    点生成由组合层前置拦下，不静默丢图。
+ *  - 当前预设支持原生参考时使用多图槽；支持整图重绘时使用单图底图槽；
+ *  - 整节自身是 drop target：拖入图片 → 交给组合层走 `/import` 落盘后入槽；
+ *  - 当前预设不支持但槽位非空：明确提示并由组合层拦截生成，不静默丢图。
  *
  * 组件只负责渲染与拖放 / 选择事件，槽位状态与能力判定都在 useStudioForm / logic/reference.js。
  */
@@ -23,6 +22,7 @@ import { Tooltip } from '../../components/Tooltip.jsx'
 import { formatText } from '../../logic/format.js'
 import { IMPORT_ACCEPT } from '../../logic/import.js'
 import { referenceListOf, referenceMaxCount } from '../../logic/reference.js'
+import { LIMITS } from '../../../shared/contract.js'
 import {
   filesOf,
   hasFilePayload,
@@ -32,7 +32,6 @@ import {
 import { Icon } from '../icons.jsx'
 import { WorkPickerModal } from '../WorkPickerModal.tsx'
 import { Fieldset } from './Fieldset.jsx'
-import { Img2imgEntry } from './Img2imgEntry.tsx'
 import { registerReferenceSlot } from '../studioDomRefs.js'
 
 /** 与契约 `IMPORT.mimeTypes` 对应的 accept 串（真正的格式校验在逻辑层）。 */
@@ -46,6 +45,7 @@ export function ReferenceSection(props) {
     referenceSwitchLabel,
     referenceMax,
     mode = 'image',
+    provider = '',
     works,
     favorites,
     collections,
@@ -57,9 +57,9 @@ export function ReferenceSection(props) {
     onEndWorkDrag,
     actions,
     changed = false,
-    img2imgAvailable = false,
-    img2imgBusy = false,
-    presetId,
+    img2imgMode = false,
+    strength = LIMITS.strength.default,
+    onStrengthChange,
   } = props
   const items = referenceListOf(references)
   const [picking, setPicking] = React.useState(false)
@@ -70,33 +70,16 @@ export function ReferenceSection(props) {
   // 拖拽进出是按子元素逐层触发的，用深度计数避免内部的 dragleave 提前关掉高亮。
   const dragDepthRef = React.useRef(0)
 
-  // 上限来自契约；父组件没传时（预览 / 旧装配）回落到同一份 `referenceLimits()`。
-  const max = Number(referenceMax) > 0 ? Number(referenceMax) : referenceMaxCount()
+  const isVideoMode = mode === 'video'
+  const singleBase = img2imgMode && !isVideoMode
+  const max = singleBase ? 1 : Number(referenceMax) > 0 ? Number(referenceMax) : referenceMaxCount()
   const flyingPath = actions && actions.referenceFly ? actions.referenceFly.path : ''
   const canAdd = items.length < max
   const remaining = Math.max(0, max - items.length)
   const addedPaths = new Set(items.map((item) => item.path))
-  const isVideoMode = mode === 'video'
+  const titleKey = isVideoMode ? 'studio.video.framesTitle' : singleBase ? 'studio.reference.baseTitle' : 'studio.reference.title'
 
-  // 有旧参考槽时仍保留原生参考界面与降级引导；空槽才替换为单行舞台入口。
-  if (!referenceSupported && items.length === 0) {
-    return img2imgAvailable && !isVideoMode ? (
-      <Img2imgEntry
-        key={presetId}
-        t={t}
-        works={works}
-        favorites={favorites}
-        collections={collections}
-        hasMore={hasMore}
-        loadingMore={loadingMore}
-        onLoadMore={onLoadMore}
-        busy={img2imgBusy || busy}
-        draggingWork={draggingWork}
-        onEndWorkDrag={onEndWorkDrag}
-        actions={actions}
-      />
-    ) : null
-  }
+  if (!referenceSupported && !singleBase && items.length === 0) return null
 
   function openPicker() {
     // 满额时不再给文件框：界面上「添加」入口已被满额提示替代，这里只做防御。
@@ -203,7 +186,7 @@ export function ReferenceSection(props) {
       onDrop={onDrop}
     >
       <Fieldset
-        title={t(isVideoMode ? 'studio.video.framesTitle' : 'studio.reference.title')}
+        title={t(titleKey)}
         hint={t('studio.reference.optional')}
         changed={changed}
         action={(
@@ -233,7 +216,7 @@ export function ReferenceSection(props) {
         <div
           className={items.length === 0 ? 'ofs-ref-strip is-empty' : 'ofs-ref-strip'}
           role="group"
-          aria-label={t(isVideoMode ? 'studio.video.framesTitle' : 'studio.reference.title')}
+          aria-label={t(titleKey)}
         >
           {items.map((item, index) => (
             <div
@@ -246,7 +229,7 @@ export function ReferenceSection(props) {
               <img
                 className="ofs-ref-thumb"
                 src={item.url}
-                alt={item.name || t(isVideoMode ? 'studio.video.framesTitle' : 'studio.reference.title')}
+                alt={item.name || t(titleKey)}
                 title={item.name || item.path}
                 loading="lazy"
                 draggable={false}
@@ -298,13 +281,43 @@ export function ReferenceSection(props) {
           ) : null}
         </div>
 
+        {singleBase && items.length > 0 ? (
+          <>
+            <label className="ofs-reference-strength">
+              <span>{t('studio.reference.strength')}</span>
+              <input
+                type="range"
+                min={LIMITS.strength.min}
+                max={LIMITS.strength.max}
+                step={LIMITS.strength.step}
+                value={strength}
+                aria-label={t('studio.reference.strength')}
+                disabled={busy}
+                onChange={(event) => onStrengthChange?.(Number(event.target.value))}
+              />
+              <b>{Number(strength).toFixed(2)}</b>
+            </label>
+            {provider !== 'cloud-api' ? (
+              <p className="ofs-hint is-left ofs-reference-size-note">
+                {provider === 'local-gpu'
+                  ? t('studio.reference.localSizeHint')
+                  : t('studio.reference.cloudSizeHint')}
+              </p>
+            ) : null}
+          </>
+        ) : null}
+
+        {singleBase && items.length > 0 && provider === 'cloud-api' ? (
+          <p className="ofs-hint is-left" role="status">{t('studio.reference.img2imgProviderUnsupported')}</p>
+        ) : null}
+
         {/* 视频首尾帧说明已收进标题 Tooltip，仅在已放首帧且支持尾帧时提示可继续补尾帧。 */}
         {isVideoMode && items.length === 1 && max >= 2 ? (
           <p className="ofs-hint is-left">{t('studio.video.framesOneHint')}</p>
         ) : null}
 
         {/* 满额：入口收起，用一句话说明为什么加不了（SPEC §5.21 §3）。单首帧视频已在上方说明，不重复提示。 */}
-        {canAdd || (isVideoMode && max < 2) ? null : (
+        {canAdd || singleBase || (isVideoMode && max < 2) ? null : (
           <p className="ofs-hint is-left ofs-ref-full">{formatText(t('studio.reference.full'), { max })}</p>
         )}
 
@@ -336,9 +349,9 @@ export function ReferenceSection(props) {
           }}
         />
 
-        {/* 支持参考的模型不再常驻解释「弱条件」：槽位本身就是说明，多一段灰字只是噪音。
-            能力不匹配时才给降级引导（SPEC §5.21 §5）。 */}
-        {referenceSupported ? null : (
+        {/* 支持参考的模型不再常驻解释「弱条件」：槽位本身就是说明。
+            能力不匹配时给出提示与可用的模型切换动作。 */}
+        {referenceSupported || singleBase ? null : (
           <div className="ofs-ref-warn" role="status">
             <p className="ofs-ref-warn-title">{t('studio.reference.unsupported')}</p>
             <p className="ofs-hint is-left">{t('studio.reference.unsupportedHint')}</p>
@@ -348,14 +361,18 @@ export function ReferenceSection(props) {
                   {formatText(t('studio.reference.switchPreset'), { preset: referenceSwitchLabel })}
                 </button>
               ) : null}
-              {actions && typeof actions.referenceToImg2img === 'function' ? (
-                <button type="button" className="ofs-ref-fallback" onClick={() => actions.referenceToImg2img()}>
-                  {t('studio.reference.useImg2img')}
-                </button>
-              ) : null}
             </div>
           </div>
         )}
+
+        {singleBase && items.length > 1 ? (
+          <div className="ofs-ref-warn" role="status">
+            <p className="ofs-hint is-left">{t('studio.reference.singleBaseOnly')}</p>
+            <button type="button" className="ofs-ref-fallback" onClick={() => actions?.keepFirstReference?.()}>
+              {t('studio.reference.keepFirst')}
+            </button>
+          </div>
+        ) : null}
 
         {busy ? (
           <p className="ofs-hint is-left ofs-ref-busy" role="status">
@@ -369,7 +386,7 @@ export function ReferenceSection(props) {
           className="ofs-ref-input"
           type="file"
           accept={ACCEPT}
-          multiple
+          multiple={!singleBase}
           tabIndex={-1}
           aria-hidden="true"
           hidden

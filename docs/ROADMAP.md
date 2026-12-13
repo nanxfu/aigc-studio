@@ -71,9 +71,20 @@
 | **工程治理** | **全仓代码审计与架构整改** | **P0 安全/逻辑/数据丢失缺陷止血 + ONNX/WebGPU 显存与并发治理 + 模型体系 ADR-1~5（Core-Extension 投影 / LoRA `hotswap` / 显存预算 / 双端契约校验）+ 四大巨型文件拆分（[`CODE_AUDIT_AND_REFACTOR_PLAN.md`](archive/completed-plans/CODE_AUDIT_AND_REFACTOR_PLAN.md)）** | ✅ Phase 0–2 代码与离线验收已完成（2026-12-04）；剩余实机项见 [`REAL_GPU_ACCEPTANCE.md`](REAL_GPU_ACCEPTANCE.md) |
 | **云端冷启动** | **云端 GPU 依赖与编译阶段优化** | **Kaggle/Colab 按需增量安装 + 消除 `verify_dependencies()` 重复冷导入 + 优先 `uv`；容器工坊依赖固化 + Hunyuan 多阶段瘦身 + 持久化 `TRITON_CACHE_DIR` + 启动分项耗时埋点（[`CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md`](plans/CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md)）** | 📋 规划已定稿（2026-12-04）；待分阶段实施与真机 A/B 验收 |
 | **高分辨率生图** | **尺寸放开、画幅/档位解耦与显存突破** | **全局绝对边界与全模型 `sizeRange`；8 种画幅 × `1K/1.5K/2K` 档位解耦；动态 VAE Tiling/Slicing / `--clip-on-cpu` / FP8 Layerwise Casting + Group Offload；两阶段 Hires Fix & Tiled Diffusion（[`HIGH_RESOLUTION_GENERATION_PLAN.md`](plans/HIGH_RESOLUTION_GENERATION_PLAN.md)）** | 🚧 Phase 1–4 主体与 SDXL 2K 真机验收已完成（2026-12-05）；待 FLUX/Qwen/Krea/MOSS 2K 压测解锁与进阶内存/显存优化实测 |
+| **图片生成输入与舞台工具分域** | **左栏统一参考图 / 底图槽与单图重绘** | 原生多图参考与 SDXL 单图底图共用 `useFormStore.references`；单图附重绘强度、姿势 / ControlNet 和标准生成参数；舞台仅保留 `inpaint`、`outpaint`、`upscale`（[`SPEC.md §5.35`](SPEC.md#535-第二十七批交互收口左栏整图重绘与舞台画布工具分域2026-12-13)） | ✅ 客户端实现、离线测试与中英/明暗/桌面/窄屏 Chromium 检查完成（2026-12-13） |
 | **性能看板** | **性能埋点、本地账本与设置页数据看板** | **本地 `runs.jsonl` 账本 + Cloudflare D1 匿名性能埋点（后端唤醒/冷启拆解/分段耗时/显存峰值）；设置抽屉「性能与统计」纯 SVG 看板 + 宽屏明细弹层与导出；D1 Console 聚合 SQL（[`PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md`](archive/completed-plans/PERFORMANCE_TELEMETRY_AND_DASHBOARD_PLAN.md)）** | ✅ Phase 1–3、看板打磨与本机 GPU 归因修复已完成（2026-12-05） |
 | **M4** | AI 视频、游戏/UI 基础设施与云端 3D 资产闭环 | 硅基流动/量化自建视频 + 轻量确定性游戏/UI 资产管线 + 云端 GPU `.glb` & Three.js 闭环（[`M4_VIDEO_AND_GAME_ASSET_PLAN.md`](plans/M4_VIDEO_AND_GAME_ASSET_PLAN.md)、[`M4_4_CLOUD_3D_PLAN.md`](plans/M4_4_CLOUD_3D_PLAN.md)） | 🚧 M4.1–M4.2f（含 Ubisoft CHORD / 深度空间 / 双轨打光 / 三层混合算力）已完成；M4.3（按 H3 单卡实测收敛为三阶段）待实施；M4.4a-1～a-4 与 b-0/b-1 已完成（2026-12-02）：3090/T4 三次几何、真实工坊 UI 点击及 RTX 4090 PBR 均通过；同节点 2D→PBR→2D 显存切换于 2026-12-03 通过；TRELLIS.2 b-2 的 RTX 3090 五次 512/2K PBR/返回 2D/预览也通过；TRELLIS.2 瘦身镜像已验收（3.787 GB）；保留实验版，Hunyuan 瘦身迁移/装配提速/拓扑后处理与正式 Tag/默认分支推送待续 |
 | **GTM** | **中文官网、宣传物料与 SEO / GEO** | **暗房光桌独立 Astro 静态官网 + 真机实测对比 + 滚动粘性叙事 + 长尾指南页与 Cloudflare Pages 部署（[`WEBSITE_SEO_GEO_PLAN.md`](archive/completed-plans/WEBSITE_SEO_GEO_PLAN.md)）** | 🚧 官网加固、真机工坊对照、5 篇 SEO/GEO 指南、OG 图、统计埋点、README 大修与 Cloudflare Pages 上线已完成（`0.18.2` 收口）；待按需刷新最新截图/短片 |
+
+## 近期收口：左栏整图重绘与舞台工具分域（2026-12-13，已完成）
+
+详见当前交互规格 [`SPEC.md §5.35`](SPEC.md#535-第二十七批交互收口左栏整图重绘与舞台画布工具分域2026-12-13)。
+
+- 原生参考与 SDXL 单图底图共用左栏 `references` 状态；单图强度进入表单快照、草稿及重置，生成请求按模型能力输出 `references` 或 `reference: { path, strength }`。
+- 参考图片导入继续使用 Query mutation 和 `/api/import`；底图使用 24 MiB 上限，原生多图保持每张 4 MiB，并在多张切换到单图模型时保留数据、明确要求用户选择如何处理。
+- 单图底图可和姿势 / ControlNet 共存；云端 Worker 与本机必须通过当前组合能力协商，本机还要满足权重和可运行内存预检。任何参考槽内容都与 Hires Fix 互斥。
+- 舞台「整图重绘」把当前作品回填左栏并聚焦提示词；舞台工具收敛为局部重绘、扩图和一键放大。移除舞台整图重绘编辑器及独立结构控制行，Inpaint 的完整高级参数保留。
+- 验证：`check:fast`、`typecheck`、`test:client`（46 文件 / 289 项）、`build:web` 通过；Chromium 检查中英文、明暗主题、桌面与窄屏布局。最终 `npm run check` 唯一失败为既有的 `test/inspirations.mjs` MiniMax H3 provider 可选性断言；`test/server-host.mjs` 单独复跑 6/6 通过。
 
 ## 近期推进：性能埋点、本地账本与设置页数据看板（2026-12-05，已完成）
 
@@ -369,7 +380,7 @@
 > **增量交付（2026-11-28）**：本机 LoRA 文件/HF 双来源、兼容底座校验、舞台重绘快照继承、Klein 4B 极速与 Base 各 Q4_0/Q8_0 共四档已接通；VAE/Qwen3 共享路径与 SHA-256，`presetId + variantId` 贯通配置/setup/生成/bridge。核显资源估算只提示，质量任务预算至少 60 分钟；本机新增完整模型画质未验收。
 > **专项方案（非 N 卡 / AMD 核显 Vulkan 路线，2026-11-23）**：[`LOCAL_GPU_VULKAN_PLAN.md`](plans/LOCAL_GPU_VULKAN_PLAN.md)
 > **实施记录（2026-11-25）**：AMD Radeon 880M（RDNA 3.5 / Vulkan 1.4）真机闭环完成。
-> **实施记录（2026-11-27，图生图 / 局部重绘）**：协议桥把 `init_image` / `mask_image` / `strength` 映射进 `/sdcpp/v1/img_gen`；`realvisxl-lightning` 打开 `supportsImg2Img` / `supportsInpaint`；蒙版按 1 通道灰度 PNG、最近邻缩放到与底图同宽高（sd.cpp 要求严格同尺寸，客户端涂抹画布长边上限 1024）；原生参考图、绿画布扩图与远端超分在入队及桥入口拒绝并给出可执行提示。真机：512² 图生图 13.66s / 局部重绘 14.49s，768² 26.83s / 30.18s，Host 全链路 512² 14.63s / 16.29s，未涂抹区平均像素差约 2.2（VAE 重解码级差异）。
+> **实施记录（2026-11-27，图生图 / 局部重绘，历史实现）**：协议桥把 `init_image` / `mask_image` / `strength` 映射进 `/sdcpp/v1/img_gen`；`realvisxl-lightning` 打开 `supportsImg2Img` / `supportsInpaint`；蒙版按 1 通道灰度 PNG、最近邻缩放到与底图同宽高（sd.cpp 要求严格同尺寸，客户端涂抹画布长边上限 1024）。当时的舞台 img2img 入口和本机参考能力限制已由左栏统一参考图 / 底图槽取代，当前交互见 [`SPEC.md §5.35`](SPEC.md#535-第二十七批交互收口左栏整图重绘与舞台画布工具分域2026-12-13)。真机：512² 图生图 13.66s / 局部重绘 14.49s，768² 26.83s / 30.18s，Host 全链路 512² 14.63s / 16.29s。
 > **实施记录（2026-11-29，Klein 原生参考图）**：锁定版 sd.cpp Klein 配方启用 `ref_images`；Host 将公共 `referenceImages` 有序映射到该字段，并按模型限制能力，保留张数 / 文件 / 尺寸 / 总请求体校验。桥和队列离线覆盖通过；当前机器没有 Klein 完整权重，Vulkan 真机编辑与画质验收待补。绿画布扩图及远端超分仍在本机前置拒绝。
 
 - [x] **只读硬件探测与算力画像（前置落地）**：[`server/hardware-probe.js`](../server/hardware-probe.js) + [`shared/gpu-benchmark.js`](../shared/gpu-benchmark.js) 已实现 `nvidia-smi` / `vulkaninfo` / OS 显卡 / 磁盘余量四层离线探测，并在「设置 → 本机模型」及官网 `/hardware` 落地天梯评测。
@@ -377,7 +388,7 @@
 - [x] **进程托管与资源平缓**：新增 `server/local-gpu/runtime.js`，spawn `sd-server.exe` 只绑定 `127.0.0.1` 随机端口；`BelowNormal` 优先级、`--params-backend disk`、`--vae-tiling`、`-t 8`、300 秒权重 TTL；异常退出最多重启 2 次；断开 / 应用重启按 `local-gpu-runtime.json` 回收进程树。
 - [x] **Windows 一键准备**：Electron `beforePack` 预取锁定版本 Vulkan 引擎；首次使用先确认，再检查显卡与磁盘、断点下载并校验权重、支持取消与重启恢复，完成后配置本机 GPU 后端。
 - [x] **协议桥与 Host 接线**：`server/local-gpu/bridge.js` 把 Host 的 `taskPayload` 翻译为 `/sdcpp/v1/img_gen`，再把任务状态映射回 `/job` 的 `running / done / failed`；Bearer Token 只在本进程内。`server/providers/local-gpu.js` 由占位改为真实 provider，`SessionManager` / `JobQueue` / 落盘 / 错误文案全部复用。模型卡新增 [`realvisxl-lightning`](../models/realvisxl-lightning.json)（仅 `local-gpu`）。
-- [x] **图生图与局部重绘（2026-11-27）**：桥把 `reference.image_b64` → `init_image`、`reference.mask_b64` → `mask_image`，`strength` 按契约钳制（普通垫图 ≤ `0.9`、带蒙版到 `1.0`，`null`/空值回落默认值）；新增 [`server/local-gpu/mask.js`](../server/local-gpu/mask.js) 读取底图 PNG / JPEG 宽高（含 `0xFF` 填充字节兼容），把蒙版最近邻缩放到同尺寸并归一为 1 通道灰度 PNG；`realvisxl-lightning` 打开 `supportsImg2Img` / `supportsInpaint`，舞台「整图重绘 / 局部重绘」与版本树（`meta.inpaint` / `strength`）直接复用既有链路；原生参考图、绿画布扩图与远端超分在入队及桥入口以 `capability_missing` 拒绝，不拉起本机引擎。
+- [x] **图生图与局部重绘（2026-11-27，历史入口）**：桥把 `reference.image_b64` → `init_image`、`reference.mask_b64` → `mask_image`，`strength` 按契约钳制（普通垫图 ≤ `0.9`、带蒙版到 `1.0`，`null`/空值回落默认值）；新增 [`server/local-gpu/mask.js`](../server/local-gpu/mask.js) 读取底图 PNG / JPEG 宽高（含 `0xFF` 填充字节兼容），把蒙版最近邻缩放到同尺寸并归一为 1 通道灰度 PNG；`realvisxl-lightning` 打开 `supportsImg2Img` / `supportsInpaint`。当时舞台整图重绘入口和本机能力限制已由左栏统一参考图 / 底图槽取代；当前 UI 与请求规则见 [`SPEC.md §5.35`](SPEC.md#535-第二十七批交互收口左栏整图重绘与舞台画布工具分域2026-12-13)。局部涂抹仍在舞台复用既有链路及版本树（`meta.inpaint` / `strength`）；原生参考、绿画布扩图与远端超分仍按各算力能力门控。
 - [x] **Windows 一键准备（2026-11-25）**：Electron `beforePack` 锁定 Vulkan 引擎版本并解压到安装资源；首次设置确认后先预检真实 Vulkan 设备与系统盘/模型盘空间，再执行引擎/权重下载、SHA-256 校验、断点续传、取消及重启状态恢复，成功后配置后端并启动本机 GPU 会话。
 - [x] **验收（AMD Radeon 880M）**：`sd-cli` 512² **10.48s**、1024² **48.45s**（采样 26.3s + VAE 19.6s，峰值工作集 2.94 GB）；`sd-server` 冷 52.88s / 热 43.76s（1024²）；Host 全链路 512² **23.14s** / 1024² **62.47s**、会话 2.99s 就绪；60 秒级任务期间 `/health` 未误判；断开后 `sd-server` 确定退出。`test/local-gpu-runtime.mjs` 离线全绿，`test/local-gpu-live.mjs` / `test/local-gpu-host.mjs` 真机通过。
 - [x] **图像编辑真机验收（2026-11-27）**：512² 图生图 **13.66s** / 局部重绘 **14.49s**，768² **26.83s** / **30.18s**，1024² 局部重绘 73.86s；底图与请求画幅不一致时引擎按请求画幅缩放（512² 底图 + 640×512 请求通过）；蒙版白 = 重绘、黑 = 保留，未涂抹区平均差约 2.2；`test/local-gpu-live.mjs` 增加半尺寸蒙版用例，`test/local-gpu-host.mjs` 覆盖 Host 全链路 `meta.inpaint` / `strength` 落盘。

@@ -23,6 +23,7 @@
  * 未提交修改，因此参考图路径指纹纳入表单快照；新建创作与还原原图会清空槽位。
  */
 
+import { LIMITS } from '../../shared/contract.js'
 import { negativePromptActive } from '../../shared/models-guide.js'
 
 import { hintOf } from './preset.js'
@@ -106,6 +107,7 @@ export function formSnapshotOf(form) {
     : ''
   // 原生参考图槽（Phase C2）：挂载 / 移除都算未提交修改，只比较有序路径指纹。
   snapshot.references = referenceFingerprintOf(input.references)
+  snapshot.strength = Number.isFinite(Number(input.strength)) ? Number(input.strength) : LIMITS.strength.default
   snapshot.control = controlFingerprintOf(input.control)
   snapshot.hiresFix = normalizeHiresFix(input.hiresFix)
   snapshot.styleLora = input.styleLora && typeof input.styleLora === 'object'
@@ -239,6 +241,7 @@ export function newCreationPatch(form, preset) {
     prompt: '',
     seed: '',
     references: [],
+    strength: LIMITS.strength.default,
     control: null,
     hiresFix: null,
     ...(hasVideoLoras(input.videoLoras) ? { videoLoras: emptyVideoLoras() } : {}),
@@ -336,7 +339,7 @@ export function formSectionChangesOf(form, baseline) {
   const current = JSON.parse(creativeSnapshotOf(form))
   return {
     prompt: textOf(current.prompt) !== textOf(base.prompt),
-    references: textOf(current.references) !== textOf(base.references),
+    references: textOf(current.references) !== textOf(base.references) || current.strength !== base.strength,
     frame:
       current.width !== base.width
       || current.height !== base.height

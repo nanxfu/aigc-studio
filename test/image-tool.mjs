@@ -2,12 +2,11 @@
  * 舞台图片工具核心层的离线测试（不联网、不需要 React / DOM）。
  *
  * 覆盖 `src/logic/imageTool.js` 的冻结接口（INTERFACES.md §4.1 / §4.3）：
- *   - 工具注册表与描述符字段（舞台动作坞四个工具全部 ready，Hires Fix 只属于左栏）；
- *   - 自动选模 / 兜底（inpaint 沿用当前模型优先、outpaint 优先专用 9 通道权重、
- *     img2img 跳过 inpaintOnly、upscale 不选模）；
+ *   - 工具注册表与描述符字段（舞台动作坞三个工具全部 ready，Hires Fix 只属于左栏）；
+ *   - 自动选模 / 兜底（inpaint 沿用当前模型优先、outpaint 优先现代扩图引擎、upscale 不选模）；
  *   - 强度默认档与上限（canvas + 蒙版放宽到 inpaintMax、outpaint 默认 1.0）；
  *   - 提示词回退（空输入 → 目标作品原提示词）与前置拦截（含 upscale 源图超限）；
- *   - 三类请求体：POST /generate 的 inpaint / img2img / upscale / outpaint 形状；
+ *   - 三类请求体：POST /generate 的 inpaint / upscale / outpaint 形状；
  *   - 扩图画布归一（base64 / 体积 / 8 对齐 / 画布边界 / 覆盖率）；
  *   - 作品键归一（条目 / 图片 / 字符串）。
  *
@@ -80,14 +79,14 @@ async function main() {
 
   await check('工具注册表：形态 / 分组 / 描述符字段完整且冻结', () => {
     assert.ok(Object.isFrozen(IMAGE_TOOL_FORMS))
-    assert.deepEqual([...IMAGE_TOOL_FORMS], ['instant', 'inline', 'canvas'])
+    assert.deepEqual([...IMAGE_TOOL_FORMS], ['instant', 'canvas'])
     assert.ok(Object.isFrozen(IMAGE_TOOL_GROUPS))
     assert.deepEqual([...IMAGE_TOOL_GROUPS], ['process', 'reuse'])
     assert.ok(Object.isFrozen(IMAGE_TOOLS))
-    assert.equal(IMAGE_TOOLS.length, 4)
+    assert.equal(IMAGE_TOOLS.length, 3)
 
     const ids = IMAGE_TOOLS.map((tool) => tool.id)
-    assert.deepEqual(ids, ['inpaint', 'img2img', 'upscale', 'outpaint'])
+    assert.deepEqual(ids, ['inpaint', 'upscale', 'outpaint'])
     for (const tool of IMAGE_TOOLS) {
       assert.ok(Object.isFrozen(tool), `${tool.id} 描述符应冻结`)
       assert.ok(IMAGE_TOOL_FORMS.includes(tool.form), `${tool.id} 的 form 未登记`)
@@ -104,12 +103,12 @@ async function main() {
         assert.equal(tool.plannedKey, 'studio.imageTool.planned')
       }
     }
-    assert.deepEqual(IMAGE_TOOLS.filter((tool) => tool.ready).map((tool) => tool.id), ['inpaint', 'img2img', 'upscale', 'outpaint'])
+    assert.deepEqual(IMAGE_TOOLS.filter((tool) => tool.ready).map((tool) => tool.id), ['inpaint', 'upscale', 'outpaint'])
     assert.equal(imageToolOf('inpaint').form, 'canvas')
-    assert.equal(imageToolOf('img2img').form, 'inline')
     assert.equal(imageToolOf('upscale').form, 'instant')
     assert.equal(imageToolOf('outpaint').form, 'canvas')
     assert.equal(imageToolOf('upscale').capability, null)
+    assert.equal(imageToolOf('img2img'), null)
     // 舞台动作坞只保留一键「高清放大」：Hires Fix 不注册为舞台工具，
     // 只通过左栏清晰度档位（`2K · 精修`）与 `hiresFix` 协议下发。
     assert.equal(imageToolOf('hires-fix'), null)
@@ -164,16 +163,8 @@ async function main() {
     assert.equal(toolPresetOf([], '', 'inpaint').preset, null)
   })
 
-  await check('toolPresetOf：img2img 沿用支持垫图的当前模型 / 跳过 inpaintOnly', () => {
-    const reuse = toolPresetOf([lightning, flux2], 'sdxl-lightning', 'img2img')
-    assert.equal(reuse.preset.id, 'sdxl-lightning')
-    assert.equal(reuse.switched, false)
-    assert.equal(reuse.fallback, false)
-    // 当前是专用局部重绘权重：不能拿它做纯整图重绘，退回通用垫图模型。
-    const fromInpaint = toolPresetOf([inpaintPreset, lightning], 'sdxl-inpaint', 'img2img')
-    assert.equal(fromInpaint.preset.id, 'sdxl-lightning')
-    assert.equal(fromInpaint.switched, true)
-    assert.equal(fromInpaint.fallback, true)
+  await check('toolPresetOf：整图重绘不再作为舞台工具选模', () => {
+    assert.equal(toolPresetOf([lightning, flux2], 'sdxl-lightning', 'img2img').preset, null)
     // 高清放大是无参工具，不参与自动选模；未知工具同样返回空。
     assert.equal(toolPresetOf([lightning], 'sdxl-lightning', 'upscale').preset, null)
     assert.equal(toolPresetOf([lightning], 'sdxl-lightning', 'nope').preset, null)
@@ -240,12 +231,11 @@ async function main() {
     assert.deepEqual(Object.keys(body.reference).sort(), ['image', 'outpaintContent', 'sourcePath'])
   })
 
-  await check('toolStrengthDefaultOf：inpaint 0.8 / 专用权重 0.9 / outpaint 1.0 / img2img 契约默认', () => {
+  await check('toolStrengthDefaultOf：inpaint 0.8 / 专用权重 0.9 / outpaint 1.0', () => {
     assert.equal(toolStrengthDefaultOf('inpaint', lightning), 0.8)
     assert.equal(toolStrengthDefaultOf('inpaint', inpaintPreset), 0.9)
     assert.equal(toolStrengthDefaultOf('outpaint', lightning), OUTPAINT.strength)
     assert.equal(toolStrengthDefaultOf('outpaint', inpaintPreset), OUTPAINT.strength)
-    assert.equal(toolStrengthDefaultOf('img2img', zimage), LIMITS.strength.default)
     assert.equal(toolStrengthDefaultOf('upscale', lightning), LIMITS.strength.default)
     assert.equal(toolStrengthDefaultOf('nope', null), LIMITS.strength.default)
   })
@@ -253,7 +243,6 @@ async function main() {
   await check('toolStrengthMaxOf：canvas + 蒙版才放宽到 inpaintMax', () => {
     assert.equal(toolStrengthMaxOf('inpaint', true), LIMITS.strength.inpaintMax)
     assert.equal(toolStrengthMaxOf('inpaint', false), LIMITS.strength.max)
-    assert.equal(toolStrengthMaxOf('img2img', true), LIMITS.strength.max)
     assert.equal(toolStrengthMaxOf('nope', true), LIMITS.strength.max)
     assert.ok(toolStrengthMaxOf('inpaint', true) >= toolStrengthMaxOf('inpaint', false))
   })
@@ -316,21 +305,6 @@ async function main() {
     assert.equal(body.width, lightning.size)
     assert.equal(body.height, lightning.size)
     assert.equal(body.negativePrompt, String(lightning.negativeHint || '').trim(), '负向词可用时才带模型推荐词')
-  })
-
-  await check('buildImageToolBody：img2img 不提交蒙版，强度按通用上限钳制', () => {
-    const body = buildImageToolBody({
-      tool: 'img2img',
-      targetPath: 'imagen-output/job-1/07.png',
-      targetPrompt: '一只荷花',
-      preset: zimage,
-      prompt: '',
-      strength: 0.95,
-      mask: { data: MASK_DATA, coverage: 0.2 },
-      negativeActive: false,
-    })
-    assert.equal(body.reference.mask, undefined)
-    assert.equal(body.reference.strength, LIMITS.strength.max, 'img2img 的上限是通用 max')
   })
 
   await check('buildImageToolBody：画布工具带蒙版时上限放宽到 inpaintMax', () => {
@@ -627,8 +601,8 @@ async function main() {
     assert.equal(imageToolBlockedKeyOf({ ...base }), 'studio.mask.onlyHint')
     assert.equal(imageToolBlockedKeyOf({ ...base, mask: null }), 'studio.mask.onlyHint')
     assert.equal(imageToolBlockedKeyOf({ ...base, mask: { data: MASK_DATA, coverage: 0.2 } }), '')
-    // 整图重绘不需要蒙版，即使当前是专用权重也会在选模阶段被换掉。
-    assert.equal(imageToolBlockedKeyOf({ ...base, tool: 'img2img' }), '')
+    // 整图垫图重绘由左栏表单生成能力负责，不属于舞台画布工具。
+    assert.equal(imageToolBlockedKeyOf({ ...base, tool: 'img2img' }), 'studio.imageTool.blockedTarget')
   })
 
   await check('imageToolBlockedKeyOf：upscale 长边超限拦下，宽高未知时放行', () => {

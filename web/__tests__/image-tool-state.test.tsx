@@ -72,11 +72,11 @@ function setup(initialWorkDrafts?: Record<string, unknown>) {
 describe('image tool draft isolation', () => {
   beforeEach(() => api.submit.mockReset())
 
-  it('inherits work negative prompt and LoRA, with clean defaults for count and seed', () => {
+  it('inherits work negative prompt and LoRA in the inpaint editor, with clean defaults for count and seed', () => {
     const { result, currentForm, originalForm } = setup()
     act(() => {
       result.current.openTool(
-        'img2img',
+        'inpaint',
         entry(undefined, { negativePrompt: 'bad hands', lora, steps: 30, cfg: 6 }),
       )
     })
@@ -102,7 +102,7 @@ describe('image tool draft isolation', () => {
   it('clamps sampling on model switches, preserves handwritten negatives and follows defaults after reset', () => {
     const { result } = setup()
     act(() => {
-      result.current.openTool('img2img', entry())
+      result.current.openTool('inpaint', entry())
     })
     expect(result.current.negativePrompt).toBe('blurry')
     act(() => {
@@ -132,7 +132,7 @@ describe('image tool draft isolation', () => {
   it('persists parameter-only edits in the work LRU and restores them across work switches and sessions', () => {
     const first = setup()
     act(() => {
-      first.result.current.openTool('img2img', entry())
+      first.result.current.openTool('inpaint', entry())
     })
     act(() => {
       first.result.current.setCount(4)
@@ -151,10 +151,10 @@ describe('image tool draft isolation', () => {
       styleLora: lora,
     })
     act(() => {
-      first.result.current.openTool('img2img', entry('outputs/other.png'))
+      first.result.current.openTool('inpaint', entry('outputs/other.png'))
     })
     act(() => {
-      first.result.current.openTool('img2img', entry())
+      first.result.current.openTool('inpaint', entry())
     })
     expect(first.result.current).toMatchObject({
       count: 4,
@@ -167,7 +167,7 @@ describe('image tool draft isolation', () => {
     first.unmount()
     const second = setup(saved)
     act(() => {
-      second.result.current.openTool('img2img', entry())
+      second.result.current.openTool('inpaint', entry())
     })
     expect(second.result.current).toMatchObject({
       count: 4,
@@ -180,7 +180,7 @@ describe('image tool draft isolation', () => {
   it('submits all parameters through Query and retains them after failure until successful retry', async () => {
     const { result, ui } = setup()
     act(() => {
-      result.current.openTool('img2img', entry())
+      result.current.openTool('inpaint', entry())
     })
     act(() => {
       result.current.setCount(3)
@@ -215,7 +215,7 @@ describe('image tool draft isolation', () => {
       }),
     )
     act(() => {
-      result.current.openTool('img2img', entry())
+      result.current.openTool('inpaint', entry())
     })
     api.submit.mockResolvedValueOnce({ ok: true, data: { id: 'job-1' } })
     await act(async () => {
@@ -228,7 +228,7 @@ describe('image tool draft isolation', () => {
   it('keeps incompatible LoRA visible after switching model and blocks submission until cleared', () => {
     const { result } = setup()
     act(() => {
-      result.current.openTool('img2img', entry())
+      result.current.openTool('inpaint', entry())
     })
     act(() => {
       result.current.setToolLora({ id: 'pixel-art' })
@@ -245,7 +245,7 @@ describe('image tool draft isolation', () => {
     const { result } = setup()
     // 1. 跨模型（如 FLUX 空负向词）进入 SDXL img2img：不视为手写，沿用 SDXL 推荐负向词
     act(() => {
-      result.current.openTool('img2img', {
+      result.current.openTool('inpaint', {
         image: { path: 'outputs/flux.png', width: 1024, height: 1024 },
         item: { presetId: 'flux2-klein-4b', prompt: 'flux portrait', params: { negativePrompt: '' } },
       })
@@ -257,7 +257,7 @@ describe('image tool draft isolation', () => {
 
     // 2. 同底座但原作品负向词等于模型默认推荐词：不误标为手写
     act(() => {
-      result.current.openTool('img2img', entry('outputs/default-neg.png', { negativePrompt: 'blurry' }))
+      result.current.openTool('inpaint', entry('outputs/default-neg.png', { negativePrompt: 'blurry' }))
     })
     expect(result.current).toMatchObject({
       negativePrompt: 'blurry',
@@ -266,7 +266,7 @@ describe('image tool draft isolation', () => {
 
     // 3. 同底座且原作品为自定义负向词：正常继承并标记已编辑
     act(() => {
-      result.current.openTool('img2img', entry('outputs/custom-neg.png', { negativePrompt: 'extra fingers' }))
+      result.current.openTool('inpaint', entry('outputs/custom-neg.png', { negativePrompt: 'extra fingers' }))
     })
     expect(result.current).toMatchObject({
       negativePrompt: 'extra fingers',

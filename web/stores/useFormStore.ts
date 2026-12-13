@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { LIMITS } from '../../shared/contract.js'
 
 export interface StyleLoraSelection {
   id: string
@@ -96,6 +97,7 @@ export interface FormValues {
   mesh3dAutoCutout: boolean
   mesh3dViews: Array<{ view: string; path: string; url: string; name: string }>
   references: ReferenceSlot[]
+  strength: number
   control: Record<string, unknown> | null
   hiresFix: Record<string, unknown> | null
   styleLora: StyleLoraSelection | null
@@ -183,6 +185,7 @@ export const INITIAL_FORM_VALUES: FormValues = {
   mesh3dAutoCutout: true,
   mesh3dViews: [],
   references: [],
+  strength: LIMITS.strength.default,
   control: null,
   hiresFix: null,
   styleLora: null,
@@ -334,6 +337,7 @@ export const useFormStore = create<FormStoreState>((set, get) => ({
         negative: '',
         seed: '',
         references: [],
+        strength: LIMITS.strength.default,
         control: null,
         hiresFix: null,
         videoLoras: { highNoise: [], lowNoise: [] },

@@ -129,11 +129,13 @@ export function useStudioGenerate(deps: UseStudioGenerateDeps) {
       presets,
       references: requestedReferences,
       control: requestedControl,
+      provider: requestProvider,
+      session: control.session,
+      controlReadiness: form.controlReadiness,
       hiresFix:
         overrides && Object.hasOwn(overrides, 'hiresFix')
           ? overrides.hiresFix
           : form.form.hiresFix,
-      provider: requestProvider,
       localGpuPresets: state?.localGpu?.configuredPresets,
       localGpu: state?.localGpu,
       variantId: overrides?.variantId ?? form.form.variantId,

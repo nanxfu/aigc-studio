@@ -105,6 +105,31 @@ function installApiMock(scenario, library) {
     if (url.pathname === '/api/state') {
       return jsonResponse(scenario.state)
     }
+    if (url.pathname === '/api/poses/catalog') {
+      return jsonResponse({
+        ok: true,
+        source: 'preview',
+        totalGroups: 4,
+        groups: [
+          { key: 'preview-front', system: '全身单人・标准系', number: '001', name: '正面站姿', category: '标准', defaultId: 'preview-front-01', defaultAngle: '正面', angles: [{ id: 'preview-front-01', angle: '正面' }, { id: 'preview-front-02', angle: '斜侧' }, { id: 'preview-front-03', angle: '侧面' }] },
+          { key: 'preview-relaxed', system: '全身单人・标准系', number: '002', name: '自然站姿', category: '标准', defaultId: 'preview-relaxed-01', defaultAngle: '正面', angles: [{ id: 'preview-relaxed-01', angle: '正面' }] },
+          { key: 'preview-walk', system: '全身单人・标准系', number: '003', name: '行走姿势', category: '标准', defaultId: 'preview-walk-01', defaultAngle: '正面', angles: [{ id: 'preview-walk-01', angle: '正面' }] },
+          { key: 'preview-sit', system: '全身单人・标准系', number: '004', name: '坐姿', category: '标准', defaultId: 'preview-sit-01', defaultAngle: '正面', angles: [{ id: 'preview-sit-01', angle: '正面' }] },
+        ],
+      })
+    }
+    if (url.pathname === '/api/poses/asset') {
+      const kind = url.searchParams.get('kind') || 'thumb'
+      return new Response(new Uint8Array(Buffer.from(kind === 'depth'
+        ? 'UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEALmk0mk0iIiIiIgBoSygABc6zbAAA'
+        : '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==', 'base64')), {
+        status: 200,
+        headers: { 'content-type': kind === 'depth' ? 'image/webp' : 'image/jpeg' },
+      })
+    }
+    if (url.pathname.startsWith('/api/local-gpu/controlnet')) {
+      return jsonResponse({ ok: true, controlNet: { ready: true, controlImg2img: true, runnable: true } })
+    }
     if (url.pathname === '/api/mesh3d/preview') {
       window.__MESH3D_PREVIEWS__ = [...(window.__MESH3D_PREVIEWS__ || []), JSON.parse(init.body)]
       return jsonResponse({ ok: true })

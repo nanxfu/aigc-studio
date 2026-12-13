@@ -319,6 +319,14 @@ export function jobParamsToFormPatch(job, presets = []) {
       : null
 
   const recalledHiresFix = normalizeHiresFix(params.hiresFix)
+  const rawReference = params.reference && typeof params.reference === 'object' ? params.reference : null
+  const referenceSource = typeof rawReference?.sourcePath === 'string'
+    ? rawReference.sourcePath
+    : typeof rawReference?.path === 'string'
+      ? rawReference.path
+      : typeof holder?.sourceImage === 'string'
+        ? holder.sourceImage
+        : ''
   const recalledCount = clampInt(params.count, LIMITS.count.min, LIMITS.count.max, 1)
 
   const patch = {
@@ -326,7 +334,8 @@ export function jobParamsToFormPatch(job, presets = []) {
     negative: rawNegative,
     seed,
     count: recalledCount,
-    references: [],
+    references: referenceSource ? [{ path: referenceSource }] : [],
+    strength: finiteNumber(rawReference?.strength) ?? LIMITS.strength.default,
     control: recalledControl,
     hiresFix: recalledHiresFix,
     styleLora: recalledLora,

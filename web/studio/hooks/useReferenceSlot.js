@@ -11,6 +11,8 @@
 
 import React from 'react'
 
+import { LIMITS } from '../../../shared/contract.js'
+
 import { useImportImageMutation } from '../../query/useImportMutations.ts'
 import { formatText } from '../../logic/format.js'
 import { importPrecheckOf } from '../../logic/import.js'
@@ -36,7 +38,7 @@ export function useReferenceSlot({ t, alive, ui, form, library }) {
 
   /** 剩余名额：满额时直接提示，不再上传。 */
   function remainingOf() {
-    return referenceMaxCount() - referenceListOf(form.form.references).length
+    return Number(form.referenceMax || referenceMaxCount()) - referenceListOf(form.form.references).length
   }
 
   /**
@@ -52,20 +54,23 @@ export function useReferenceSlot({ t, alive, ui, form, library }) {
     const list = (Array.isArray(files) ? files : [files]).filter(Boolean)
     if (list.length === 0 || busyRef.current) return 0
     let remaining = remainingOf()
+    const max = Number(form.referenceMax || referenceMaxCount())
+    const maxBytes = form.img2imgMode === true
+      ? Number(LIMITS.reference.maxBytes)
+      : referenceLimits().maxBytes
     if (remaining <= 0) {
-      toast('studio.reference.full', { max: referenceMaxCount() })
+      toast('studio.reference.full', { max })
       return 0
     }
     busyRef.current = true
     setBusy(true)
     let added = 0
     try {
-      if (list.length > remaining) toast('studio.reference.limit', { max: referenceMaxCount() })
+      if (list.length > remaining) toast('studio.reference.limit', { max })
       for (const file of list) {
         if (remaining <= 0) break
-        // 参考图上限比导入上限更紧（4 MiB vs 8 MiB）：先按参考图口径挡掉，
-        // 避免「导入成功、生成时才失败」。
-        const fileError = referenceFileErrorOf(file)
+        // 按当前模式的有效上限预检，避免图片落盘后才在生成请求里失败。
+        const fileError = referenceFileErrorOf(file, maxBytes)
         if (fileError) {
           toast(fileError.key, fileError.params)
           continue
@@ -80,12 +85,11 @@ export function useReferenceSlot({ t, alive, ui, form, library }) {
           toast(precheck.errorKey, precheck.params)
           continue
         }
-        const refMaxBytes = referenceLimits().maxBytes
         const uploadDataUrl = precheck.mime === 'image/webp'
-          ? await transcodeWebpDataUrl(precheck.dataUrl, { maxBytes: refMaxBytes })
+          ? await transcodeWebpDataUrl(precheck.dataUrl, { maxBytes })
           : precheck.dataUrl
-        if (precheck.mime === 'image/webp' && dataUrlBytesOf(uploadDataUrl) > refMaxBytes) {
-          toast('studio.reference.tooLarge', { size: referenceMaxMiB() })
+        if (precheck.mime === 'image/webp' && dataUrlBytesOf(uploadDataUrl) > maxBytes) {
+          toast('studio.reference.tooLarge', { size: referenceMaxMiB(maxBytes) })
           continue
         }
         let entry = null
@@ -109,7 +113,7 @@ export function useReferenceSlot({ t, alive, ui, form, library }) {
           continue
         }
         if (outcome.reason === 'duplicate') toast('studio.reference.duplicate')
-        else if (outcome.reason === 'full') toast('studio.reference.full', { max: referenceMaxCount() })
+        else if (outcome.reason === 'full') toast('studio.reference.full', { max })
         else toast('studio.reference.invalidPath')
       }
       if (added > 0) {

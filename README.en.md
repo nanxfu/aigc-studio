@@ -263,7 +263,7 @@ All cloud GPU sessions include idle auto-shutdown and teardown guardrails. When 
 
 ### 1. Image and video generation
 
-- **Image editing & control**: inpainting, full-image regeneration, 2× upscaling, outpainting, multi-reference generation, built-in Pose Library depth control (ControlNet), and a Style LoRA card library with `.safetensors` header reading and remote URL streaming. Upscale runs locally on tiled Real-ESRGAN ONNX first; `FLUX.2 Klein` and `Qwen-Image 2.1` support alpha-channel references.
+- **Image editing & control**: one left-panel Reference / base-image slot adapts to model capability: 1–2 native references for FLUX.2 / Qwen, or a single SDXL redraw base with strength, sharing the prompt, pose, LoRA, seed, count, and Generate flow. The stage keeps inpainting, outpainting, and one-click 2× upscale. The studio also includes Pose Library depth control (ControlNet) and Style LoRA cards. Upscale prefers tiled local Real-ESRGAN ONNX; native-reference models retain alpha-channel multi-image input.
 - **Prompt intelligence**: built-in 30,199-tag bilingual lexicon, semantic retrieval, model vocabulary affinity hints, and SDXL CLIP 75-token budget checks that work without an external LLM.
 - **Video & 3D creation**: Shot Studio supports commercial APIs (SiliconFlow MiniMax H3) and native Vast.ai video (Wan 2.2 I2V A14B with dual-expert LoRA slots, first/last frame control, and lossless FFmpeg shot-strip splicing); image-to-3D (auto background removal + Hunyuan3D / TRELLIS.2) lives directly in the main creation flow.
 - **Batch jobs & idle watchdog**: submit multiple jobs at once, follow inference steps in real time, reorder or cancel queued jobs, and auto-stop idle cloud GPUs after 4 minutes.

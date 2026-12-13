@@ -21,8 +21,10 @@ export function runConditionsOf({ provider, preset, variantId = '', operation = 
     if (!state.downloaded && !(allowPreparation && state.downloadable)) return block(state.supported ? 'local-model-missing' : 'local-model-unavailable', state.supported ? 'studio.preset.localDownloadFirst' : 'studio.preset.localUnavailable', state.downloadable ? 'download' : 'models')
     if (nativeOutpaint) return block('tool', 'studio.compute.localGpu.toolUnsupported')
     if (Array.isArray(references) && references.length > 0) {
-      if (!result.asset?.supportsReference) return block('tool', 'studio.compute.localGpu.toolUnsupported')
-      const maxCount = result.asset.maxReferences || 2
+      if (operation === 'img2img') {
+        if (!supportsImg2Img(preset)) return block('tool', 'studio.compute.localGpu.toolUnsupported')
+      } else if (!result.asset?.supportsReference) return block('tool', 'studio.compute.localGpu.toolUnsupported')
+      const maxCount = operation === 'img2img' ? 1 : result.asset?.maxReferences || 2
       if (references.length > maxCount) return block('reference', 'studio.reference.maxForModel', '', { max: maxCount })
     }
   }

@@ -115,10 +115,10 @@ export function supportsImg2Img(preset) {
   return Boolean(preset && preset.supportsImg2Img === true)
 }
 
-/** 左栏的单图重绘入口：原生参考模型继续使用参考槽，专用局部重绘与非图像模型不展示。 */
-export function img2imgEntryAvailableOf(preset) {
+/** Left-form redraw mode; native-reference models keep their multi-image semantics. */
+export function img2imgModeOf(preset) {
   return supportsImg2Img(preset)
-    && preset.supportsReference === false
+    && preset.supportsReference !== true
     && !inpaintOnlyOf(preset)
     && preset.mediaType !== 'video'
     && preset.category !== 'video'

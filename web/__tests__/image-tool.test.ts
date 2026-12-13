@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { LIMITS } from '../../shared/contract.js'
 import { LORA_SCALE_BOUNDS } from '../../shared/game-styles.js'
 import { buildImageToolBody, imageToolRangesOf } from '../logic/imageTool.js'
+import { IMAGE_TOOLS, IMAGE_TOOL_FORMS } from '../logic/imageTool.js'
 
 const preset = {
   id: 'test-sdxl',
@@ -16,7 +17,7 @@ const preset = {
 
 function body(patch: Record<string, unknown> = {}) {
   return buildImageToolBody({
-    tool: 'img2img',
+    tool: 'inpaint',
     targetPath: 'outputs/source.png',
     targetPrompt: 'studio portrait',
     preset,
@@ -26,6 +27,11 @@ function body(patch: Record<string, unknown> = {}) {
 }
 
 describe('image tool request parameters', () => {
+  it('keeps only canvas and instant tools in the stage action registry', () => {
+    expect(IMAGE_TOOL_FORMS).toEqual(['instant', 'canvas'])
+    expect(IMAGE_TOOLS.map((tool) => tool.id)).toEqual(['inpaint', 'upscale', 'outpaint'])
+  })
+
   it('keeps default single-image random generation and model sampling', () => {
     expect(body()).toMatchObject({
       count: 1,

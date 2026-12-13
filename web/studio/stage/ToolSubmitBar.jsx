@@ -1,5 +1,5 @@
 /**
- * 图片工具的轻量提交栏：MaskEditor / OutpaintEditor / InlineTool 共用的
+ * 图片工具的轻量提交栏：MaskEditor / OutpaintEditor 共用的
  * 「预设 + 提示词 + 强度 + 提交」一行。
  *
  * 参数受控展示，只有进阶区的折叠状态留在本组件；参数与拦截原因都来自 `useImageTool`，
@@ -53,15 +53,15 @@ export function ToolSubmitBar(props) {
     onExit,
   } = props
   const list = Array.isArray(presets) ? presets : []
-  // 画布工具才显示覆盖率读数（整图重绘传 undefined，不占一行）。
+  // 画布工具才显示覆盖率读数。
   const showCoverage = maskCoverage !== null && maskCoverage !== undefined
   const customMeta = typeof metaLabel === 'string' && metaLabel !== ''
   const percent = percentOf(customMeta ? metaPercent : maskCoverage)
   const max = Number.isFinite(Number(strengthMax)) ? Number(strengthMax) : LIMITS.strength.max
   const value = Number.isFinite(Number(strength)) ? Number(strength) : LIMITS.strength.default
-  const busy = submitting === true || props.controlProcessing === true
+  const busy = submitting === true
   const blocked = !canSubmit && Boolean(blockedKey)
-  const showAdvanced = tool?.id === 'img2img' || tool?.id === 'inpaint'
+  const showAdvanced = tool?.id === 'inpaint'
   const preset = props.effectivePreset || list.find((item) => item.id === presetId)
   const defaults = imageToolParametersOf(preset)
   const { stepsRange, cfgRange } = imageToolRangesOf(preset)
@@ -72,7 +72,6 @@ export function ToolSubmitBar(props) {
     stepsRange && props.steps != null && props.steps !== defaults.steps,
     cfgRange && props.cfg != null && props.cfg !== defaults.cfg,
     Boolean(props.styleLora),
-    Boolean(props.control),
   ].filter(Boolean).length
 
   return (
@@ -158,7 +157,7 @@ export function ToolSubmitBar(props) {
         </div>
       </div>
 
-      {showAdvanced && advancedOpen ? <ToolAdvancedParameters {...props} controlAvailable={tool?.id === 'img2img' && preset?.supportsControlNet === true && props.controlAvailable === true} effectivePreset={preset} id={advancedId} /> : null}
+      {showAdvanced && advancedOpen ? <ToolAdvancedParameters {...props} effectivePreset={preset} id={advancedId} /> : null}
 
       {showCoverage || blocked ? (
         <div className="ofs-tool-meta">
@@ -179,10 +178,6 @@ export function ToolSubmitBar(props) {
       {props.loraConflict ? <p className="ofs-hint ofs-tool-blocked" role="status">
         {formatText(t('studio.style.crossModelInline'), { model: presetLabelOf(list.find((item) => item.id === presetId)) })}
         {' '}<button type="button" className="ofs-chip" onClick={props.onClearToolLora}>{t('studio.style.removeForEdit')}</button>
-      </p> : null}
-      {props.control && !props.controlAvailable ? <p className="ofs-hint ofs-tool-blocked" role="status">
-        {t('studio.imageTool.controlBackendMissing')}{' '}
-        <button type="button" className="ofs-text-action" disabled={busy} onClick={() => props.onToolControlChange?.(null)}>{t('studio.control.remove')}</button>
       </p> : null}
     </div>
   )

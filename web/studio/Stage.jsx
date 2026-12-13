@@ -39,7 +39,6 @@ import { GenerationPreview } from './stage/GenerationPreview.jsx'
 import { ImageDropzone } from './stage/ImageDropzone.jsx'
 import { InspirationPicker } from './stage/InspirationPicker.jsx'
 import { InspirationWall } from './stage/InspirationWall.jsx'
-import { InlineTool } from './stage/InlineTool.jsx'
 import { Lightbox } from './stage/Lightbox.jsx'
 import { MaskEditor } from './stage/MaskEditor.jsx'
 import { OutpaintEditor } from './stage/OutpaintEditor.jsx'
@@ -260,9 +259,8 @@ function videoFrameRatioOf(fields, preset, activeJob) {
 /**
  * 舞台：只做编排。
  *
- * - 主表单回归纯文生图后，针对作品的二次处理（局部涂抹 / 整图重绘 / 高清放大 / 扩图）
- *   全部由舞台底部动作坞 `ImageDock` 一步直达；编辑态下按工具的 `form` 挂载
- *   `MaskEditor` / `OutpaintEditor` / `InlineTool` 三选一，提交栏由 tool-core 的
+ * - 局部涂抹、高清放大和扩图由舞台底部动作坞 `ImageDock` 一步直达；编辑态按工具的 `form` 挂载
+ *   `MaskEditor` / `OutpaintEditor` 两选一，提交栏由 tool-core 的
  *   组件内置，Stage 不再自己拼提交参数。高清放大是即时工具，不会进入编辑态。
  * - 空舞台没有底图，不再出现涂抹入口；动作坞只在有选中作品时渲染。
  *
@@ -1051,12 +1049,12 @@ export function Stage(props) {
     : ''
   const resumeLabel = activeTool ? t('studio.imageTool.resumeDraft') : ''
 
-  /** 工具提交栏需要的 props：MaskEditor / InlineTool 共用，避免两处漂移。 */
+  /** 工具提交栏 props，由 inpaint / outpaint 画布共用。 */
   const submitProps = {
     t,
     target: imageTool ? imageTool.target : null,
     tool: activeTool,
-    // 只列当前工具真正可用的预设（inpaint 要 supportsInpaint、img2img 要 supportsImg2Img 且非 inpaintOnly）：
+    // 只列当前工具真正可用的预设，避免选到不支持对应操作的模型：
     // 列全量会让用户选到不支持能力的模型，切换请求被静默拒绝。
     presets: imageTool && Array.isArray(imageTool.toolPresets) ? imageTool.toolPresets : [],
     presetId: imageTool ? imageTool.presetId : '',
@@ -1091,15 +1089,6 @@ export function Stage(props) {
     onCfgChange: imageTool?.setCfg,
     styleLora: imageTool?.styleLora,
     onToolLoraChange: imageTool?.setToolLora,
-    control: imageTool?.control,
-    controlTargetPath: imageTool?.target?.path,
-    controlAvailable: imageTool?.controlAvailable,
-    controlReadiness: imageTool?.controlReadiness,
-    controlChecking: imageTool?.controlChecking,
-    controlProcessing: imageTool?.controlProcessing,
-    onControlProcessingChange: imageTool?.setToolControlProcessing,
-    controlEffectiveEnd: imageTool?.controlEffectiveEnd,
-    onToolControlChange: imageTool?.setToolControl,
     // 「暂存涂抹」与 Esc 保留蒙版草稿并收起；底部红色「取消」按钮丢弃草稿并退出。
     onStash: imageTool ? imageTool.closeTool : () => {},
     onExit: imageTool ? (imageTool.discardTool || imageTool.closeTool) : () => {},
@@ -1135,7 +1124,7 @@ export function Stage(props) {
           />
         )
         : <MaskEditor key={editorKey} {...submitProps} mask={imageTool.mask} coverage={imageTool.coverage} onMaskApply={imageTool.applyMask} onMaskClear={imageTool.clearMask} />)
-      : <InlineTool {...submitProps} />)
+      : null)
     : null
 
   const localUpscale = imageTool && imageTool.localUpscale ? imageTool.localUpscale : null
@@ -1256,6 +1245,7 @@ export function Stage(props) {
       rerollTitle={bareImportFamily ? t('studio.import.rerollDisabled') : t('studio.action.rerollHint')}
       // biome-ignore lint/correctness/useHookAtTopLevel: action handler, not a React hook
       onUseReference={() => actions.useAsReference(selected)}
+      onRedrawInForm={() => actions?.redrawInForm?.(selected)}
       onAnimate={
         image && !isVideo && !isMesh3d && actions && typeof actions.animateImage === 'function'
           ? () => actions.animateImage(selected)
@@ -1273,8 +1263,7 @@ export function Stage(props) {
     </>
   )
 
-  // 编辑态：画布放进 .ofs-figure（画布按容器宽高换算，不挤小），提交条原地落到舞台下方替代动作坞，
-  // 整图重绘自带预览与提交条。不再多挂一行重复的「退出」dock。
+  // 编辑态：画布放进 .ofs-figure（画布按容器宽高换算，不挤小），提交条原地落到舞台下方替代动作坞。
   let content = null
   if (editorOpen) {
     content = (
@@ -1290,9 +1279,7 @@ export function Stage(props) {
               metaPercent={activeTool.id === 'outpaint' ? (imageTool ? imageTool.coverage : 0) : undefined}
             />
           </>
-        ) : (
-          editorNode
-        )}
+        ) : null}
         {activeJob ? (
           <div className="ofs-stage-progress" role="status" aria-live="polite">
             <span className="ofs-shimmer" aria-hidden="true" />

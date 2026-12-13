@@ -11,7 +11,6 @@ import { imageToolRangesOf } from '../../logic/imageTool.js'
 import { loraDisplayNameOf } from '../../logic/loraDisplay.js'
 import { useLoraCardsQuery } from '../../query/useLoraLibraryQueries.ts'
 import { SeedField } from '../rail/SeedField.jsx'
-import { ToolControlParameters, type ToolControlProps } from './ToolControlParameters.tsx'
 
 interface SamplingRange {
   min: number
@@ -39,7 +38,7 @@ export interface ToolLora {
   [key: string]: unknown
 }
 
-export interface ToolAdvancedProps extends ToolControlProps {
+export interface ToolAdvancedProps {
   t: (key: string) => string
   effectivePreset?: ToolSamplingPreset | null
   variantId?: string
@@ -129,7 +128,6 @@ export function ToolAdvancedParameters(props: ToolAdvancedProps & { id: string }
       role="group"
       aria-label={t('studio.imageTool.advanced')}
     >
-      <ToolControlParameters {...props} key={props.controlTargetPath} />
       <div className="ofs-tool-advanced-field">
         <span className="ofs-tool-label">{t('studio.imageTool.countLabel')}</span>
         <div className="ofs-tool-count" role="group" aria-label={t('studio.imageTool.countLabel')}>

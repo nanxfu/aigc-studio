@@ -3198,10 +3198,6 @@ export const en = {
     'Best paired with a reference image at 0.5–0.7 strength to restore fine photographic skin and material detail.',
   'studio.style.providerUnsupported':
     'Commercial cloud APIs cannot mount dynamic LoRAs; switch to Local GPU / Kaggle / Colab / Salad / Private Worker.',
-  // The left panel no longer hosts image processing: point at the stage action dock.
-  'studio.rail.imageToolsHint':
-    'Image processing (partial redraw / whole-image redraw) lives in the action dock at the bottom of the stage.',
-
   // ── Import focus isolation (M2.6) ────────────────────────────
   'studio.lock.title': 'Local import',
   'studio.lock.formHint': 'Redraw, outpaint or upscale from the stage dock.',
@@ -3229,8 +3225,16 @@ export const en = {
   // ── Native reference slot (Phase C2) ─────────────────────────
   // Wording: Klein 4B references are weak conditions (measured), never claim strong consistency.
   'studio.reference.title': 'References',
-  'studio.reference.tooltip':
-    'Reference images act as a soft condition when generating new works on the left (free aspect ratio and batching). To inpaint, redraw, outpaint, or upscale directly, use the tools below the stage.',
+  'studio.reference.baseTitle': 'Reference / base image',
+  'studio.reference.strength': 'Redraw strength',
+  'studio.reference.localSizeHint': 'Local GPU uses the output size set here.',
+  'studio.reference.cloudSizeHint': 'Cloud Worker follows the base image size and scales down images above 1536px.',
+  'studio.reference.img2imgProviderUnsupported': 'Commercial APIs do not support single-image redraw. Switch to a GPU Worker or Local GPU.',
+  'studio.reference.singleBaseOnly': 'This model accepts one base image for redraw. Extra images remain in the slot.',
+  'studio.reference.keepFirst': 'Keep first image only',
+  'studio.reference.keptFirst': 'Kept only the first base image',
+  'studio.reference.hiresFixConflict': 'Reference or base images cannot use 2K refine. Turn off refine to continue.',
+  'studio.reference.tooltip': 'Native reference models use images as conditions; redraw models use one image as a base.',
   'studio.reference.optional': '(optional)',
   'studio.reference.empty': 'Add reference images (up to {count})',
   'studio.reference.addMore': 'Add reference ({count}/{max})',
@@ -3238,13 +3242,7 @@ export const en = {
   'studio.reference.maxForModel': 'This local model supports up to {max} reference images',
   'studio.reference.remove': 'Remove reference',
   'studio.reference.pickWork': 'Pick from works',
-  'studio.reference.redrawTitle': 'Image redraw',
-  'studio.reference.redrawChoose': 'Import image',
-  'studio.reference.redrawHint': 'Choose or drop an image to redraw on the stage with the current model',
-  'studio.reference.redrawDrop': 'Drop to redraw',
-  'studio.reference.redrawImporting': 'Importing…',
-  'studio.reference.redrawPickerTitle': 'Choose an image to redraw',
-  'studio.reference.redrawUnavailable': 'This model does not support image redraw. Switch models and try again.',
+  'studio.reference.redrawInForm': 'Redraw in form',
   'studio.reference.pickClose': 'Hide works',
   'studio.reference.pickEmpty': 'No more works available',
   'studio.workPicker.title': 'Pick from works',
@@ -3279,11 +3277,9 @@ export const en = {
   'studio.workPicker.noMatchHint': 'Try a different search term or clear the active filter.',
   'studio.workPicker.resetFilter': 'Clear filter',
   'studio.reference.unsupported': 'Current model does not support native reference images',
-  'studio.reference.unsupportedHint':
-    'Switch to a model that supports references, or use full-image redraw instead.',
+  'studio.reference.unsupportedHint': 'Your images are kept. Choose a model that supports reference images or base-image redraw to generate.',
   'studio.reference.switchPreset': 'Switch to {preset}',
   'studio.reference.switched': 'Switched to {preset}, references kept',
-  'studio.reference.useImg2img': 'Use full redraw',
   'studio.reference.uploading': 'Importing reference…',
   'studio.reference.tooLarge': 'Reference exceeds {size} MiB',
   'studio.reference.added': 'Added {count} reference image(s)',
@@ -3296,16 +3292,15 @@ export const en = {
   'studio.reference.invalidPath': 'Only works already saved in the workspace can be references',
   'studio.reference.noTarget': 'Select a work on the stage first',
   'studio.reference.noPreset': 'No model supports native reference images right now',
-  'studio.reference.emptySlot': 'The reference slot is empty',
+  'studio.reference.img2imgUnavailable': 'No model for whole-image redraw is available',
   'studio.reference.blockedUnsupported':
-    'This model does not support native reference images: switch models or remove the references.',
+    'This model does not support reference images. Switch models or remove the images.',
   'studio.reference.setAsReference': 'Set as reference',
 
-  // ── Stage image tools (action dock / inline submit bar) ───────
+  // ── Stage image tools (inpaint, upscale, and outpaint) ─────────
   'studio.imageTool.title': 'Image tools',
   'studio.imageTool.groupLabel': 'Image processing',
   'studio.imageTool.inpaint': 'Partial redraw',
-  'studio.imageTool.img2img': 'Whole-image redraw',
   'studio.imageTool.upscale': 'Upscale',
   'studio.imageTool.outpaint': 'Outpaint',
   'studio.imageTool.planned': 'Planned, not available yet',
@@ -4199,9 +4194,6 @@ export const en = {
   'studio.chat.agent.toolDone': 'Done',
   'studio.chat.agent.toolFailed': 'Failed',
   'studio.chat.agent.stop': 'Stop',
-  'studio.imageTool.controlLabel': 'Structure image',
   'studio.imageTool.controlBackendMissing': 'Connect or update a backend that supports redraw with structure control.',
-  'studio.imageTool.controlChecking': 'Checking local weights and available memory…',
   'studio.imageTool.controlMemory': 'Free GPU or system memory, or enable paging in Local GPU settings.',
-  'studio.imageTool.controlShortSteps': 'Control now ends at {percent}% so it remains active for at least one step.',
 }

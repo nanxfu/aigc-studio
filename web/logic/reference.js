@@ -19,6 +19,9 @@ import { LIMITS, ROUTES } from '../../shared/contract.js'
 import { supportsReferenceOf } from '../../shared/models-guide.js'
 
 import { importMimeOf } from './import.js'
+import { img2imgModeOf } from './preset.js'
+import { controlBodyOf, controlImg2imgAvailable } from './control.js'
+import { normalizeHiresFix } from '../../shared/hires-fix.js'
 
 const MIB = 1024 * 1024
 
@@ -59,8 +62,8 @@ export function referenceMaxCount() {
 }
 
 /** 参考图单张体积上限的 MiB 读数（文案占位用，与契约同口径）。 */
-export function referenceMaxMiB() {
-  return Math.round(referenceLimits().maxBytes / MIB)
+export function referenceMaxMiB(maxBytes = referenceLimits().maxBytes) {
+  return Math.round(Number(maxBytes) / MIB)
 }
 
 /** 参考图的文件名：路径只用于向宿主定位作品，缩略图旁只显示文件名。 */
@@ -179,14 +182,15 @@ export function referenceListOf(value) {
  * @param {unknown} value 待加入的作品条目 / 槽位项 / 路径
  * @returns {{ok: boolean, reason: 'added'|'duplicate'|'full'|'invalid', list: Array<object>, item: object|null}}
  */
-export function referenceAdd(list, value) {
+export function referenceAdd(list, value, max = referenceMaxCount()) {
   const current = referenceListOf(list)
   const item = referenceItemOf(value)
   if (!item) return { ok: false, reason: 'invalid', list: current, item: null }
   if (current.some((entry) => entry.path === item.path)) {
     return { ok: false, reason: 'duplicate', list: current, item }
   }
-  if (current.length >= referenceMaxCount()) {
+  const capacity = Number.isFinite(Number(max)) && Number(max) > 0 ? Math.round(Number(max)) : referenceMaxCount()
+  if (current.length >= capacity) {
     return { ok: false, reason: 'full', list: current, item }
   }
   return { ok: true, reason: 'added', list: [...current, item], item }
@@ -269,27 +273,54 @@ export function nativeReferencePresetOf(presets) {
  * @param {unknown} references 槽位或覆盖项里的参考图
  * @returns {{ok: boolean, paths: string[], blockedKey: string}}
  */
-export function referenceCapabilityOf(preset, references) {
+export function referenceCapabilityOf(preset, references, options = {}) {
   const paths = referencePathsOf(references)
   if (paths.length === 0) return { ok: true, paths, blockedKey: '' }
   if (supportsReferenceOf(preset)) return { ok: true, paths, blockedKey: '' }
+  if (img2imgModeOf(preset)) {
+    if (options.provider === 'cloud-api') {
+      return { ok: false, paths, blockedKey: 'studio.reference.img2imgProviderUnsupported' }
+    }
+    const control = controlBodyOf(options.control)
+    const backendSupported = control && controlImg2imgAvailable({
+      preset,
+      provider: options.provider,
+      session: options.session,
+      localReadiness: options.controlReadiness,
+    }) && (!Array.isArray(preset.controlNetModes) || preset.controlNetModes.includes(control.mode))
+    const runnable = options.provider !== 'local-gpu' || options.controlReadiness?.runnable === true
+    if (control && (!backendSupported || !runnable)) {
+      return {
+        ok: false,
+        paths,
+        blockedKey: options.provider === 'local-gpu' && backendSupported
+          ? options.controlReadiness?.blockedKey || 'studio.control.combinationChecking'
+          : 'studio.control.combinationUnsupported',
+      }
+    }
+    if (normalizeHiresFix(options.hiresFix)) {
+      return { ok: false, paths, blockedKey: 'studio.reference.hiresFixConflict' }
+    }
+    return { ok: paths.length === 1, paths, blockedKey: paths.length === 1 ? '' : 'studio.reference.singleBaseOnly' }
+  }
   return { ok: false, paths, blockedKey: REFERENCE_BLOCKED_KEY }
 }
 
 /**
- * 参考图文件的客户端预检：类型 → 体积（契约 `LIMITS.referenceImages.maxBytes`，4 MiB）。
+ * 参考图文件的客户端预检：类型 → 体积。默认采用原生多图参考的 4 MiB 上限，
+ * 单图底图调用方可传 `LIMITS.reference.maxBytes`。
  *
- * `/import` 自身允许 8 MiB，但参考生图只收 4 MiB：先按参考图上限挡掉，
- * 避免「导入成功了、生成时才失败」。最小长边与魔数校验交给 `importPrecheckOf`（同一份契约）。
+ * 最小长边与魔数校验交给 `importPrecheckOf`（同一份契约）。
  *
  * @param {object} file 浏览器 File 对象（或等价的 `{ name, type, size }`）
  * @returns {null | {key: string, params: object|null}} 通过返回 null
  */
-export function referenceFileErrorOf(file) {
+export function referenceFileErrorOf(file, maxBytes = referenceLimits().maxBytes) {
   if (!importMimeOf(file)) return { key: 'studio.import.invalidType', params: null }
   const size = Number(file && file.size)
-  if (Number.isFinite(size) && size > referenceLimits().maxBytes) {
-    return { key: 'studio.reference.tooLarge', params: { size: referenceMaxMiB() } }
+  const limit = Number(maxBytes)
+  if (Number.isFinite(size) && Number.isFinite(limit) && size > limit) {
+    return { key: 'studio.reference.tooLarge', params: { size: referenceMaxMiB(limit) } }
   }
   return null
 }

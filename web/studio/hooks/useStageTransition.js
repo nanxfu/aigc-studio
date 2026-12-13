@@ -2,7 +2,7 @@ import React from 'react'
 
 import { imageRect, motionAllowed, motionDurationFor, takeWorkMotion } from '../workMotion.js'
 
-const ARTWORK = '.ofs-mask-photo, .ofs-outpaint-photo, .ofs-inline-stage img, .ofs-compare-image, .ofs-image'
+const ARTWORK = '.ofs-mask-photo, .ofs-outpaint-photo, .ofs-compare-image, .ofs-image'
 
 /** The artwork stays put while its editing surface changes around it. */
 export function useStageTransition(stageRef, context, path, enabled = true) {

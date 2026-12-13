@@ -9,16 +9,11 @@
  * 0.10.0 起提示词不再拼接风格后缀；负向词按 `negativePromptActive` 的结果门控，
  * 当前模型/CFG 不消费负向词时提交空串，不发无效参数。
  *
- * 0.13.0 起主表单只做纯文生图：参考图 / 蒙版 / 重绘强度的状态与来源策略迁到
- * `imageTool.js` + `useImageTool`。`buildGenerateBody()` 仍保留 reference / mask 归一，
- * 供 `buildImageToolBody()` 复用同一套请求体构造；表单域不再产出 reference 字段。
- *
- * 阶段十五 Phase C2：左栏参考图槽在 `references` 非空时把路径数组写进请求体
- * （`referencePathsOf` 去重并按契约上限裁剪），与单图 `reference` 互斥；
- * `generateCapabilityOf()` 同时前置判断「当前预设是否支持原生参考生图」。
+ * 左栏统一参考槽按模型能力输出原生多图 `references` 或单图 `reference` + strength。
+ * `generateCapabilityOf()` 负责参考图张数、ControlNet 组合能力与 Hires Fix 互斥预检。
  */
 
-import { LIMITS, UPSCALE, VIDEO } from '../../shared/contract.js'
+import { LIMITS, UPSCALE, VIDEO, presetById } from '../../shared/contract.js'
 import { normalizeGenerationSize } from '../../shared/generation-size.js'
 import { normalizeLoraSpec } from '../../shared/game-styles.js'
 import { normalizeHiresFix } from '../../shared/hires-fix.js'
@@ -31,6 +26,7 @@ import { positiveSize } from './format.js'
 import { clampMaskStrength, referenceMaskForSubmit } from './mask.js'
 import {
   inpaintOnlyOf,
+  img2imgModeOf,
   providerIdOf,
   ratioIdOf,
   referencePresetOf,
@@ -40,6 +36,7 @@ import { negativeForSubmit } from './prompt.js'
 import { referenceCapabilityOf, referenceListOf, referencePathsOf } from './reference.js'
 import {
   controlBodyOf,
+  controlImg2imgAvailable,
   controlFeatureEnabled,
   controlStateFromMeta,
   supportsControlNetOf,
@@ -57,7 +54,7 @@ import {
 /**
  * 表单里的参考图 → 可提交的工作区相对路径。
  *
- * 主表单已不再挂参考图；该函数保留给请求体构造的兼容路径与纯逻辑测试使用。
+ * 兼容显式 reference 覆盖项；左栏统一槽位本身使用 references。
  * 没有可用路径时返回空串，按普通文生图处理（不产生 reference 字段）。
  */
 export function referencePathOf(form) {
@@ -189,20 +186,20 @@ export function buildGenerateBody(form, options = {}) {
     }
   }
 
-  // 模型原生参考图（Phase C2）：槽位非空时只提交路径数组，与单图 `reference` 互斥。
-  // 覆盖项（重试 / 变体）里的 references 优先，其次才是表单槽位；空槽不写字段，
-  // 请求体与纯文生图逐字一致。
+  // 覆盖项优先；统一槽位按当前模型的原生参考 / 单图重绘能力序列化。
   const hasOverride = (key) => overrides !== null && Object.hasOwn(overrides, key)
   const control = controlBodyOf(hasOverride('control') ? overrides.control : input.control)
   if (control) body.control = control
-  const references = control ? [] : referencePathsOf(hasOverride('references') ? overrides.references : input.references)
-  if (references.length > 0) body.references = references
+  const references = referencePathsOf(hasOverride('references') ? overrides.references : input.references)
+  const preset = options.preset || presetById(overrides?.presetId || presetId)
+  const img2img = img2imgModeOf(preset) && references.length > 0
+  if (img2img) {
+    body.reference = { path: references[0], strength: clampMaskStrength(hasOverride('strength') ? overrides.strength : input.strength, false) }
+  } else if (!control && references.length > 0) body.references = references
 
-  // 图生图字段只可能来自图片工具（主表单已不挂参考图）：有参考图路径才输出 reference，
-  // 否则请求体与纯文生图逐字一致。覆盖项也能改这两个字段，走同一套归一规则。
-  // 与 `references` 互斥：同时给出时以原生参考为准，不把两种图片条件混进一个请求。
+  // 兼容显式单图覆盖项；统一槽位非空时以槽位为准，不混入另一张图或旧蒙版。
   const reference = hasOverride('reference') ? overrides.reference : input.reference
-  const referencePath = control || references.length > 0 ? '' : referencePathOf({ reference })
+  const referencePath = references.length > 0 ? '' : referencePathOf({ reference })
   if (referencePath) {
     const strength = hasOverride('strength') ? overrides.strength : input.strength
     // 局部重绘：参考图上带蒙版且当前模型消费 Inpaint 时才提交 reference.mask。
@@ -225,7 +222,7 @@ export function buildGenerateBody(form, options = {}) {
   const hiresFix = normalizeHiresFix(
     hasOverride('hiresFix') ? overrides.hiresFix : input.hiresFix,
   )
-  if (hiresFix && input.mediaType !== 'video') body.hiresFix = hiresFix
+  if (hiresFix && input.mediaType !== 'video' && references.length === 0) body.hiresFix = hiresFix
   const hasLoraOverride = overrides !== null && Object.hasOwn(overrides, 'lora')
   if (options.loraActive !== false) {
     const loraSource = hasLoraOverride ? overrides.lora : input.styleLora
@@ -291,6 +288,8 @@ export function effectivePresetOf(overrides, preset, presets) {
  *   localGpuPresets?: Array<object>|null,
  *   localGpu?: object|null,
  *   variantId?: string,
+ *   session?: object|null,
+ *   controlReadiness?: object|null,
  * }} [options]
  * @returns {{
  *   ok: boolean,
@@ -310,18 +309,14 @@ export function generateCapabilityOf(options = {}) {
   // 算力来源能力位：只有显式声明了 providers 的模型会被限制；缺省 = 全部已知来源都可用。
   // provider 非法时按契约默认来源（kaggle）判断，与顶栏模型卡使用同一份归一规则。
   const provider = providerIdOf(options.provider)
-  const conditions = runConditionsOf({ ...options, provider, localGpu: options.localGpu || { configuredPresets: options.localGpuPresets || [] } })
-  if (!conditions.ok) return { ...result, ...conditions, preset: null }
-  // 原生参考图路径优先：槽位非空时不改模型、不丢图，只拦下并说明原因。
-  const referenceCapability = referenceCapabilityOf(preset, options.references)
-  if (!referenceCapability.ok) {
+  const img2img = img2imgModeOf(preset) && referencePathsOf(options.references).length > 0
+  if (img2img && provider === 'cloud-api') {
     result.ok = false
     result.reason = 'reference'
-    result.blockedKey = referenceCapability.blockedKey
+    result.blockedKey = 'studio.reference.img2imgProviderUnsupported'
     return result
   }
   const control = controlBodyOf(options.control)
-  // 总闸关闭：表单 / 草稿里残留的控制图要明确拦下，不能静默降级成文生图。
   if (control && !controlFeatureEnabled()) {
     result.ok = false
     result.reason = 'control'
@@ -334,13 +329,59 @@ export function generateCapabilityOf(options = {}) {
     result.blockedKey = 'studio.control.blockedUnsupported'
     return result
   }
-  if (control && referenceCapability.paths.length > 0) {
+  const operationControlReady = !img2img || !controlBodyOf(options.control) || controlImg2imgAvailable({
+    preset,
+    provider,
+    session: options.session,
+    localReadiness: options.controlReadiness,
+  })
+  const conditions = runConditionsOf({
+    ...options,
+    provider,
+    operation: img2img ? 'img2img' : 'generate',
+    references: provider === 'local-gpu' && !img2img ? options.references : [],
+    localGpu: options.localGpu || { configuredPresets: options.localGpuPresets || [] },
+  })
+  if (!conditions.ok) return { ...result, ...conditions, preset: null }
+  // 原生参考图路径优先：槽位非空时不改模型、不丢图，只拦下并说明原因。
+  const referenceCapability = referenceCapabilityOf(preset, options.references, options)
+  if (!referenceCapability.ok) {
+    if (control && img2img) {
+      result.reason = 'control'
+      result.blockedKey = operationControlReady
+        ? referenceCapability.blockedKey
+        : provider === 'local-gpu' && options.controlReadiness?.controlImg2img === true
+          ? options.controlReadiness?.blockedKey || 'studio.control.combinationChecking'
+          : 'studio.control.combinationUnsupported'
+      return { ...result, ok: false }
+    }
+    result.ok = false
+    result.reason = 'reference'
+    result.blockedKey = referenceCapability.blockedKey
+    return result
+  }
+  // 总闸关闭：表单 / 草稿里残留的控制图要明确拦下，不能静默降级成文生图。
+  if (control && img2img && !operationControlReady) {
+    result.ok = false
+    result.reason = 'control'
+    result.blockedKey = provider === 'local-gpu' && options.controlReadiness?.controlImg2img === true
+      ? options.controlReadiness?.blockedKey || 'studio.control.combinationChecking'
+      : 'studio.control.combinationUnsupported'
+    return result
+  }
+  if (control && referenceCapability.paths.length > 0 && !img2img) {
     result.ok = false
     result.reason = 'control'
     result.blockedKey = 'studio.control.blockedMixed'
     return result
   }
   const requestedHiresFix = normalizeHiresFix(options.hiresFix)
+  if (requestedHiresFix && referenceCapability.paths.length > 0) {
+    result.ok = false
+    result.reason = 'reference'
+    result.blockedKey = 'studio.reference.hiresFixConflict'
+    return result
+  }
   if (requestedHiresFix && preset?.supportsHiresFix !== true) {
     result.ok = false
     result.reason = 'preset'
@@ -516,6 +557,15 @@ function recallOf(entry, presets) {
     ? controlStateFromMeta(rawControl, preset)
     : null
   const referenceSources = referencePathsOf((item && item.referenceSources) || (params && params.referenceSources))
+  const rawReference = params?.reference && typeof params.reference === 'object' ? params.reference : null
+  const referenceSource = typeof rawReference?.sourcePath === 'string'
+    ? rawReference.sourcePath
+    : typeof rawReference?.path === 'string'
+      ? rawReference.path
+      : typeof item?.sourceImage === 'string'
+        ? item.sourceImage
+        : ''
+  const referenceStrength = finiteNumber(rawReference?.strength)
   return {
     image,
     item,
@@ -543,6 +593,8 @@ function recallOf(entry, presets) {
     hiresFix,
     control,
     referenceSources,
+    referenceSource,
+    referenceStrength,
   }
 }
 
@@ -1001,9 +1053,13 @@ export function iteratePatch(entry, form, presets, items) {
   }
   if (recall.referenceSources.length > 0) {
     patch.references = recalledReferencesOf(recall.referenceSources, items)
+  } else if (recall.referenceSource) {
+    patch.references = referenceListOf([recall.referenceSource])
   } else if (Object.keys(patch).length > 0) {
     patch.references = []
   }
+  if (recall.referenceStrength !== null) patch.strength = recall.referenceStrength
+  else if (Object.hasOwn(patch, 'references')) patch.strength = LIMITS.strength.default
   if (Object.keys(patch).length > 0) {
     if (!Object.hasOwn(patch, 'seed')) patch.seed = ''
   }
@@ -1040,7 +1096,25 @@ export function rerollOverrides(entry, presets, items, fallbackPreset) {
   // 明确按作品自身是否带 referenceSources 写入 references（纯文生图作品写 []），
   // 防止左栏当前挂着的参考图槽在点击任意旧作品「重新生成」时串入请求或误触发模型拦截。
   const references = referencePathsOf((item && item.referenceSources) || (itemParams && itemParams.referenceSources))
-  const overrides = { prompt, seed: -1, count: 1, references, control: recall.control || null }
+  const singleReference = itemParams?.reference && typeof itemParams.reference === 'object'
+    ? itemParams.reference
+    : null
+  const referenceSource = typeof singleReference?.sourcePath === 'string'
+    ? singleReference.sourcePath
+    : typeof singleReference?.path === 'string'
+      ? singleReference.path
+      : typeof item?.sourceImage === 'string'
+        ? item.sourceImage
+        : ''
+  const baseReferences = references.length > 0 ? references : (referenceSource ? [referenceSource] : [])
+  const overrides = {
+    prompt,
+    seed: -1,
+    count: 1,
+    references: baseReferences,
+    control: recall.control || null,
+    ...(baseReferences.length > 0 ? { strength: recall.referenceStrength ?? LIMITS.strength.default } : {}),
+  }
   if (recall.negative !== null) overrides.negativePrompt = recall.negative
   if (recall.requestedWidth !== null || recall.width !== null) overrides.width = recall.requestedWidth ?? recall.width
   if (recall.requestedHeight !== null || recall.height !== null) overrides.height = recall.requestedHeight ?? recall.height
@@ -1084,9 +1158,7 @@ export function rerollOverrides(entry, presets, items, fallbackPreset) {
  * 只服务主表单的纯文生图重试；图片工具任务失败由 `useImageTool` 自己恢复（决策 D5），
  * 不会走到这里。
  *
- * 原生参考图任务（Phase C2）按任务参数里的 `referenceSources`（或上一次提交体里的
- * `references`）恢复同一组参考图；恢复出来的槽位仍要过生成前置预检，当前模型不支持时
- * 会被拦下并说明，不会静默丢弃。
+ * 图片条件按原生 `referenceSources` 或单图 `reference.sourcePath` 恢复；单图同时恢复原 strength。
  */
 export function retryOverrides(source) {
   const holder = source && typeof source === 'object' ? source : null
@@ -1113,7 +1185,14 @@ export function retryOverrides(source) {
   if (typeof params.negativePrompt === 'string') overrides.negativePrompt = params.negativePrompt
   // 参考图来源按「任务参数 referenceSources → 提交体 references」的顺序取；显式写入 [] 防左栏串参。
   const references = referencePathsOf(params.referenceSources || params.references)
-  overrides.references = references
+  const rawReference = params.reference && typeof params.reference === 'object' ? params.reference : null
+  const referenceSource = typeof rawReference?.sourcePath === 'string'
+    ? rawReference.sourcePath
+    : typeof rawReference?.path === 'string'
+      ? rawReference.path
+      : ''
+  overrides.references = references.length > 0 ? references : (referenceSource ? [referenceSource] : [])
+  overrides.strength = finiteNumber(rawReference?.strength) ?? LIMITS.strength.default
   const presetId = holder.presetId || params.presetId || ''
   if (presetId) overrides.presetId = presetId
   const variantId = holder.variantId || params.variantId || (presetId ? 'full' : '')
