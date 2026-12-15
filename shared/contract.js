@@ -223,6 +223,9 @@ export const ROUTES = {
   tracesClear: { method: 'DELETE', path: '/api/traces' },
   // 应用内用户反馈：本地 Host 脱敏装配环境指纹后转发至 Cloudflare Pages Function。
   feedback: { method: 'POST', path: '/api/feedback' },
+  // 桌面端 MCP 接入中心：环境自检 / 实时动态 / 主流客户端配置一键合并写入与移除。
+  mcpStatus: { method: 'GET', path: '/api/mcp/status' },
+  mcpInstall: { method: 'POST', path: '/api/mcp/install' },
 }
 
 /** 应用内用户反馈共享口径（Host 校验 / Web 表单上限 / 上游端点与超时）。 */
@@ -1100,6 +1103,7 @@ export const WORKSHOP_PIPELINE = Object.freeze({
     'depth-fx': WORKSHOP.depth.op,
     relight: WORKSHOP.relight.op,
   }),
+  customSteps: Object.freeze(['cutout', 'pbr', 'depth-fx', 'relight', 'upscale', 'vectorize']),
   presets: Object.freeze([
     {
       id: 'sprite-ready',

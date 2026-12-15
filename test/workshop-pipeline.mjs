@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 
 import { WORKSHOP_PIPELINE } from '../shared/contract.js'
-import { runPipeline, validatePipelinePreset } from '../server/workshop-pipeline.js'
+import { resolvePipelinePlan, runPipeline, validatePipelinePreset } from '../server/workshop-pipeline.js'
 import { createCheckRunner } from './helpers/check.mjs'
 
 const { check, summary } = createCheckRunner()
@@ -197,6 +197,63 @@ async function main() {
     )
     assert.equal(tooMany.ok, false)
     assert.match(tooMany.text, /最多/)
+  })
+
+  await check('resolvePipelinePlan 支持自定义 steps（含 upscale）并拒绝与 presetId 混用', () => {
+    const custom = resolvePipelinePlan({ steps: ['cutout', 'upscale', 'vectorize'] })
+    assert.equal(custom.ok, true)
+    assert.deepEqual(custom.preset.steps.map((s) => s.op), ['cutout', 'upscale', 'vectorize'])
+
+    const both = resolvePipelinePlan({ presetId: 'sprite-ready', steps: ['cutout'] })
+    assert.equal(both.ok, false)
+
+    const neither = resolvePipelinePlan({})
+    assert.equal(neither.ok, false)
+  })
+
+  await check('端到端 generate → cutout → upscale → vectorize + saveTo 交付', async () => {
+    const fakes = makeFakes()
+    const upscaled = []
+    const delivered = []
+    const result = await runPipeline(
+      {},
+      {
+        preset: resolvePipelinePlan({ steps: ['cutout', 'upscale', 'vectorize'] }).preset,
+        generate: { prompt: 'pixel potion icon', count: 2 },
+        saveTo: 'docs/assets/potion',
+        waitSeconds: 30,
+        queue: {
+          async waitFor(jobId) {
+            if (jobId.startsWith('j_upscale_')) return { id: jobId, status: 'done', output: { images: [{ path: 'outputs/derived-upscale/01.png' }] } }
+            return fakes.queue.waitFor(jobId)
+          },
+        },
+        ...fakes,
+        async upscaleOp(_ctx, body) {
+          upscaled.push(body.path)
+          return { ok: true, jobId: `j_upscale_${upscaled.length}` }
+        },
+        async generateSources() {
+          return {
+            ok: true,
+            jobIds: ['j_gen_1'],
+            paths: ['outputs/gen-1/01.png', 'outputs/gen-2/01.png'],
+            failedRecords: [{ label: '#3', jobId: 'j_gen_3', message: '单条生成失败' }],
+          }
+        },
+        async deliverToWorkspace(_ctx, input) {
+          delivered.push(input)
+          return { ok: true, relative: input.saveTo }
+        },
+      },
+    )
+    assert.equal(result.ok, true)
+    assert.equal(result.data.total, 3)
+    assert.equal(result.data.succeeded, 2)
+    assert.equal(result.data.failed, 1)
+    assert.deepEqual(upscaled, ['outputs/derived-remove-bg/01.png', 'outputs/derived-remove-bg/01.png'])
+    assert.deepEqual(fakes.vectorized, [{ path: 'outputs/derived-upscale/01.png' }, { path: 'outputs/derived-upscale/01.png' }])
+    assert.deepEqual(delivered.map((d) => d.saveTo), ['docs/assets/potion-01.svg', 'docs/assets/potion-02.svg'])
   })
 
   summary()

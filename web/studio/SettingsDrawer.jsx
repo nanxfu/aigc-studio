@@ -67,12 +67,14 @@ import { SettingsLlmSection, SettingsUiSection } from './settings/SettingsAppSec
 import { SettingsExperimentalSection } from './settings/SettingsExperimentalSection.tsx'
 import { SettingsForm } from './settings/SettingsForm.jsx'
 import { SettingsLocalModelsSection } from './settings/SettingsLocalModelsSection.jsx'
+import { SettingsMcpSection } from './settings/SettingsMcpSection.tsx'
 import { SettingsUpdateSection } from './settings/SettingsUpdateSection.jsx'
 import { SettingsStatsSection } from './settings/stats/SettingsStatsSection.jsx'
 import { StatsWideModal } from './settings/stats/StatsWideModal.jsx'
 
 const SETTINGS_TABS = [
   { id: 'assistant', icon: 'sparkles', labelKey: 'settings.nav.assistant' },
+  { id: 'mcp', icon: 'plug', labelKey: 'settings.nav.mcp' },
   { id: 'compute', icon: 'sliders', labelKey: 'settings.nav.compute' },
   { id: 'stats', icon: 'clock', labelKey: 'settings.nav.stats' },
   { id: 'local-models', icon: 'folder', labelKey: 'settings.nav.localModels' },
@@ -782,6 +784,7 @@ export function SettingsDrawer(props) {
   const activeTabMeta = SETTINGS_TABS.find((tab) => tab.id === activeTab) || SETTINGS_TABS[0]
   const tabDirty = {
     assistant: assistantDirty,
+    mcp: false,
     compute: computeDirty || workerDirty || imageApiDirty || saladDirty || vastDirty,
     stats: false,
     'local-models': auxiliary['local-models']?.dirty,
@@ -907,6 +910,14 @@ export function SettingsDrawer(props) {
                   modelsSource={llmModelsSource}
                   modelsWarning={llmModelsWarning}
                   onFetchModels={fetchModels}
+                />
+              ) : null}
+
+              {activeTab === 'mcp' ? (
+                <SettingsMcpSection
+                  t={t}
+                  copyText={copyText || (ui && ui.copyText) || null}
+                  showToast={ui && typeof ui.showToast === 'function' ? ui.showToast : null}
                 />
               ) : null}
 

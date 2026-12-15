@@ -389,8 +389,9 @@ export function QueuePopover(props) {
                             </span>
                           ) : null}
                         </span>
-                        {presetName || dimensions || job.lane ? (
+                        {presetName || dimensions || job.lane || job.source === 'mcp' ? (
                           <span className="ofs-queue-details">
+                            {job.source === 'mcp' ? <span className="ofs-queue-mcp-badge">MCP</span> : null}
                             {job.lane ? <span className="ofs-queue-lane">{job.lane === 'remote-gpu' ? [job.provider, job.device].filter(Boolean).join(' · ') : t(`studio.queue.lane.${job.lane}`)}</span> : null}
                             {presetName ? <span className="ofs-queue-preset" title={presetName}>{presetName}</span> : null}
                             {dimensions ? <span className="ofs-queue-dimensions">{dimensions}</span> : null}

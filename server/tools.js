@@ -1087,27 +1087,132 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
     parameters: pipelineSpec.parameters,
     output: textOutput,
     async execute(args = {}) {
-      const preset = WORKSHOP_PIPELINE.presets.find((item) => item.id === String(args.presetId ?? '').trim())
-      if (!preset) {
-        return { text: `提交失败：未知流水线预设 ${args.presetId}（可用：${WORKSHOP_PIPELINE.presets.map((p) => p.id).join(' / ')}）` }
-      }
+      const { resolvePipelinePlan, runPipeline } = await import('./workshop-pipeline.js')
+      const plan = resolvePipelinePlan(args)
+      if (!plan.ok) return { text: `提交失败：${plan.message}` }
+
+      const hasGenerate = Boolean(args.generate && typeof args.generate === 'object' && !Array.isArray(args.generate))
       const targetPaths = (Array.isArray(args.paths) ? args.paths : [])
         .map((item) => String(item ?? '').trim())
         .filter(Boolean)
-      if (targetPaths.length === 0) return { text: '提交失败：paths 不能为空' }
+      if (hasGenerate && targetPaths.length > 0) {
+        return { text: '提交失败：paths 与 generate 互斥，每次只能传入其中一种起点' }
+      }
+      if (!hasGenerate && targetPaths.length === 0) {
+        return { text: '提交失败：请提供 paths 或 generate' }
+      }
       if (targetPaths.length > WORKSHOP_PIPELINE.maxImages) {
         return { text: `提交失败：单次流水线最多 ${WORKSHOP_PIPELINE.maxImages} 张作品` }
       }
 
-      const { runPipeline } = await import('./workshop-pipeline.js')
+      const generateSources = async (_ctx, rawGen, { deadline }) => {
+        const prepared = await prepareGenerationArgs(rawGen, { loraRecipes, poses, allowReference: true })
+        if (!prepared.ok) return { ok: false, message: prepared.message }
+        const genArgs = withPresetProvider(prepared.args)
+        const items = Array.isArray(genArgs.items) ? genArgs.items : null
+        const hasPrompt = typeof genArgs.prompt === 'string' && genArgs.prompt.trim().length > 0
+        if (items && hasPrompt) return { ok: false, message: 'generate.prompt 与 generate.items 互斥' }
+        if (!items && !hasPrompt) return { ok: false, message: 'generate 需要提供 prompt 或 items' }
+
+        const jobIds = []
+        const paths = []
+        const failedRecords = []
+        let genDeadlineHit = false
+
+        if (items) {
+          if (items.length === 0 || items.length > WORKSHOP_PIPELINE.maxImages) {
+            return { ok: false, message: `generate.items 需为 1-${WORKSHOP_PIPELINE.maxImages} 条` }
+          }
+          const jobDefaults = {}
+          for (const key of ['presetId', 'variantId', 'generationTier', 'runtimePlan', 'provider', 'width', 'height', 'steps', 'cfg', 'lora', 'loras', 'control']) {
+            if (genArgs[key] !== undefined && genArgs[key] !== null) jobDefaults[key] = genArgs[key]
+          }
+          if (Array.isArray(genArgs.references)) jobDefaults.references = genArgs.references
+          const groupId = `g_${randomBytes(6).toString('hex')}`
+          const batchSubmitted = []
+          for (let i = 0; i < items.length; i += 1) {
+            const item = items[i]
+            const req = { ...jobDefaults, prompt: item.prompt, groupId, groupLabel: 'Pipeline batch' }
+            if (item.negativePrompt !== undefined && item.negativePrompt !== null) req.negativePrompt = item.negativePrompt
+            if (item.seed !== undefined && item.seed !== null) req.seed = item.seed
+            const sub = await (queue.submitPrepared ? queue.submitPrepared(req) : queue.submit(req))
+            if (sub.ok) {
+              jobIds.push(sub.job.id)
+              batchSubmitted.push({ index: i, label: `#${i + 1}`, jobId: sub.job.id })
+            } else {
+              failedRecords.push({ label: `#${i + 1}`, message: sub.message })
+            }
+          }
+          for (const entry of batchSubmitted) {
+            const remainMs = deadline - Date.now()
+            if (remainMs <= 0) {
+              genDeadlineHit = true
+              failedRecords.push({ label: entry.label, jobId: entry.jobId, message: `任务 ${entry.jobId} 未在等待预算内完成` })
+              continue
+            }
+            const job = await queue.waitFor(entry.jobId, Math.max(1, Math.ceil(remainMs / 1000)))
+            const produced = job?.output?.images?.[0]?.path
+            if (job?.status === 'done' && produced) paths.push(produced)
+            else {
+              if (!job || !['done', 'failed', 'cancelled'].includes(job.status)) genDeadlineHit = true
+              failedRecords.push({
+                label: entry.label,
+                jobId: entry.jobId,
+                message: job?.error?.message || `任务 ${entry.jobId} ${job?.status || '未完成'}`,
+              })
+            }
+          }
+        } else {
+          const count = toInt(genArgs.count, LIMITS.count.min, LIMITS.count.min, WORKSHOP_PIPELINE.maxImages)
+          const req = { ...genArgs, count }
+          const sub = await (queue.submitPrepared ? queue.submitPrepared(req) : queue.submit(req))
+          if (!sub.ok) return { ok: false, message: sub.message }
+          jobIds.push(sub.job.id)
+          const remainMs = deadline - Date.now()
+          if (remainMs <= 0) {
+            return {
+              ok: true,
+              jobIds,
+              paths: [],
+              failedRecords: [{ label: '#1', jobId: sub.job.id, message: `任务 ${sub.job.id} 未在等待预算内完成` }],
+              deadlineHit: true,
+            }
+          }
+          const job = await queue.waitFor(sub.job.id, Math.max(1, Math.ceil(remainMs / 1000)))
+          const producedList = Array.isArray(job?.output?.images) ? job.output.images.map((img) => img?.path).filter(Boolean) : []
+          if (job?.status === 'done' && producedList.length > 0) {
+            paths.push(...producedList)
+          } else {
+            if (!job || !['done', 'failed', 'cancelled'].includes(job.status)) genDeadlineHit = true
+            failedRecords.push({
+              label: '#1',
+              jobId: sub.job.id,
+              message: job?.error?.message || `任务 ${sub.jobId} ${job?.status || '未完成'}`,
+            })
+          }
+        }
+        return { ok: true, jobIds, paths, failedRecords, deadlineHit: genDeadlineHit }
+      }
+
       const result = await runPipeline(ctx, {
-        preset,
-        paths: targetPaths,
+        preset: plan.preset,
+        ...(hasGenerate ? { generate: args.generate, generateSources } : { paths: targetPaths }),
         execution: args.execution,
+        saveTo: args.saveTo,
         waitSeconds: args.waitSeconds,
         queue,
       })
-      return { text: result.text, data: result.data }
+      const allJobIds = [
+        ...(Array.isArray(result.data?.generatedJobIds) ? result.data.generatedJobIds : []),
+        ...((result.data?.results ?? []).flatMap((item) => (Array.isArray(item.jobIds) ? item.jobIds : []))),
+      ]
+      return {
+        text: result.text,
+        data: {
+          ...result.data,
+          ...(allJobIds.length > 0 ? { jobIds: [...new Set(allJobIds)] } : {}),
+        },
+      }
     },
   })
 

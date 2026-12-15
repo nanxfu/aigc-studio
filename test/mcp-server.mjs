@@ -42,9 +42,9 @@ function json(res, code, payload) {
   res.end(body)
 }
 
-/** mock 本地 API：只实现 MCP 用到的 6 条路由。 */
+/** mock 本地 API：只实现 MCP 用到的路由并记录调用与客户端头。 */
 function createMockApi() {
-  const state = { calls: [], authFailures: 0, jobs: new Map(), generateBodies: [], batchBodies: [], sessionBodies: [], workshopOps: [], meshOptimizeBodies: [], cancelBodies: [], videoConcatBodies: [] }
+  const state = { calls: [], toolHeaders: [], authFailures: 0, jobs: new Map(), generateBodies: [], batchBodies: [], sessionBodies: [], workshopOps: [], meshOptimizeBodies: [], cancelBodies: [], videoConcatBodies: [] }
   let sequence = 0
   const server = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
@@ -54,6 +54,7 @@ function createMockApi() {
     }
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     state.calls.push(`${req.method} ${url.pathname}`)
+    if (req.headers['x-aigc-tool']) state.toolHeaders.push(String(req.headers['x-aigc-tool']))
     if (req.method === 'GET' && url.pathname === '/api/history') {
       json(res, 200, {
         items: [
@@ -267,6 +268,17 @@ function createMockApi() {
         res.end(glb)
         return
       }
+      if (reqPath.endsWith('.png')) {
+        const png = Buffer.alloc(24)
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png, 0)
+        png.writeUInt32BE(13, 8)
+        png.write('IHDR', 12, 'latin1')
+        png.writeUInt32BE(64, 16)
+        png.writeUInt32BE(64, 20)
+        res.writeHead(200, { 'content-type': 'image/png', 'content-length': png.length })
+        res.end(png)
+        return
+      }
       json(res, 404, { message: 'file not found' })
       return
     }
@@ -432,9 +444,11 @@ async function main() {
       assert.equal(workshop.inputSchema.properties.includeImage.type, 'boolean')
       const mesh3d = result.tools.find((tool) => tool.name === 'imagen_mesh3d')
       assert.equal(mesh3d.inputSchema.properties.includeImage.type, 'boolean')
-      // 流水线是纯编排工具：不应混入图片内联开关。
+      // 流水线是纯编排工具：不应混入图片内联开关，但允许挂载客户端侧 exportTo。
       const pipeline = result.tools.find((tool) => tool.name === 'imagen_pipeline')
       assert.equal(pipeline.inputSchema.properties.includeImage, undefined)
+      assert.equal(pipeline.inputSchema.properties.exportTo.type, 'string')
+      assert.equal(generate.inputSchema.properties.exportTo.type, 'string')
     })
 
     await check('initialize 声明 tasks 能力（异步任务层可用）', () => {
@@ -597,6 +611,49 @@ async function main() {
       })
       assert.equal(tooMany.isError, true)
       assert.match(tooMany.content[0].text, /最多/)
+    })
+
+    await check('P2：绝对路径可见、exportTo 跨项目导出与端到端 imagen_pipeline', async () => {
+      const { readFile } = await import('node:fs/promises')
+      const externalDir = join(root, 'external-project')
+
+      // 1) imagen_generate 带 exportTo 导出 PNG + 返回本机路径
+      const genExportPath = join(externalDir, 'hero.png')
+      const genRes = await session.client.request('tools/call', {
+        name: 'imagen_generate',
+        arguments: { prompt: 'minimalist icon', count: 1, waitSeconds: 2, exportTo: genExportPath },
+      })
+      assert.equal(genRes.isError, undefined)
+      assert.match(genRes.content[0].text, /本机路径：/)
+      assert.match(genRes.content[0].text, /已导出至：/)
+      const heroBytes = await readFile(genExportPath)
+      assert.equal(heroBytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+
+      // 2) 端到端 imagen_pipeline（generate.items → cutout → vectorize → exportTo 目录）
+      const iconsDir = join(externalDir, 'icons')
+      const pipeRes = await session.client.request('tools/call', {
+        name: 'imagen_pipeline',
+        arguments: {
+          generate: {
+            presetId: 'flux2-klein-4b',
+            items: [{ prompt: 'red health potion' }, { prompt: 'blue mana potion' }],
+          },
+          steps: ['cutout', 'vectorize'],
+          exportTo: `${iconsDir}/`,
+          waitSeconds: 5,
+        },
+      })
+      assert.equal(pipeRes.isError, undefined)
+      assert.match(pipeRes.content[0].text, /完成 2 张，失败 0 张/)
+      assert.match(pipeRes.content[0].text, /已导出至：/)
+      const icon1 = await readFile(join(iconsDir, '01.svg'), 'utf8')
+      const icon2 = await readFile(join(iconsDir, '02.svg'), 'utf8')
+      assert.match(icon1, /<svg/)
+      assert.match(icon2, /<svg/)
+
+      // 3) 请求头携带 x-aigc-tool
+      assert.ok(api.state.toolHeaders.includes('imagen_generate'))
+      assert.ok(api.state.toolHeaders.includes('imagen_pipeline'))
     })
 
     await check('tasks：tools/call 带 task 参数返回句柄，tasks/get 轮询到 completed', async () => {

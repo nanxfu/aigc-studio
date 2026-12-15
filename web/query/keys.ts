@@ -33,6 +33,7 @@ export const studioQueryKeys = {
   traces: () => ['studio', 'traces'] as const,
   tracesSummary: (params: Record<string, unknown>) => ['studio', 'traces', 'summary', params] as const,
   tracesRuns: (params: Record<string, unknown>) => ['studio', 'traces', 'runs', params] as const,
+  mcpStatus: () => ['studio', 'mcp-status'] as const,
   // 运行时预检按模型 + 来源 + 精度档缓存：同一组参数在表单反复重排时复用。
   runtimePlan: (params: Record<string, unknown>) => ['studio', 'runtime-plan', params] as const,
   // 灵感墙按「媒体类型 + 排序 + 周期」分桶；游标属于 pageParam，不进 key。

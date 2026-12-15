@@ -4757,3 +4757,194 @@ progress.ofs-shelf-progress-bar::-moz-progress-bar { background: var(--ofs-ink);
     flex-wrap: wrap;
   }
 }
+
+/* ── 设置弹窗 → MCP 接入中心 & 队列来源徽标 ─────────────────── */
+.ofs-mcp-client-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ofs-mcp-client-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: 10px;
+  background: var(--ofs-sunken);
+}
+
+.ofs-mcp-client-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ofs-mcp-client-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ofs-mcp-client-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ofs-ink);
+}
+
+.ofs-mcp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--ofs-hairline);
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: var(--ofs-ink-2);
+  background: var(--ofs-card-solid);
+}
+
+.ofs-mcp-badge.is-configured {
+  border-color: color-mix(in oklab, var(--ofs-ok) 35%, transparent);
+  color: var(--ofs-ok);
+}
+
+.ofs-mcp-badge.is-outdated {
+  border-color: color-mix(in oklab, var(--ofs-warn) 40%, transparent);
+  color: var(--ofs-warn-ink);
+}
+
+.ofs-mcp-badge.is-invalid_json {
+  border-color: color-mix(in oklab, var(--ofs-error) 35%, transparent);
+  color: var(--ofs-error);
+}
+
+.ofs-mcp-client-path {
+  font-family: var(--ofs-font-mono);
+  font-size: 11px;
+  color: var(--ofs-ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ofs-mcp-client-err {
+  margin: 0;
+  font-size: 11px;
+}
+
+.ofs-mcp-client-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ofs-mcp-snippet {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: 10px;
+  background: var(--ofs-sunken);
+  font-family: var(--ofs-font-mono);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--ofs-ink);
+  overflow-x: auto;
+  white-space: pre;
+}
+
+.ofs-mcp-copy-btn[data-copied="true"] {
+  border-color: color-mix(in oklab, var(--ofs-ok) 40%, transparent);
+  color: var(--ofs-ok);
+}
+
+.ofs-mcp-env-grid {
+  gap: 8px;
+}
+
+.ofs-mcp-env-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+}
+
+.ofs-mcp-env-key {
+  color: var(--ofs-ink-2);
+  flex-shrink: 0;
+}
+
+.ofs-mcp-env-val {
+  min-width: 0;
+  font-family: var(--ofs-font-mono);
+  font-size: 11px;
+  color: var(--ofs-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ofs-mcp-env-val.is-ok {
+  color: var(--ofs-ok);
+}
+
+.ofs-mcp-env-val.is-warn {
+  color: var(--ofs-warn-ink);
+}
+
+.ofs-mcp-activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ofs-mcp-activity-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: 8px;
+  background: var(--ofs-sunken);
+  font-size: 11.5px;
+}
+
+.ofs-mcp-activity-tool {
+  font-family: var(--ofs-font-mono);
+  font-weight: 500;
+  color: var(--ofs-ink);
+}
+
+.ofs-mcp-activity-meta {
+  color: var(--ofs-ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ofs-mcp-activity-time {
+  font-family: var(--ofs-font-mono);
+  font-size: 10.5px;
+  color: var(--ofs-ink-2);
+  flex-shrink: 0;
+}
+
+.ofs-queue-mcp-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid color-mix(in oklab, var(--ofs-accent) 35%, transparent);
+  color: var(--ofs-accent);
+  font-family: var(--ofs-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}

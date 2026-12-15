@@ -48,7 +48,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   const {
     appConfig, appVersion, backendSummaries, cloudInventory, colabLogin, defaultPreset, eventBus, eventsWatcher, workspaceDbManager,
     hardwareProbe, imageModelCatalog, kaggleLogin, localGpuSetup, localModels,
-    localSession, localWorkshop, loras, probes, queue, remoteSession,
+    localSession, localWorkshop, loras, mcpBridge, mcpTracker, probes, queue, remoteSession,
     runtimeEnvironment, session, settings, statePayload, telemetry, toolRegistry,
     trackTelemetry, traces, updateChecker, updateOwner, workspaceManager, workspaceSwitcher, llm,
   } = deps
@@ -93,7 +93,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     defaultPreset, remoteSession, localSession, runtimeEnvironment, imageModelCatalog,
     localModels, localWorkshop, hardwareProbe, localGpuSetup, loras, kaggleLogin,
     colabLogin, updateChecker, updateOwner, trackTelemetry, traces, log, semanticEngine,
-    causalScorer, cloudInventory, loraRecipes,
+    causalScorer, cloudInventory, loraRecipes, mcpBridge,
   })
   registerRoutes(ctx, routes)
 
@@ -190,5 +190,6 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     workspaceSwitcher,
     appConfig,
     cloudInventory,
+    recordApiRequest: mcpTracker?.recordRequest,
   }
 }

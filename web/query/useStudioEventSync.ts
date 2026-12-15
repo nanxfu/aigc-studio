@@ -170,11 +170,16 @@ export function useStudioEventSync({ enabled = true }: { enabled?: boolean } = {
         case SSE_EVENT_TYPES.JOB_FAILED:
         case SSE_EVENT_TYPES.COMPUTE_STATE:
           void queryClient.invalidateQueries({ queryKey: studioQueryKeys.state() })
+          void queryClient.invalidateQueries({ queryKey: studioQueryKeys.mcpStatus() })
           break
         case SSE_EVENT_TYPES.JOB_COMPLETED:
           void queryClient.invalidateQueries({ queryKey: studioQueryKeys.state() })
           void queryClient.invalidateQueries({ queryKey: studioQueryKeys.library() })
           void queryClient.invalidateQueries({ queryKey: studioQueryKeys.history() })
+          void queryClient.invalidateQueries({ queryKey: studioQueryKeys.mcpStatus() })
+          break
+        case SSE_EVENT_TYPES.MCP_ACTIVITY:
+          void queryClient.invalidateQueries({ queryKey: studioQueryKeys.mcpStatus() })
           break
         case SSE_EVENT_TYPES.LIBRARY_CHANGED:
           void queryClient.invalidateQueries({ queryKey: studioQueryKeys.library() })

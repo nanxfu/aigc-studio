@@ -242,6 +242,7 @@ export async function startHttpServer(options = {}) {
   const requestedPort = Number.isFinite(options.port) ? Math.trunc(options.port) : 0
   const devMode = options.devMode === true
   const hosted = options.hosted === true
+  const onApiRequest = typeof options.onApiRequest === 'function' ? options.onApiRequest : null
   const webDist = typeof options.webDist === 'string' && options.webDist ? resolve(options.webDist) : null
   const distRoot = webDist ? resolve(webDist) : null
   const routes = ctx.webServer.entries()
@@ -419,6 +420,11 @@ export async function startHttpServer(options = {}) {
     const route = routes.get(pathname)
     if (!route) {
       return sendError(res, 404, 'not_found', '接口不存在')
+    }
+    if (onApiRequest) {
+      try {
+        onApiRequest({ req, pathname })
+      } catch {}
     }
     try {
       await route.handler(req, res)

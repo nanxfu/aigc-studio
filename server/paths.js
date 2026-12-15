@@ -138,8 +138,8 @@ async function nearestExistingPath(path) {
  * @returns {Promise<{ ok: true, relative: string, absolute: string }
  *   | { ok: false, code: 'invalid_path', message: string }>}
  */
-export async function resolveWorkspaceWritePath(ctx, requested) {
-  const normalized = normalizeSaveTo(requested)
+export async function resolveWorkspaceWritePath(ctx, requested, options = {}) {
+  const normalized = normalizeSaveTo(requested, options)
   if (!normalized.ok) return normalized
 
   const root = resolve(workspaceRoot(ctx))

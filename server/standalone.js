@@ -196,6 +196,8 @@ export async function startStandalone(env = process.env) {
       tools,
       workspaceManager,
       appConfig,
+      dataDir,
+      appRoot: APP_ROOT,
       version: appVersion,
       onWorkspaceChanged: publishWorkspace,
     },
@@ -211,6 +213,7 @@ export async function startStandalone(env = process.env) {
     devMode,
     hosted,
     log,
+    onApiRequest: (info) => app.recordApiRequest?.(info),
   })
 
   // 7) 发现文件（M3.3）：MCP 等外部进程据此拿到端口与 Token。

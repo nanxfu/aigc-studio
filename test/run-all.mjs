@@ -69,6 +69,7 @@ const hostGroup = [
   'e2ee-host.mjs',
   'e2ee-interop.mjs',
   'mcp-server.mjs',
+  'mcp-bridge.mjs',
   'import-host.mjs',
   'settings-host.mjs',
   'ui-state-host.mjs',

@@ -48,6 +48,7 @@ import { createVastRoutes } from './vast.js'
 import { createVideoRoutes } from './video.js'
 import { createWorkshopRoutes } from './workshop.js'
 import { createWorkspaceRoutes } from './workspace.js'
+import { createMcpRoutes } from './mcp.js'
 
 export function registerAllRoutes({
   ctx,
@@ -87,6 +88,7 @@ export function registerAllRoutes({
   causalScorer,
   cloudInventory,
   loraRecipes = null,
+  mcpBridge = null,
 }) {
   return [
     // 独立浏览器态的一次性票据兑换由 HTTP 层的未鉴权分支执行（见 http-server.js）；
@@ -111,6 +113,8 @@ export function registerAllRoutes({
     }),
     // 应用内用户反馈：本地脱敏装配诊断快照后转发云端，与被动遥测开关解耦。
     ...createFeedbackRoutes({ ctx, appConfig, config, settings, session, appVersion, log }),
+    // 桌面端 MCP 接入中心：环境自检、配置写入与实时活动。
+    ...createMcpRoutes({ mcpBridge, log }),
     ...createJobRoutes({ ctx, queue, log, eventBus }),
     ...createFileRoutes({ ctx, log }),
     // 本地图片导入：拖入 / 选择 / 粘贴的 PNG、JPEG 落盘成与生成产物同构的「导入作品」。

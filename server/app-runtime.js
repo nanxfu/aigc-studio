@@ -42,6 +42,7 @@ import { createTraceLedger } from './traces.js'
 import { createUpdateChecker } from './update-check.js'
 import { createComputeLaneRouter } from './compute/lanes.ts'
 import { WorkspaceDbManager } from './db/manager.ts'
+import { createMcpBridge, createMcpTracker } from './mcp-bridge.js'
 
 export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLogger({ scope: 'app' }) } = {}) {
   const workspaceManager = extra.workspaceManager ?? null
@@ -358,6 +359,12 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     vastApi: extra.vastApi ?? null,
   })
   const eventsWatcher = createEventsWatcher({ eventBus, session, queue })
+  const mcpTracker = createMcpTracker({ eventBus, queue })
+  const mcpBridge = extra.mcpBridge ?? createMcpBridge({
+    dataDir: extra.dataDir || appConfig?.root || '',
+    appRoot: extra.appRoot || '',
+    tracker: mcpTracker,
+  })
   const workspaceDbManager = new WorkspaceDbManager({ dataDir: appConfig?.root, logger: log })
   const initialWorkspaceDir = workspaceManager?.current?.() || workspaceManager?.snapshot?.()?.current || ''
   if (initialWorkspaceDir) {
@@ -791,6 +798,6 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     localWorkshop, log, loras, probes, queue, remoteSession, runtimeEnvironment,
     selectedSession, session, settings, statePayload, telemetry, toolRegistry,
     trackTelemetry, traces, onTrace, updateChecker, updateOwner, workspaceDbManager, workspaceManager, workspaceSwitcher,
-    workspaceView, llm,
+    workspaceView, llm, mcpTracker, mcpBridge,
   }
 }

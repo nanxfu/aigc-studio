@@ -357,6 +357,13 @@ const SHAPES = {
       <circle cx="12" cy="14" r="0.8" fill="currentColor" stroke="none" />
     </>
   ),
+  plug: (
+    <>
+      <path d="M9.5 4.2v3.6M14.5 4.2v3.6" />
+      <path d="M7.2 7.8h9.6v3.4a4.8 4.8 0 0 1-9.6 0z" />
+      <path d="M12 16v3.8" />
+    </>
+  ),
 }
 
 export function Icon(props) {

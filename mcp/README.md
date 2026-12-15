@@ -58,12 +58,15 @@ node mcp/server.mjs --runtime D:\somewhere\runtime.json
 | `imagen_loras` | 本地目录 + `GET /api/local-gpu/loras` / `/api/lora-recipes` | 只读检索内置风格 LoRA、本地 LoRA 与配方 |
 | `imagen_poses` | `GET /api/poses/catalog` | 只读检索 5 视角姿势库 |
 | `imagen_mesh3d` | `POST /api/generate`（`tool=mesh3d` / `mesh3d-paint`）+ `/api/mesh3d/optimize` | 透明底单物体图转 3D `.glb`、已有白模重烘焙 PBR（`action="paint"`）及可选减面 |
-| `imagen_pipeline` | `POST /api/workshop/op` + `/api/workshop/vectorize` | 批量顺序执行工坊算子链 |
+| `imagen_pipeline` | `POST /api/generate` + `/api/workshop/op` + `/api/workshop/vectorize` | 支持 `paths` 或 `generate` 起步，串联 `presetId` / 自定义 `steps`（含 `upscale`）并直接落盘交付 |
 | `imagen_job_status` | `GET /api/job` | 只读查询任务实时状态、采样进度、产物路径与错误码 |
 | `imagen_video` | `POST /api/generate`（`tool=video`）/ `POST /api/video/concat` | Shot Studio 文/图生视频（首尾帧）与多镜头无损拼接 |
 
-默认返回文本（工作区相对路径 + 可读摘要）。`imagen_generate` / `imagen_batch` / `imagen_upscale` / `imagen_workshop` / `imagen_mesh3d`
+桌面端内置 **设置 → MCP 接入** 中心：自动检测 Node.js ≥ 20 与入口脚本、一键非破坏性合并写入 Cursor / Claude Code / Claude Desktop / Windsurf / Antigravity 配置，并实时显示外部 MCP 调用与任务动态。
+
+默认返回文本（工作区相对路径 + 本机绝对路径 + 可读摘要）。`imagen_generate` / `imagen_batch` / `imagen_upscale` / `imagen_workshop` / `imagen_mesh3d`
 支持可选参数 `includeImage: true`，追加图片内容块；默认关闭，避免几 MB 的 base64 卡住客户端。
+`imagen_generate` / `imagen_batch` / `imagen_upscale` / `imagen_workshop` / `imagen_mesh3d` / `imagen_video` / `imagen_pipeline` 还支持 MCP 专属可选参数 `exportTo`（可传外部代码库相对路径或绝对路径），由 MCP 进程直接将最终 PNG / SVG / GLB / MP4 落盘到外部工程目录，不经过服务端工作区沙箱。
 异步长任务支持 MCP Tasks（`tools/call` 携带 `task` 参数）：客户端通过 `tasks/get` / `tasks/result` 轮询进度与结果，`tasks/cancel` 会联动调用 `POST /api/job/cancel` 中止底层 GPU 任务。
 
 ## Prompts 与 Resources

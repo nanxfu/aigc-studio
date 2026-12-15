@@ -16,6 +16,7 @@ export const SSE_EVENT_TYPES = Object.freeze({
   LIBRARY_CHANGED: 'library.changed',
   WORKSPACE_SWITCHED: 'workspace.switched',
   LOCAL_LORA_DOWNLOAD: 'local-lora.download',
+  MCP_ACTIVITY: 'mcp.activity',
 } as const)
 
 export type SseEventType = (typeof SSE_EVENT_TYPES)[keyof typeof SSE_EVENT_TYPES]
@@ -68,6 +69,13 @@ export interface LocalLoraDownloadEventPayload {
   downloads: LocalLoraDownloadItem[]
 }
 
+export interface McpActivityEventPayload {
+  tool?: string
+  path?: string
+  method?: string
+  timestamp: string
+}
+
 export interface ConnectedEventPayload {
   protocolVersion: string
   workspace?: string
@@ -88,6 +96,7 @@ export interface SseEventPayloadMap {
   [SSE_EVENT_TYPES.LIBRARY_CHANGED]: LibraryChangedEventPayload
   [SSE_EVENT_TYPES.WORKSPACE_SWITCHED]: WorkspaceSwitchedEventPayload
   [SSE_EVENT_TYPES.LOCAL_LORA_DOWNLOAD]: LocalLoraDownloadEventPayload
+  [SSE_EVENT_TYPES.MCP_ACTIVITY]: McpActivityEventPayload
 }
 
 export interface SseEventEnvelope<T extends SseEventType = SseEventType> {

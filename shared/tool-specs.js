@@ -602,19 +602,60 @@ const mesh3dParameters = {
   },
 }
 
+const pipelineGenerateParameters = {
+  type: 'object',
+  additionalProperties: false,
+  description:
+    '可选：作为流水线起点先生成 1 至多张底图，再自动交给后续后处理步骤（传 prompt 或 items；与 paths 互斥）',
+  properties: {
+    prompt: { type: 'string', description: '单条英文提示词（可配合 count 生成多张变体，与 items 二选一）' },
+    negativePrompt: generateParameters.properties.negativePrompt,
+    items: batchParameters.properties.items,
+    presetId: generateParameters.properties.presetId,
+    provider: CLOUD_PROVIDER_PARAMETER,
+    variantId: generateParameters.properties.variantId,
+    generationTier: generateParameters.properties.generationTier,
+    runtimePlan: generateParameters.properties.runtimePlan,
+    width: generateParameters.properties.width,
+    height: generateParameters.properties.height,
+    steps: generateParameters.properties.steps,
+    cfg: generateParameters.properties.cfg,
+    seed: generateParameters.properties.seed,
+    count: {
+      type: 'integer',
+      minimum: LIMITS.count.min,
+      maximum: WORKSHOP_PIPELINE.maxImages,
+      description: `单 prompt 生成张数（1-${WORKSHOP_PIPELINE.maxImages}，默认 1）`,
+    },
+    lora: generateParameters.properties.lora,
+    loras: generateParameters.properties.loras,
+    loraRecipeId: generateParameters.properties.loraRecipeId,
+    controlnet: controlnetParameters,
+    references: generateParameters.properties.references,
+  },
+}
+
 const pipelineParameters = {
   type: 'object',
   additionalProperties: false,
-  required: ['presetId', 'paths'],
   properties: {
     presetId: {
       type: 'string',
       enum: WORKSHOP_PIPELINE.presets.map((preset) => preset.id),
       description:
-        '流水线预设：' +
+        '流水线预设（与 steps 二选一）：' +
         WORKSHOP_PIPELINE.presets
           .map((preset) => `${preset.id}（${preset.label.zh}：${preset.steps.map((step) => step.op).join(' → ')}）`)
           .join('；'),
+    },
+    steps: {
+      type: 'array',
+      minItems: 1,
+      maxItems: WORKSHOP_PIPELINE.maxSteps,
+      items: { type: 'string', enum: [...WORKSHOP_PIPELINE.customSteps] },
+      description:
+        `自定义后处理步骤链（1-${WORKSHOP_PIPELINE.maxSteps} 步，与 presetId 二选一）：` +
+        '支持 cutout / pbr / depth-fx / relight / upscale / vectorize（vectorize 只能在最后一步）',
     },
     paths: {
       type: 'array',
@@ -622,18 +663,24 @@ const pipelineParameters = {
       maxItems: WORKSHOP_PIPELINE.maxImages,
       items: { type: 'string' },
       description:
-        `源图路径列表（1-${WORKSHOP_PIPELINE.maxImages} 张，均为 ${OUTPUT_DIR}/ 内作品）。` +
+        `源图路径列表（1-${WORKSHOP_PIPELINE.maxImages} 张，均为 ${OUTPUT_DIR}/ 内作品；与 generate 互斥）。` +
         '逐图顺序执行整条算子链，单图任一步失败只淘汰该图，不阻断同批其余图片',
     },
+    generate: pipelineGenerateParameters,
     execution: {
       type: 'string',
       enum: ['local', 'cloud'],
       description: '可选：GPU 阶段执行位置（仅支持本机 CUDA 混合调度的模型可传 local），省略由宿主自动选择',
     },
+    saveTo: {
+      type: 'string',
+      description:
+        '可选：把最终产物同时交付到工作区内的相对路径（如 docs/assets/potion；多图自动补 -01/-02，矢量化补 .svg，其余补 .png）',
+    },
     waitSeconds: {
       type: 'integer',
       description:
-        `可选：整批总等待秒数（${LIMITS.waitSeconds.min}-${LIMITS.waitSeconds.max}，默认 ${LIMITS.waitSeconds.default}）。` +
+        `可选：整条流水线总等待秒数（${LIMITS.waitSeconds.min}-${LIMITS.waitSeconds.max}，默认 ${LIMITS.waitSeconds.default}）。` +
         '预算用尽时返回已完成与未完成情况，未完成任务仍在后台继续',
     },
   },
@@ -847,11 +894,12 @@ export const TOOL_SPECS = Object.freeze([
   Object.freeze({
     name: 'imagen_pipeline',
     description:
-      `对 ${OUTPUT_DIR}/ 内的多张作品顺序执行一条工坊算子链（批量流水线）：` +
-      '前一阶段的产物作为后一阶段的输入，逐图推进，单图任一步失败只淘汰该图，不阻断同批其余图片。' +
-      '预设：' +
-      WORKSHOP_PIPELINE.presets.map((preset) => `${preset.id}（${preset.label.zh}）`).join('、') +
-      '。适合「先批量抠图、再批量矢量化 / 拆 PBR」这类游戏资产收尾，比逐张反复调用 imagen_workshop 更省往返。',
+      `按顺序执行一条「生图（可选） → 工坊/放大处理 → 交付」复合流水线：` +
+      `支持直接传入 generate（prompt / items 先批量出图）或传入 ${OUTPUT_DIR}/ 内已有 paths，` +
+      '再串联预设（' +
+      WORKSHOP_PIPELINE.presets.map((preset) => `${preset.id}：${preset.label.zh}`).join('、') +
+      '）或自定义 steps（cutout / pbr / depth-fx / relight / upscale / vectorize）。' +
+      '单图任一步失败只淘汰该图，不阻断同批其余图片；传 saveTo（或 MCP 侧 exportTo）可直接落盘交付，一次调用完成整套资产制作。',
     parameters: pipelineParameters,
   }),
   Object.freeze({

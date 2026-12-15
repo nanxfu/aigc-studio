@@ -15,8 +15,8 @@
  */
 
 import { randomBytes } from 'node:crypto'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
@@ -46,7 +46,9 @@ import { TOOL_SPECS, toolSpecOf } from '../shared/tool-specs.js'
 import { defaultDataDir } from '../server/app-config.js'
 import { parseImageHeader } from '../server/image-meta.js'
 import { normalizeControl, normalizeReference, normalizeReferences } from '../server/jobs/validator.js'
+import { normalizeSaveTo } from '../server/paths.js'
 import { normalizePoseDepthBase64 } from '../server/poses.js'
+import { resolvePipelinePlan } from '../server/workshop-pipeline.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SERVER_NAME = 'aigc-studio'
@@ -169,6 +171,7 @@ async function apiFetch(runtime, pathname, { method = 'GET', body = null, query 
     authorization: `Bearer ${runtime.token}`,
     accept: 'application/json',
     'x-aigc-client': 'mcp',
+    ...(typeof runtime?._toolName === 'string' && runtime._toolName ? { 'x-aigc-tool': runtime._toolName } : {}),
   }
   if (body !== null) headers['content-type'] = 'application/json'
   let res
@@ -212,6 +215,7 @@ async function apiFetchBinary(runtime, pathname, { query = null, timeoutMs = 300
   const headers = {
     authorization: `Bearer ${runtime.token}`,
     'x-aigc-client': 'mcp',
+    ...(typeof runtime?._toolName === 'string' && runtime._toolName ? { 'x-aigc-tool': runtime._toolName } : {}),
   }
   let res
   try {
@@ -240,9 +244,102 @@ async function apiFetchBinary(runtime, pathname, { query = null, timeoutMs = 300
   return Buffer.from(await res.arrayBuffer())
 }
 
+// ---- 路径解析与跨项目导出 ------------------------------------------------
+
+function resolveWorkspaceFilePath(runtime, relPath) {
+  const workspace = typeof runtime?.workspace === 'string' ? runtime.workspace.trim() : ''
+  const clean = typeof relPath === 'string' ? relPath.trim() : ''
+  if (!workspace || !clean || clean.includes('\0') || isAbsolute(clean)) return ''
+  const root = resolve(workspace)
+  const abs = resolve(root, ...clean.split(/[\\/]+/).filter(Boolean))
+  const rel = relative(root, abs)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return ''
+  return abs
+}
+
+function resolveWorkspaceSavePath(runtime, requested, defaultExtension) {
+  const workspace = typeof runtime?.workspace === 'string' ? runtime.workspace.trim() : ''
+  if (!workspace) {
+    throw new ToolError('invalid_request', '当前服务未提供工作区根目录，无法写入 saveTo（可使用 exportTo 导出到当前项目目录）')
+  }
+  const normalized = normalizeSaveTo(requested, { defaultExtension })
+  if (!normalized.ok) throw new ToolError('invalid_request', normalized.message)
+  const root = resolve(workspace)
+  const abs = resolve(root, ...normalized.relative.split('/'))
+  const rel = relative(root, abs)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+    throw new ToolError('invalid_request', 'saveTo 超出了工作区范围')
+  }
+  return { relative: normalized.relative, absolute: abs }
+}
+
+function appendNumberedName(basePath, index, total, channel, ext) {
+  const pad = String(index + 1).padStart(2, '0')
+  const cleanChannel = typeof channel === 'string' && channel.trim() ? `-${channel.trim()}` : ''
+  const parsedExt = extname(basePath)
+  const finalExt = parsedExt || (ext ? `.${ext}` : '')
+  const stem = parsedExt ? basePath.slice(0, -parsedExt.length) : basePath
+  const seq = total > 1 ? `-${pad}` : ''
+  return `${stem}${seq}${cleanChannel}${finalExt}`
+}
+
+async function exportArtifacts(runtime, rawExportTo, items, { defaultExt = 'png' } = {}) {
+  const raw = typeof rawExportTo === 'string' ? rawExportTo.trim() : ''
+  if (!raw) return { exported: [], errors: [] }
+  if (raw.includes('\0')) throw new ToolError('invalid_request', 'exportTo 含有非法字符')
+  const list = Array.isArray(items) ? items.filter(Boolean) : []
+  if (list.length === 0) return { exported: [], errors: [] }
+
+  const resolvedBase = isAbsolute(raw) ? resolve(raw) : resolve(process.cwd(), raw)
+  const endsWithSlash = raw.endsWith('/') || raw.endsWith('\\')
+  const existingIsDir = await stat(resolvedBase).then((s) => s.isDirectory()).catch(() => false)
+  const hasExt = Boolean(extname(resolvedBase))
+  const treatAsDir = endsWithSlash || existingIsDir || (!hasExt && list.length > 1)
+
+  const exported = []
+  const errors = []
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i]
+    const itemExt = typeof item.svg === 'string'
+      ? 'svg'
+      : extname(item.relPath || '').replace(/^\./, '') || defaultExt
+    const idx = Number.isInteger(item.index) ? item.index : i
+    const channel = typeof item.channel === 'string' && item.channel.trim() ? item.channel.trim() : ''
+    let destPath
+    if (treatAsDir) {
+      const pad = String(idx + 1).padStart(2, '0')
+      const baseName = item.namePrefix
+        ? `${item.namePrefix}${list.length > 1 ? `-${pad}` : ''}${channel ? `-${channel}` : ''}`
+        : channel && list.length === 1
+          ? channel
+          : `${pad}${channel ? `-${channel}` : ''}`
+      destPath = join(resolvedBase, `${baseName}.${itemExt}`)
+    } else {
+      destPath = appendNumberedName(resolvedBase, idx, list.length, channel, itemExt)
+    }
+    try {
+      await mkdir(dirname(destPath), { recursive: true })
+      if (typeof item.svg === 'string') {
+        await writeFile(destPath, item.svg, 'utf8')
+      } else if (Buffer.isBuffer(item.buffer)) {
+        await writeFile(destPath, item.buffer)
+      } else if (item.relPath) {
+        const buf = await apiFetchBinary(runtime, '/api/file', { query: { path: item.relPath }, timeoutMs: 60000 })
+        await writeFile(destPath, buf)
+      } else {
+        continue
+      }
+      exported.push(destPath)
+    } catch (error) {
+      errors.push(`${destPath}: ${error?.message || String(error)}`)
+    }
+  }
+  return { exported, errors }
+}
+
 // ---- 格式化 -------------------------------------------------------------
 
-function formatJob(job) {
+function formatJob(job, runtime = null) {
   if (!job) return '任务不存在'
   const lines = []
   lines.push(`任务 ${job.id}：${job.status}${job.seconds != null ? `（${job.seconds}s）` : ''}`)
@@ -263,9 +360,15 @@ function formatJob(job) {
   if (job.output?.images?.length) {
     lines.push('产物：')
     for (const image of job.output.images) {
-      lines.push(`- ${image.path}（${image.width}×${image.height}，seed ${image.seed}）`)
+      const channelTag = image.channel ? `[${image.channel}] ` : ''
+      lines.push(`- ${channelTag}${image.path}（${image.width}×${image.height}，seed ${image.seed}）`)
+      const abs = resolveWorkspaceFilePath(runtime, image.path)
+      if (abs) lines.push(`  本机路径：${abs}`)
     }
-    for (const path of job.output.deliveredPaths ?? []) lines.push(`已交付至：${path}`)
+    for (const path of job.output.deliveredPaths ?? []) {
+      const abs = resolveWorkspaceFilePath(runtime, path)
+      lines.push(`已交付至：${path}${abs ? `（本机路径：${abs}）` : ''}`)
+    }
   } else if (job.status === 'cancelled') {
     lines.push('任务已取消，没有可展示的图片。')
   } else if (job.status !== 'done') {
@@ -293,14 +396,17 @@ function formatSession(state) {
   return lines.filter(Boolean).join('\n')
 }
 
-function formatHistory(payload) {
+function formatHistory(payload, runtime = null) {
   const items = Array.isArray(payload?.items) ? payload.items : []
   if (items.length === 0) return '还没有生成记录。'
   const lines = []
   for (const item of items) {
     lines.push(`${item.createdAt ?? item.dir} · ${item.presetId ?? '未知预设'}`)
     lines.push(`  ${String(item.prompt ?? '').slice(0, 120)}`)
-    for (const image of item.images ?? []) lines.push(`  ${image.path}`)
+    for (const image of item.images ?? []) {
+      const abs = resolveWorkspaceFilePath(runtime, image.path)
+      lines.push(`  ${image.path}${abs ? `（本机路径：${abs}）` : ''}`)
+    }
   }
   return lines.join('\n')
 }
@@ -408,8 +514,12 @@ function sleepAbortable(ms, signal) {
 }
 
 function stripMcpArgs(args) {
-  const { includeImage, ...rest } = args ?? {}
-  return { rest, includeImage: includeImage === true }
+  const { includeImage, exportTo, ...rest } = args ?? {}
+  return {
+    rest,
+    includeImage: includeImage === true,
+    exportTo: typeof exportTo === 'string' ? exportTo.trim() : '',
+  }
 }
 
 /** 云端预设自动补 provider，避免 MCP 漏传后被当前本机/Worker 来源拒绝。 */
@@ -617,7 +727,8 @@ async function callTool(name, args, options, taskContext = null) {
     return { content: [{ type: 'text', text: formatRecipes(args ?? {}) }] }
   }
   // 流水线纯路由本地 HTTP：仍需要 runtime（不做脱离应用的本地计算）。
-  const runtime = await loadRuntime(options)
+  const baseRuntime = await loadRuntime(options)
+  const runtime = { ...baseRuntime, _toolName: name }
   if (taskContext) taskContext.runtime = runtime
 
   if (name === 'imagen_mesh3d') {
@@ -633,7 +744,7 @@ async function callTool(name, args, options, taskContext = null) {
   }
 
   if (name === 'imagen_generate') {
-    const { rest, includeImage } = stripMcpArgs(args)
+    const { rest, includeImage, exportTo } = stripMcpArgs(args)
     const prepared = withPresetProvider(await prepareMcpGenerationArgs(runtime, rest, { allowReference: true }))
     const job = await apiFetch(runtime, '/api/generate', {
       method: 'POST',
@@ -645,13 +756,24 @@ async function callTool(name, args, options, taskContext = null) {
       return { content: [{ type: 'text', text: `任务 ${job?.id ?? ''} 已取消` }] }
     }
     const final = await waitJob(runtime, job.id, clampWaitSeconds(prepared.waitSeconds, taskContext), taskContext)
-    const content = [{ type: 'text', text: formatJob(final ?? job) }]
+    let text = formatJob(final ?? job, runtime)
+    if (exportTo && final?.status === 'done' && Array.isArray(final.output?.images) && final.output.images.length > 0) {
+      const { exported, errors } = await exportArtifacts(
+        runtime,
+        exportTo,
+        final.output.images.map((img, index) => ({ relPath: img.path, channel: img.channel, index })),
+        { defaultExt: 'png' },
+      )
+      if (exported.length > 0) text += `\n已导出至：\n${exported.map((p) => `- ${p}`).join('\n')}`
+      if (errors.length > 0) text += `\n导出失败：\n${errors.map((e) => `- ${e}`).join('\n')}`
+    }
+    const content = [{ type: 'text', text }]
     if (includeImage && final?.status === 'done') content.push(...(await inlineImages(runtime, final)))
     return { content }
   }
 
   if (name === 'imagen_batch') {
-    const { rest, includeImage } = stripMcpArgs(args)
+    const { rest, includeImage, exportTo } = stripMcpArgs(args)
     const preparedBatch = withPresetProvider(await prepareMcpGenerationArgs(runtime, rest, { allowReference: false }))
     const items = Array.isArray(preparedBatch.items) ? preparedBatch.items : []
     if (items.length === 0) throw new ToolError('invalid_request', 'items 必须是非空数组')
@@ -697,19 +819,44 @@ async function callTool(name, args, options, taskContext = null) {
       record.job = await waitJob(runtime, record.jobId, Math.ceil(remaining / 1000), taskContext)
     }
     const lines = [`批量任务 ${submitted.length} 条（预算 ${budget}s）：`]
-    submitted.forEach((record, index) => {
+    const batchExportItems = []
+    for (let index = 0; index < submitted.length; index += 1) {
+      const record = submitted[index]
       const label = `#${index + 1}`
       if (record.error) {
         lines.push(`${label} 提交失败：${record.error.code} ${record.error.message}`)
-        return
+        continue
       }
       const job = record.job
+      const imgs = Array.isArray(job?.output?.images) ? job.output.images : []
+      const absList = imgs.map((image) => resolveWorkspaceFilePath(runtime, image.path)).filter(Boolean)
       lines.push(
         `${label} ${job?.status ?? '进行中'} · jobId=${record.jobId}` +
-          (job?.output?.images?.length ? ` · ${job.output.images.map((image) => image.path).join('、')}` : '') +
+          (imgs.length ? ` · ${imgs.map((image) => image.path).join('、')}` : '') +
+          (absList.length ? `（本机路径：${absList.join('、')}）` : '') +
           (job?.error ? ` · 失败：${job.error.code} ${job.error.message}` : ''),
       )
-    })
+      if (job?.status === 'done' && imgs.length > 0) {
+        const itemExportTo = typeof record.item?.exportTo === 'string' ? record.item.exportTo.trim() : ''
+        if (itemExportTo) {
+          const { exported, errors } = await exportArtifacts(
+            runtime,
+            itemExportTo,
+            imgs.map((img, idx) => ({ relPath: img.path, channel: img.channel, index: idx })),
+            { defaultExt: 'png' },
+          )
+          if (exported.length > 0) lines.push(`  已导出至：${exported.join('、')}`)
+          if (errors.length > 0) lines.push(`  导出失败：${errors.join('、')}`)
+        } else if (exportTo) {
+          for (const img of imgs) batchExportItems.push({ relPath: img.path, channel: img.channel, index })
+        }
+      }
+    }
+    if (exportTo && batchExportItems.length > 0) {
+      const { exported, errors } = await exportArtifacts(runtime, exportTo, batchExportItems, { defaultExt: 'png' })
+      if (exported.length > 0) lines.push(`已导出至：\n${exported.map((p) => `- ${p}`).join('\n')}`)
+      if (errors.length > 0) lines.push(`导出失败：\n${errors.map((e) => `- ${e}`).join('\n')}`)
+    }
     const content = [{ type: 'text', text: lines.join('\n') }]
     if (includeImage) {
       for (const record of submitted) {
@@ -720,7 +867,7 @@ async function callTool(name, args, options, taskContext = null) {
   }
 
   if (name === 'imagen_upscale') {
-    const { rest, includeImage } = stripMcpArgs(args)
+    const { rest, includeImage, exportTo } = stripMcpArgs(args)
     const requested = typeof rest.path === 'string' ? rest.path.trim() : ''
     if (!requested) throw new ToolError('invalid_request', 'path 不能为空')
     const workspace = typeof runtime.workspace === 'string' ? runtime.workspace : ''
@@ -749,7 +896,18 @@ async function callTool(name, args, options, taskContext = null) {
       return { content: [{ type: 'text', text: `任务 ${job?.id ?? ''} 已取消` }] }
     }
     const final = await waitJob(runtime, job.id, clampWaitSeconds(rest.waitSeconds, taskContext), taskContext)
-    const content = [{ type: 'text', text: formatJob(final ?? job) }]
+    let text = formatJob(final ?? job, runtime)
+    if (exportTo && final?.status === 'done' && Array.isArray(final.output?.images) && final.output.images.length > 0) {
+      const { exported, errors } = await exportArtifacts(
+        runtime,
+        exportTo,
+        final.output.images.map((img, index) => ({ relPath: img.path, index })),
+        { defaultExt: 'png' },
+      )
+      if (exported.length > 0) text += `\n已导出至：${exported.join('、')}`
+      if (errors.length > 0) text += `\n导出失败：${errors.join('、')}`
+    }
+    const content = [{ type: 'text', text }]
     if (includeImage && final?.status === 'done') content.push(...(await inlineImages(runtime, final)))
     return { content }
   }
@@ -759,7 +917,7 @@ async function callTool(name, args, options, taskContext = null) {
     const payload = await apiFetch(runtime, '/api/history', {
       query: { limit: Number.isFinite(limit) ? Math.max(1, Math.round(limit)) : undefined },
     })
-    return { content: [{ type: 'text', text: formatHistory(payload) }] }
+    return { content: [{ type: 'text', text: formatHistory(payload, runtime) }] }
   }
 
   if (name === 'imagen_cancel') {
@@ -794,7 +952,7 @@ async function callTool(name, args, options, taskContext = null) {
   }
 
   if (name === 'imagen_workshop') {
-    const { rest, includeImage } = stripMcpArgs(args)
+    const { rest, includeImage, exportTo } = stripMcpArgs(args)
     const op = String(rest.op ?? '').trim()
     const rawPaths = Array.isArray(rest.paths) && rest.paths.length > 0
       ? rest.paths
@@ -804,41 +962,33 @@ async function callTool(name, args, options, taskContext = null) {
 
     if (op === 'vectorize') {
       const lines = []
-      for (const imgPath of targetPaths) {
+      const svgExports = []
+      for (let idx = 0; idx < targetPaths.length; idx += 1) {
+        const imgPath = targetPaths[idx]
         const result = await apiFetch(runtime, '/api/workshop/vectorize', {
           method: 'POST',
           body: { path: imgPath },
           timeoutMs: 60000,
         })
         let savedTo = ''
+        let savedAbs = ''
         if (targetPaths.length === 1 && typeof rest.saveTo === 'string' && rest.saveTo.trim()) {
-          const workspace = typeof runtime.workspace === 'string' ? runtime.workspace : ''
-          const normalized = rest.saveTo.trim().replace(/\\/g, '/')
-          const rawSave = normalized.endsWith('.svg') ? normalized : `${normalized}.svg`
-          const baseDir = workspace ? resolve(workspace) : ''
-          const abs = baseDir ? resolve(baseDir, rawSave) : ''
-          const rel = baseDir ? relative(baseDir, abs).replace(/\\/g, '/') : ''
-          if (
-            !baseDir
-            || isAbsolute(rawSave)
-            || !rel
-            || rel.startsWith('..')
-            || isAbsolute(rel)
-            || rel === 'outputs'
-            || rel.startsWith('outputs/')
-            || rel === '.aigc-studio'
-            || rel.startsWith('.aigc-studio/')
-          ) {
-            throw new ToolError('invalid_request', 'saveTo 必须是工作区内合法相对路径')
-          }
-          await mkdir(dirname(abs), { recursive: true })
-          await writeFile(abs, String(result?.svg ?? ''), 'utf8')
-          savedTo = rel
+          const target = resolveWorkspaceSavePath(runtime, rest.saveTo, 'svg')
+          await mkdir(dirname(target.absolute), { recursive: true })
+          await writeFile(target.absolute, String(result?.svg ?? ''), 'utf8')
+          savedTo = target.relative
+          savedAbs = target.absolute
         }
+        if (exportTo) svgExports.push({ svg: String(result?.svg ?? ''), index: idx })
         lines.push(
           `- ${imgPath}：SVG 矢量化完成（${result?.width ?? '?'}×${result?.height ?? '?'}，${result?.bytes ?? 0} B` +
-          `${savedTo ? `，已保存至 ${savedTo}` : ''}）`,
+          `${savedTo ? `，已保存至 ${savedTo}${savedAbs ? `（本机路径：${savedAbs}）` : ''}` : ''}）`,
         )
+      }
+      if (exportTo && svgExports.length > 0) {
+        const { exported, errors } = await exportArtifacts(runtime, exportTo, svgExports, { defaultExt: 'svg' })
+        if (exported.length > 0) lines.push(`已导出至：\n${exported.map((p) => `- ${p}`).join('\n')}`)
+        if (errors.length > 0) lines.push(`导出失败：\n${errors.map((e) => `- ${e}`).join('\n')}`)
       }
       return { content: [{ type: 'text', text: lines.join('\n') }] }
     }
@@ -861,12 +1011,24 @@ async function callTool(name, args, options, taskContext = null) {
       }
     }
     const content = []
-    for (const item of submitted) {
+    const exportItems = []
+    for (let idx = 0; idx < submitted.length; idx += 1) {
+      const item = submitted[idx]
       if (taskContext?.cancelled) break
       const remainSec = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
       const job = remainSec > 0 ? await waitJob(runtime, item.jobId, remainSec, taskContext) : { id: item.jobId, status: 'queued' }
-      lines.push(`${item.path} → ${formatJob(job)}`)
+      lines.push(`${item.path} → ${formatJob(job, runtime)}`)
+      if (exportTo && job?.status === 'done' && Array.isArray(job.output?.images)) {
+        for (const img of job.output.images) {
+          exportItems.push({ relPath: img.path, channel: img.channel, index: idx })
+        }
+      }
       if (includeImage && job?.status === 'done') content.push(...(await inlineImages(runtime, job)))
+    }
+    if (exportTo && exportItems.length > 0) {
+      const { exported, errors } = await exportArtifacts(runtime, exportTo, exportItems, { defaultExt: 'png' })
+      if (exported.length > 0) lines.push(`已导出至：\n${exported.map((p) => `- ${p}`).join('\n')}`)
+      if (errors.length > 0) lines.push(`导出失败：\n${errors.map((e) => `- ${e}`).join('\n')}`)
     }
     content.unshift({ type: 'text', text: lines.join('\n') || '没有提交任何工坊任务。' })
     return { content }
@@ -958,7 +1120,7 @@ async function callTool(name, args, options, taskContext = null) {
     const jobId = String(args?.jobId ?? '').trim()
     if (!jobId) throw new ToolError('invalid_request', 'jobId 不能为空')
     const job = await apiFetch(runtime, '/api/job', { query: { id: jobId } })
-    return { content: [{ type: 'text', text: formatJob(job) }] }
+    return { content: [{ type: 'text', text: formatJob(job, runtime) }] }
   }
 
   throw new ToolError('unknown_tool', `未知工具：${name}`)
@@ -1025,10 +1187,12 @@ async function callMesh3d(runtime, args, includeImage, taskContext = null) {
     return { content: [{ type: 'text', text: `任务 ${job?.id ?? ''} 已取消` }] }
   }
   const final = await waitJob(runtime, job.id, clampWaitSeconds(args?.waitSeconds, taskContext), taskContext)
-  const lines = [formatJob(final ?? job)]
+  const lines = [formatJob(final ?? job, runtime)]
   const content = []
+  const exportTo = typeof args?.exportTo === 'string' ? args.exportTo.trim() : ''
 
   const meshPath = final?.output?.images?.[0]?.path
+  let exportTargetRelPath = meshPath || ''
   if (meshPath && typeof args.optimizePreset === 'string' && args.optimizePreset.trim() && final?.status === 'done') {
     const optimizeBody = { path: meshPath, preset: args.optimizePreset.trim() }
     if (args.optimizeTargetFaces !== undefined) optimizeBody.targetFaces = args.optimizeTargetFaces
@@ -1040,15 +1204,30 @@ async function callMesh3d(runtime, args, includeImage, taskContext = null) {
         timeoutMs: 180000,
       })
       const report = optimized?.report ?? {}
+      const optPath = optimized?.entry?.image?.path || ''
+      if (optPath) exportTargetRelPath = optPath
+      const optAbs = optPath ? resolveWorkspaceFilePath(runtime, optPath) : ''
       lines.push(
-        `游戏资产已生成：${optimized?.entry?.image?.path ?? '—'}` +
+        `游戏资产已生成：${optPath || '—'}` +
           `（${report.originalFaces ?? '?'} → ${report.finalFaces ?? '?'} 面，后端 ${report.backend ?? '?'}` +
           `${report.decimated === false ? '，面数已在目标范围内未减面' : ''}）`,
       )
+      if (optAbs) lines.push(`  本机路径：${optAbs}`)
     } catch (error) {
       // 后处理失败不改写已成功的 3D 结果：原始模型仍然可用。
       lines.push(`游戏资产后处理失败：${error?.message || String(error)}（原始模型已保留）`)
     }
+  }
+
+  if (exportTo && final?.status === 'done' && exportTargetRelPath) {
+    const { exported, errors } = await exportArtifacts(
+      runtime,
+      exportTo,
+      [{ relPath: exportTargetRelPath, index: 0 }],
+      { defaultExt: 'glb' },
+    )
+    if (exported.length > 0) lines.push(`已导出至：\n${exported.map((p) => `- ${p}`).join('\n')}`)
+    if (errors.length > 0) lines.push(`导出失败：\n${errors.map((e) => `- ${e}`).join('\n')}`)
   }
 
   content.push({ type: 'text', text: lines.join('\n') })
@@ -1059,6 +1238,7 @@ async function callMesh3d(runtime, args, includeImage, taskContext = null) {
 /** 视频生成与多镜头拼接（`imagen_video`）。 */
 async function callVideo(runtime, args, taskContext = null) {
   const action = args?.action === 'concat' ? 'concat' : 'generate'
+  const exportTo = typeof args?.exportTo === 'string' ? args.exportTo.trim() : ''
   if (action === 'concat') {
     const paths = Array.isArray(args?.paths) ? args.paths.map((item) => String(item ?? '').trim()).filter(Boolean) : []
     if (paths.length < 2) throw new ToolError('invalid_request', 'action="concat" 至少需要 2 段视频路径')
@@ -1072,10 +1252,17 @@ async function callVideo(runtime, args, taskContext = null) {
       timeoutMs: 180000,
     })
     const image = merged?.entry?.image
+    const abs = image?.path ? resolveWorkspaceFilePath(runtime, image.path) : ''
     const lines = [
       `视频拼接完成（${merged?.count ?? paths.length} 段 · ${merged?.mode === 'copy' ? '无损流拷贝' : '兼容重编码'}）：`,
       ...(image?.path ? [`- ${image.path}（${image.width ?? '?'}×${image.height ?? '?'}${image.duration != null ? ` · ${image.duration}s` : ''}）`] : []),
+      ...(abs ? [`  本机路径：${abs}`] : []),
     ]
+    if (exportTo && image?.path) {
+      const { exported, errors } = await exportArtifacts(runtime, exportTo, [{ relPath: image.path, index: 0 }], { defaultExt: 'mp4' })
+      if (exported.length > 0) lines.push(`已导出至：\n${exported.map((p) => `- ${p}`).join('\n')}`)
+      if (errors.length > 0) lines.push(`导出失败：\n${errors.map((e) => `- ${e}`).join('\n')}`)
+    }
     return { content: [{ type: 'text', text: lines.join('\n') }] }
   }
 
@@ -1105,46 +1292,173 @@ async function callVideo(runtime, args, taskContext = null) {
     return { content: [{ type: 'text', text: `任务 ${job?.id ?? ''} 已取消` }] }
   }
   const final = await waitJob(runtime, job.id, clampWaitSeconds(args?.waitSeconds, taskContext), taskContext)
-  return { content: [{ type: 'text', text: formatJob(final ?? job) }] }
+  let text = formatJob(final ?? job, runtime)
+  if (exportTo && final?.status === 'done' && Array.isArray(final.output?.images) && final.output.images.length > 0) {
+    const { exported, errors } = await exportArtifacts(
+      runtime,
+      exportTo,
+      final.output.images.map((img, index) => ({ relPath: img.path, index })),
+      { defaultExt: 'mp4' },
+    )
+    if (exported.length > 0) text += `\n已导出至：\n${exported.map((p) => `- ${p}`).join('\n')}`
+    if (errors.length > 0) text += `\n导出失败：\n${errors.map((e) => `- ${e}`).join('\n')}`
+  }
+  return { content: [{ type: 'text', text }] }
+}
+
+/** 解析待放大作品宽高：优先本地读取，其次经 `/api/file` 读图像头。 */
+async function readWorkspaceImageDimensions(runtime, relPath) {
+  const abs = resolveWorkspaceFilePath(runtime, relPath)
+  if (abs) {
+    const size = await readImageSize(abs).catch(() => null)
+    if (size) return size
+  }
+  try {
+    const buf = await apiFetchBinary(runtime, '/api/file', { query: { path: relPath }, timeoutMs: 30000 })
+    return parseImageHeader(buf)
+  } catch {
+    return null
+  }
 }
 
 /**
- * 批量流水线（`imagen_pipeline`）：逐张按预设步骤链执行。
- *
- * MCP 侧不重复实现编排：Host 的 `/api/workshop/op` 与 `/api/workshop/vectorize` 是仅有的
- * 两个执行入口，这里只负责按 `WORKSHOP_PIPELINE` 的步骤顺序把它们串起来，
- * 并在需要接下一步时等任务产出真实路径。
+ * 端到端复合流水线（`imagen_pipeline`）：支持 `generate` 起步或已有 `paths` 起步，
+ * 依次执行 `presetId` / `steps` 链，并在最后支持工作区 `saveTo` 与跨项目 `exportTo`。
  */
 async function callPipeline(runtime, args, taskContext = null) {
-  const presetId = String(args?.presetId ?? '').trim()
-  const preset = WORKSHOP_PIPELINE.presets.find((item) => item.id === presetId)
-  if (!preset) {
-    throw new ToolError(
-      'invalid_request',
-      `未知流水线预设 ${presetId}（可用：${WORKSHOP_PIPELINE.presets.map((item) => item.id).join(' / ')}）`,
-    )
-  }
-  const paths = [...new Set((Array.isArray(args?.paths) ? args.paths : [])
+  const plan = resolvePipelinePlan(args)
+  if (!plan.ok) throw new ToolError('invalid_request', plan.message)
+  const preset = plan.preset
+
+  const hasGenerate = Boolean(args?.generate && typeof args.generate === 'object' && !Array.isArray(args.generate))
+  const rawPaths = [...new Set((Array.isArray(args?.paths) ? args.paths : [])
     .map((item) => String(item ?? '').trim())
     .filter(Boolean))]
-  if (paths.length === 0) throw new ToolError('invalid_request', 'paths 不能为空')
-  if (paths.length > WORKSHOP_PIPELINE.maxImages) {
+  if (hasGenerate && rawPaths.length > 0) {
+    throw new ToolError('invalid_request', 'paths 与 generate 互斥，每次只能传入其中一种起点')
+  }
+  if (!hasGenerate && rawPaths.length === 0) {
+    throw new ToolError('invalid_request', 'paths 不能为空（或改传 generate 作为流水线起点）')
+  }
+  if (rawPaths.length > WORKSHOP_PIPELINE.maxImages) {
     throw new ToolError('invalid_request', `单次流水线最多 ${WORKSHOP_PIPELINE.maxImages} 张作品`)
   }
 
+  const saveTo = typeof args?.saveTo === 'string' && args.saveTo.trim() ? args.saveTo.trim() : ''
+  const exportTo = typeof args?.exportTo === 'string' && args.exportTo.trim() ? args.exportTo.trim() : ''
+  const finalExt = preset.steps.at(-1)?.op === 'vectorize' ? 'svg' : 'png'
+  if (saveTo) resolveWorkspaceSavePath(runtime, saveTo, finalExt)
+
   const budget = clampWaitSeconds(args?.waitSeconds, taskContext)
   const deadline = Date.now() + budget * 1000
-  const lines = [`流水线「${preset.label?.zh || preset.id}」：${paths.length} 张`]
+  const itemLines = []
   let succeeded = 0
   let failed = 0
   let pending = 0
   let deadlineHit = false
+  let paths = rawPaths
 
+  if (hasGenerate) {
+    const preparedGen = withPresetProvider(await prepareMcpGenerationArgs(runtime, args.generate, { allowReference: true }))
+    const items = Array.isArray(preparedGen.items) ? preparedGen.items : null
+    const hasPrompt = typeof preparedGen.prompt === 'string' && preparedGen.prompt.trim().length > 0
+    if (items && hasPrompt) throw new ToolError('invalid_request', 'generate.prompt 与 generate.items 互斥')
+    if (!items && !hasPrompt) throw new ToolError('invalid_request', 'generate 需要提供 prompt 或 items')
+
+    const producedFromGen = []
+    if (items) {
+      if (items.length === 0 || items.length > WORKSHOP_PIPELINE.maxImages) {
+        throw new ToolError('invalid_request', `generate.items 需为 1-${WORKSHOP_PIPELINE.maxImages} 条`)
+      }
+      const shared = {}
+      for (const key of ['presetId', 'variantId', 'generationTier', 'runtimePlan', 'provider', 'width', 'height', 'steps', 'cfg', 'lora', 'loras', 'control']) {
+        if (preparedGen[key] !== undefined && preparedGen[key] !== null) shared[key] = preparedGen[key]
+      }
+      const batchItems = items.map((item) => {
+        const req = { ...shared, prompt: item?.prompt }
+        if (item?.negativePrompt !== undefined) req.negativePrompt = item.negativePrompt
+        if (item?.seed !== undefined) req.seed = item.seed
+        if (Array.isArray(preparedGen.references)) req.references = preparedGen.references
+        return req
+      })
+      const batch = await apiFetch(runtime, '/api/jobs/batch', {
+        method: 'POST',
+        body: { items: batchItems, groupLabel: 'MCP pipeline' },
+        timeoutMs: 60000,
+      })
+      const jobs = Array.isArray(batch?.jobs) ? batch.jobs : []
+      for (const j of jobs) {
+        if (j?.id) await trackTaskJob(taskContext, runtime, j.id)
+      }
+      for (let i = 0; i < jobs.length; i += 1) {
+        if (taskContext?.cancelled) break
+        const jobId = jobs[i]?.id
+        const remainSec = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
+        if (!jobId) {
+          failed += 1
+          itemLines.push(`- #${i + 1}：失败于 generate（提交未返回任务 ID）`)
+          continue
+        }
+        if (remainSec <= 0) {
+          deadlineHit = true
+          pending += 1
+          itemLines.push(`- #${i + 1}：任务 ${jobId} 未在等待预算内完成`)
+          continue
+        }
+        const job = await waitJob(runtime, jobId, remainSec, taskContext)
+        const produced = job?.output?.images?.[0]?.path
+        if (job?.status === 'done' && produced) {
+          producedFromGen.push(produced)
+        } else if (job?.status === 'failed' || job?.status === 'cancelled') {
+          failed += 1
+          itemLines.push(`- #${i + 1}：失败于 generate（${job?.error?.message || job.status}）`)
+        } else {
+          deadlineHit = true
+          pending += 1
+          itemLines.push(`- #${i + 1}：任务 ${jobId} 未在等待预算内完成`)
+        }
+      }
+    } else {
+      const count = Number.isFinite(Number(preparedGen.count))
+        ? Math.max(1, Math.min(WORKSHOP_PIPELINE.maxImages, Math.trunc(Number(preparedGen.count))))
+        : 1
+      const job = await apiFetch(runtime, '/api/generate', {
+        method: 'POST',
+        body: { ...preparedGen, count, waitSeconds: 0 },
+        timeoutMs: 60000,
+      })
+      await trackTaskJob(taskContext, runtime, job?.id)
+      if (!taskContext?.cancelled) {
+        const remainSec = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
+        if (remainSec <= 0) {
+          deadlineHit = true
+          pending += 1
+          itemLines.push(`- #generate：任务 ${job.id} 未在等待预算内完成`)
+        } else {
+          const final = await waitJob(runtime, job.id, remainSec, taskContext)
+          const imgs = Array.isArray(final?.output?.images) ? final.output.images.map((i) => i?.path).filter(Boolean) : []
+          if (final?.status === 'done' && imgs.length > 0) {
+            producedFromGen.push(...imgs)
+          } else if (final?.status === 'failed' || final?.status === 'cancelled') {
+            failed += 1
+            itemLines.push(`- #generate：失败于 generate（${final?.error?.message || final.status}）`)
+          } else {
+            deadlineHit = true
+            pending += 1
+            itemLines.push(`- #generate：任务 ${job.id} 未在等待预算内完成`)
+          }
+        }
+      }
+    }
+    paths = producedFromGen
+  }
+
+  const succeededRecords = []
   for (const imagePath of paths) {
     if (taskContext?.cancelled) break
     if (deadlineHit) {
       failed += 1
-      lines.push(`- ${imagePath}：等待预算用尽，未开始处理`)
+      itemLines.push(`- ${imagePath}：等待预算用尽，未开始处理`)
       continue
     }
     let currentPath = imagePath
@@ -1158,13 +1472,35 @@ async function callPipeline(runtime, args, taskContext = null) {
             body: { path: currentPath },
             timeoutMs: 60000,
           })
-          record = { ok: true, text: `SVG（${vectorized?.width ?? '?'}×${vectorized?.height ?? '?'}，${vectorized?.bytes ?? 0} B）` }
+          record = {
+            ok: true,
+            sourcePath: imagePath,
+            svg: String(vectorized?.svg ?? ''),
+            text: `SVG（${vectorized?.width ?? '?'}×${vectorized?.height ?? '?'}，${vectorized?.bytes ?? 0} B）`,
+          }
           break
         }
-        const body = { op: STEP_OP_OF_TOOL[step.op], path: currentPath }
-        if (args?.execution === 'local' || args?.execution === 'cloud') body.execution = args.execution
-        const submitted = await apiFetch(runtime, '/api/workshop/op', { method: 'POST', body, timeoutMs: 60000 })
-        await trackTaskJob(taskContext, runtime, submitted?.jobId)
+        let submittedJobId = ''
+        if (step.op === 'upscale') {
+          const size = await readWorkspaceImageDimensions(runtime, currentPath)
+          const upBody = {
+            tool: 'upscale',
+            prompt: '',
+            reference: { path: currentPath },
+            autoStart: true,
+            waitSeconds: 0,
+            ...(size?.width ? { width: size.width } : {}),
+            ...(size?.height ? { height: size.height } : {}),
+          }
+          const sub = await apiFetch(runtime, '/api/generate', { method: 'POST', body: upBody, timeoutMs: 60000 })
+          submittedJobId = sub?.id || ''
+        } else {
+          const body = { op: STEP_OP_OF_TOOL[step.op], path: currentPath }
+          if (args?.execution === 'local' || args?.execution === 'cloud') body.execution = args.execution
+          const sub = await apiFetch(runtime, '/api/workshop/op', { method: 'POST', body, timeoutMs: 60000 })
+          submittedJobId = sub?.jobId || ''
+        }
+        await trackTaskJob(taskContext, runtime, submittedJobId)
         if (taskContext?.cancelled) {
           record = { ok: false, text: `已取消于 ${step.op}` }
           break
@@ -1172,33 +1508,86 @@ async function callPipeline(runtime, args, taskContext = null) {
         const remainSec = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
         if (remainSec <= 0) {
           deadlineHit = true
-          record = { ok: false, pending: true, text: `任务 ${submitted.jobId} 已提交（预算用尽，未等待完成）` }
+          record = { ok: false, pending: true, text: `任务 ${submittedJobId} 已提交（预算用尽，未等待完成）` }
           break
         }
-        const job = await waitJob(runtime, submitted.jobId, remainSec, taskContext)
+        const job = await waitJob(runtime, submittedJobId, remainSec, taskContext)
         if (job?.status === 'failed' || job?.status === 'cancelled') {
           record = { ok: false, text: `失败于 ${step.op}（${job?.error?.message || job.status}）` }
           break
         }
-        const produced = job?.output?.images?.[0]?.path
+        const outputImages = Array.isArray(job?.output?.images) ? job.output.images : []
+        const produced = outputImages[0]?.path
         if (!produced) {
           deadlineHit = true
-          record = { ok: false, pending: true, text: `任务 ${submitted.jobId} 未在预算内完成` }
+          record = { ok: false, pending: true, text: `任务 ${submittedJobId} 未在预算内完成` }
           break
         }
         currentPath = produced
-        record = { ok: true, text: `${step.op} → ${produced}` }
+        const abs = resolveWorkspaceFilePath(runtime, produced)
+        record = {
+          ok: true,
+          sourcePath: imagePath,
+          producedPath: produced,
+          outputImages,
+          text: `${step.op} → ${produced}${abs ? `（本机路径：${abs}）` : ''}`,
+        }
       } catch (error) {
         record = { ok: false, text: `失败于 ${step.op}（${error?.message || String(error)}）` }
         break
       }
     }
-    if (record?.ok) succeeded += 1
-    else if (record?.pending) pending += 1
+    if (record?.ok) {
+      succeeded += 1
+      succeededRecords.push(record)
+    } else if (record?.pending) pending += 1
     else failed += 1
-    lines.push(`- ${imagePath}：${record?.text ?? '没有可执行步骤'}`)
+    itemLines.push(`- ${imagePath}：${record?.text ?? '没有可执行步骤'}`)
   }
 
+  const exportItems = []
+  const savedWorkspacePaths = []
+  for (let idx = 0; idx < succeededRecords.length; idx += 1) {
+    const rec = succeededRecords[idx]
+    if (typeof rec.svg === 'string') {
+      if (saveTo) {
+        const target = resolveWorkspaceSavePath(
+          runtime,
+          appendNumberedName(saveTo, idx, succeededRecords.length, '', 'svg'),
+          'svg',
+        )
+        await mkdir(dirname(target.absolute), { recursive: true })
+        await writeFile(target.absolute, rec.svg, 'utf8')
+        savedWorkspacePaths.push(`${target.relative}（本机路径：${target.absolute}）`)
+      }
+      if (exportTo) exportItems.push({ svg: rec.svg, index: idx })
+    } else if (Array.isArray(rec.outputImages) && rec.outputImages.length > 0) {
+      for (const img of rec.outputImages) {
+        if (!img?.path) continue
+        if (saveTo) {
+          const target = resolveWorkspaceSavePath(
+            runtime,
+            appendNumberedName(saveTo, idx, succeededRecords.length, img.channel || '', 'png'),
+            'png',
+          )
+          const buf = await apiFetchBinary(runtime, '/api/file', { query: { path: img.path }, timeoutMs: 60000 })
+          await mkdir(dirname(target.absolute), { recursive: true })
+          await writeFile(target.absolute, buf)
+          savedWorkspacePaths.push(`${target.relative}（本机路径：${target.absolute}）`)
+        }
+        if (exportTo) exportItems.push({ relPath: img.path, channel: img.channel, index: idx })
+      }
+    }
+  }
+
+  const totalShown = succeeded + failed + pending
+  const lines = [`流水线「${preset.label?.zh || preset.id}」：${totalShown} 张`, ...itemLines]
+  if (savedWorkspacePaths.length > 0) lines.push(`已交付至工作区：\n${savedWorkspacePaths.map((p) => `- ${p}`).join('\n')}`)
+  if (exportTo && exportItems.length > 0) {
+    const { exported, errors } = await exportArtifacts(runtime, exportTo, exportItems, { defaultExt: finalExt })
+    if (exported.length > 0) lines.push(`已导出至：\n${exported.map((p) => `- ${p}`).join('\n')}`)
+    if (errors.length > 0) lines.push(`导出失败：\n${errors.map((e) => `- ${e}`).join('\n')}`)
+  }
   lines.push(pending > 0 ? `完成 ${succeeded} 张，失败 ${failed} 张，进行中 ${pending} 张` : `完成 ${succeeded} 张，失败 ${failed} 张`)
   return { content: [{ type: 'text', text: lines.join('\n') }] }
 }
@@ -1373,23 +1762,56 @@ function listTasks() {
 
 // ---- MCP 装配 -----------------------------------------------------------
 
-/** 工具列表：在共享规格上追加 MCP 专属的 `includeImage`（不进入本地 API 参数）。 */
+/** 工具列表：在共享规格上追加 MCP 专属参数（`includeImage` 与客户端侧 `exportTo`，不污染共享 Schema）。 */
+const INLINE_IMAGE_TOOLS = new Set(['imagen_generate', 'imagen_batch', 'imagen_upscale', 'imagen_workshop', 'imagen_mesh3d'])
+const EXPORT_TO_TOOLS = new Set(['imagen_generate', 'imagen_batch', 'imagen_upscale', 'imagen_workshop', 'imagen_mesh3d', 'imagen_video', 'imagen_pipeline'])
+
+const EXPORT_TO_SCHEMA = {
+  type: 'string',
+  description:
+    '可选（MCP 专属）：把最终产物直接导出到外部项目目录或文件路径（支持绝对路径，或相对于当前工作目录的相对路径；' +
+    '传目录或无扩展名多图时自动写入 01/02 序号文件；不经过服务端工作区沙箱限制）',
+}
+
 function listTools() {
   return TOOL_SPECS.map((spec) => {
-    if (!['imagen_generate', 'imagen_batch', 'imagen_upscale', 'imagen_workshop', 'imagen_mesh3d'].includes(spec.name)) {
+    const withImage = INLINE_IMAGE_TOOLS.has(spec.name)
+    const withExport = EXPORT_TO_TOOLS.has(spec.name)
+    if (!withImage && !withExport) {
       return { name: spec.name, description: spec.description, inputSchema: spec.parameters }
     }
-    const parameters = {
-      ...spec.parameters,
-      properties: {
-        ...spec.parameters.properties,
-        includeImage: {
-          type: 'boolean',
-          description: '可选：返回图片内容块（base64），默认关闭以避免几 MB 的图片卡住客户端',
+    const extraProps = {
+      ...(withImage
+        ? {
+            includeImage: {
+              type: 'boolean',
+              description: '可选：返回图片内容块（base64），默认关闭以避免几 MB 的图片卡住客户端',
+            },
+          }
+        : {}),
+      ...(withExport ? { exportTo: EXPORT_TO_SCHEMA } : {}),
+    }
+    const baseProps = { ...spec.parameters.properties, ...extraProps }
+    if (spec.name === 'imagen_batch' && baseProps.items?.items?.properties) {
+      baseProps.items = {
+        ...baseProps.items,
+        items: {
+          ...baseProps.items.items,
+          properties: {
+            ...baseProps.items.items.properties,
+            exportTo: EXPORT_TO_SCHEMA,
+          },
         },
+      }
+    }
+    return {
+      name: spec.name,
+      description: spec.description,
+      inputSchema: {
+        ...spec.parameters,
+        properties: baseProps,
       },
     }
-    return { name: spec.name, description: spec.description, inputSchema: parameters }
   })
 }
 
@@ -1455,7 +1877,8 @@ function getPrompt(name, args = {}) {
 async function readResource(uri, options) {
   const target = String(uri ?? '').trim()
   if (target === 'aigc://workspace/history') {
-    const runtime = await loadRuntime(options)
+    const baseRuntime = await loadRuntime(options)
+    const runtime = { ...baseRuntime, _toolName: `resource:${target}` }
     const history = await apiFetch(runtime, '/api/history', { query: { limit: '20', offset: '0' } })
     const items = Array.isArray(history?.items) ? history.items : []
     return {
@@ -1463,13 +1886,14 @@ async function readResource(uri, options) {
         {
           uri: target,
           mimeType: 'application/json',
-          text: JSON.stringify({ total: history?.total ?? items.length, items }, null, 2),
+          text: JSON.stringify({ workspace: runtime.workspace ?? null, total: history?.total ?? items.length, items }, null, 2),
         },
       ],
     }
   }
   if (target === 'aigc://session/state') {
-    const runtime = await loadRuntime(options)
+    const baseRuntime = await loadRuntime(options)
+    const runtime = { ...baseRuntime, _toolName: `resource:${target}` }
     const state = await apiFetch(runtime, '/api/state')
     const snapshot = {
       version: state?.version ?? APP_VERSION,
