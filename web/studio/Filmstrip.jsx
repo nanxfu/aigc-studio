@@ -707,7 +707,7 @@ export function Filmstrip(props) {
                       ].filter(Boolean).join(' · ')}
                     >
                       {thumbNode.mediaType === 'mesh3d' ? (
-                        <span className="ofs-mesh3d-thumb">{thumbNode.previewUrl && mediaMounted ? <img src={thumbNode.previewUrl} alt={t('studio.mesh3d.convert')} loading="lazy" decoding="async" /> : <Icon name="cube" size={25} />}<span className="ofs-mesh3d-thumb-badge">3D</span></span>
+                        <span className="ofs-mesh3d-thumb">{thumbNode.previewUrl && mediaMounted ? <img src={thumbNode.previewUrl} alt={t('studio.mesh3d.convert')} loading={eagerThumb ? 'eager' : 'lazy'} decoding="async" /> : <Icon name="cube" size={25} />}<span className="ofs-mesh3d-thumb-badge">3D</span></span>
                       ) : thumbNode.mediaType === 'video' ? (
                         mediaMounted ? (
                           <video
@@ -723,7 +723,7 @@ export function Filmstrip(props) {
                         <img
                           src={thumbNode.url}
                           alt={thumbNode.prompt || thumbNode.file || t('studio.image.alt')}
-                          loading="lazy"
+                          loading={eagerThumb ? 'eager' : 'lazy'}
                           decoding="async"
                           fetchPriority={cardIndex >= 6 ? 'low' : undefined}
                           draggable={false}
