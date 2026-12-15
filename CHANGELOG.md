@@ -1,5 +1,14 @@
 # 更新日志 (CHANGELOG)
 
+## 0.24.1 (2026-12-15)
+
+### 创作助手与 MCP 能力全面升级（Phase 1–3）
+
+- **Phase 1（关键链路修复与执行闭环）**：修复 `imagen_batch` 顶层 `presetId` 模型护栏误拦截并补齐 `ui_propose_pipeline` 的 `steps[].params.presetId` 校验；打通 `stage.workshopPerception` 经 `stageOf` 进入 System Prompt 的注入链路；补全 `ui_propose_pipeline` 从勾选确认（含完整 `step.params` 与放宽步数预算 `pipelineBudget`）到对话历史序列化的闭环；修正 `imagen_workshop` 产物读取路径（`job.output.images`）；补齐前端时间线全部新工具中英文展示标签；修复 MCP `tasks/cancel` 联动 Host `POST /api/job/cancel` 中止底层 GPU 任务，并支持异步任务分段续期等待（至 1800s）。
+- **Phase 2（参数、姿势库与实时状态闭环）**：`ui_propose_generation` 支持可选 `lora`、`references`、`steps`、`cfg` 并可在提案卡直接落表单/提交；`imagen_generate` / `imagen_batch` 打通姿势库 `controlnet.poseId`（含 WebP 深度图优先走 Electron `nativeImage` 转 PNG，无 Electron 时回退 Pillow）、单图垫图 `reference + strength`（与 `references` 显式互斥）及 `loraRecipeId` / `loras`（与 `lora` 显式互斥）；新增 `imagen_job_status` 对接 `GET /api/job` 查询实时状态与进度。
+- **Phase 3（视频 / 3D PBR 贴图 / 上下文记忆 / MCP 协议扩展）**：新增 `imagen_video`（Shot Studio 文/图生视频与 FFmpeg 多镜头无损拼接，纳入 `MCP_TASKS.asyncToolNames`）与 `imagen_mesh3d(action="paint")`（读取已有 `.glb` 白模重烘焙 PBR 贴图）；System Prompt Layer 2 新增受字符上限保护的工作区 LoRA 配方摘要与收藏集合名录，对话历史回写已生成图片附带轻量参数摘要（`presetId · width×height · seed`）；MCP 服务端新增 `prompts/list` & `prompts/get`（暴露 4 份领域工作流 Skill）与只读 `resources/list` & `resources/read`（`aigc://workspace/history`、`aigc://session/state`、`aigc://models/catalog`）。
+- 验证：`npm run check`（16/16）、`npm run typecheck`、`check-release-version` 与 `resolve-release-notes` 全部通过。
+
 ## 0.24.0 (2026-12-15)
 
 ### 发版收口、局部重绘精简、本机引导与定位升级（2026-12-12 至 2026-12-15）
