@@ -138,10 +138,21 @@ await test('4. partitionPickerItems 在云端与本机下保持算力优先 × �
   assert.deepEqual(kaggle.otherProviderItems.map((i) => i.id), ['moss-image'])
 })
 
-await test('5. 15/15 PUBLIC_PRESETS 全部直接命中 POSTERS 且中英字典新增键严格同构', () => {
-  for (const preset of PUBLIC_PRESETS) {
-    assert.ok(POSTERS[preset.id], `POSTERS 缺少直接映射：${preset.id}`)
+await test('5. 全部生图 PUBLIC_PRESETS 直接命中 POSTERS 且中英字典新增键严格同构', () => {
+  const imagePresets = PUBLIC_PRESETS.filter((preset) => preset.mediaType !== 'video')
+  assert.ok(imagePresets.length >= 15)
+  for (const preset of imagePresets) {
+    assert.ok(POSTERS[preset.id], `POSTERS 缺少生图模型直接映射：${preset.id}`)
     assert.ok(posterOf({ id: preset.id }), `posterOf 应命中：${preset.id}`)
+  }
+  for (const videoId of [
+    'wan22-i2v-a14b',
+    'wan22-rapid-aio-nsfw',
+    'ltx-2.5',
+    'ltx-2.5-nsfw',
+    'minimax-h3-turbo',
+  ]) {
+    assert.ok(posterOf({ id: videoId }), `posterOf 应命中视频模型：${videoId}`)
   }
   const zhKeys = Object.keys(zh).sort()
   const enKeys = Object.keys(en).sort()

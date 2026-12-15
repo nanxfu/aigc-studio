@@ -45,18 +45,18 @@ _OPS_UPSTREAM = frozenset({"req_start", "req_body", "req_end", "req_abort"})
 def _comm_manager():
     """ipykernel 的 comm manager 位置随版本变化：comm 包 / ipykernel.comm / 内核实例。"""
     try:
-        from comm import get_comm_manager  # type: ignore
+        from comm import get_comm_manager
 
         return get_comm_manager()
     except Exception:
         pass
     try:
-        from ipykernel.comm import get_comm_manager  # type: ignore
+        from ipykernel.comm import get_comm_manager
 
         return get_comm_manager()
     except Exception:
         pass
-    from ipykernel.ipkernel import IPythonKernel  # type: ignore
+    from ipykernel.ipkernel import IPythonKernel
 
     return IPythonKernel.instance().comm_manager
 
@@ -285,10 +285,11 @@ class ColabBridgeAgent:
                 if not request.aborted.is_set():
                     self._send_error(request, 502, "bridge_upstream_closed", f"{type(exc).__name__}: {exc}")
         finally:
-            try:
-                conn.close()
-            except Exception:
-                pass
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
 
     def _connect(self, request: _Request):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=CONNECT_TIMEOUT_SEC)

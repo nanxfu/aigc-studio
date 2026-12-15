@@ -153,13 +153,20 @@ async function main() {
     assert.equal(fakes.submitted.length, 2, '两张图都应各自提交一次 cutout')
   })
 
-  await check('提交成功但等不到产物时，不把不存在的路径交给下一步', async () => {
+  await check('提交成功但等不到产物时，不把不存在的路径交给下一步，且后续图片记为 skipped', async () => {
     const fakes = makeFakes({ pendingOps: new Set(['remove-bg']) })
     const result = await runPipeline(
       {},
-      { preset: presetOf('sprite-ready'), paths: ['outputs/a/01.png'], waitSeconds: 1, queue: fakes.queue, ...fakes },
+      {
+        preset: presetOf('sprite-ready'),
+        paths: ['outputs/a/01.png', 'outputs/b/01.png'],
+        waitSeconds: 1,
+        queue: fakes.queue,
+        ...fakes,
+      },
     )
     assert.equal(result.ok, true)
+    assert.equal(result.data.results.length, 2)
     const record = result.data.results[0]
     assert.equal(record.ok, false)
     assert.ok(record.jobId, '应保留 jobId 供调用方轮询')
@@ -167,6 +174,8 @@ async function main() {
     // 关键：没有拿不存在的产物去矢量化。
     assert.deepEqual(fakes.vectorized, [])
     assert.equal(result.data.deadlineHit, true)
+    assert.equal(result.data.results[1].ok, false)
+    assert.equal(result.data.results[1].stage, 'skipped')
   })
 
   await check('未知预设 / 空 paths / 超量批次都被拒绝且带上可读原因', async () => {

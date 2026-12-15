@@ -1,13 +1,5 @@
 /**
- * M4 生图前漏画风险预判器（宿主侧，纯 CPU ONNX，< 40ms）：
- *
- * 复用 L2-A 语义编码器（Qwen3-Embedding-0.6B / EmbeddingGemma 2）产出的隐状态，
- * 经轻量 2 层 MLP ONNX 风险头（约 2–8 MB）输出每个从句/短语的漏画概率 `miss_prob ∈ [0, 1]`。
- *
- * 防误报约束（见规划 §2.2 & §6.2 实验 3）：
- *  - 温度校准（Temperature Scaling）后仅在 `miss_prob >= 0.72` 时发出 `kind: 'risk'` 温和虚线提醒；
- *  - `danbooru` 逗号标签串默认关闭自然语言风险头，避免对写实/二次元标签串大面积误报；
- *  - 未下载风险头资产时静默降级（`ready: false`），零开销、不阻塞生图。
+ * 生图前漏画风险预判器（CPU ONNX）。
  */
 
 import { existsSync, readFileSync } from 'node:fs'
@@ -256,8 +248,6 @@ export function createRiskPredictor(options = {}) {
     }
 
     if (flagged.length === 0) return []
-    // 全篇 OOD 熔断：当较长提示词（>= 4 段）中 >= 60% 从句同时越过阈值时，
-    // 往往命中训练分布外语域（特殊题材/专业术语/剧本），静默降级，避免满屏虚线误报。
     if (clauses.length >= 4 && flagged.length / clauses.length >= oodRatio) {
       return []
     }
@@ -281,19 +271,9 @@ export function createRiskPredictor(options = {}) {
     return normalizePromptAnnotations(rawAnnotations, prompt.length)
   }
 
-  /**
-   * 生产推理：复用 L2-A 已经加载的编码器把每个从句编码为句向量，
-   * 再把它喂给 ONNX 风险头。
-   *
-   * 训练脚本与运行时使用完全相同的特征：
-   *  - Qwen3 / EmbeddingGemma / e5 的池化策略由 `semantic.js` 决定；
-   *  - 向量与训练集一样在送入 MLP 前已 L2 归一化。
-   */
   async function predictWithSemanticEncoder({ clauses, familyId, temperature }) {
     const engine = semanticOf()
     if (!engine || typeof engine.embedText !== 'function') return []
-    // 风险头绑定训练时的编码器向量空间（如 Qwen3-0.6B 768 维）：
-    // EmbeddingGemma 2 / e5-base 虽然同样是 768 维，但向量空间完全不同，必须拒绝混用。
     if (!isProfileCompatible(engine)) return []
     await engine.ensureLoaded?.().catch(() => false)
     const vectors = []

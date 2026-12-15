@@ -131,6 +131,7 @@ const hostGroup = [
   'updater-main.mjs',
   'app-settings-update.mjs',
   'telemetry.mjs',
+  'telemetry-reliability.mjs',
   // 性能埋点本地账本：写入 / 脱敏 / 聚合 / 滚动归档 / 导出清空 / 路由。
   'traces.mjs',
   'traces-route.mjs',
@@ -139,9 +140,33 @@ const hostGroup = [
   'browser-stats-check.mjs',
   'onboarding-host.mjs',
   'locale-detection.mjs',
+  // 补齐此前遗漏的离线主机与调度回归，以及新增核心通道/事件总线/保留策略单测。
+  'agent-pipeline.mjs',
+  'cloud-inventory.mjs',
+  'compute-lanes.mjs',
+  'diagnostics-export.mjs',
+  'events-bus.mjs',
+  'jobs-retention.mjs',
+  'queue-hardening.mjs',
+  'salad-preflight.mjs',
+  'vast-exp.mjs',
+  'vast-preflight.mjs',
+  'vast-video-e2e-resilience.mjs',
 ]
 
-const contractGroup = ['check-contract.mjs', 'check-variants.mjs', 'check-runtime-plans.mjs', 'generation-size.mjs', 'tool-specs.mjs', 'agent-batch.mjs']
+const contractGroup = [
+  'check-contract.mjs',
+  'check-variants.mjs',
+  'check-runtime-plans.mjs',
+  'generation-size.mjs',
+  'tool-specs.mjs',
+  'agent-batch.mjs',
+  'check-clip-tokens.mjs',
+  'check-lora-card.mjs',
+  'check-phase3-cloud-video.mjs',
+  'generation-semantics.mjs',
+  'model-picker-experimental.mjs',
+]
 
 /** client 组：Vitest 真实 DOM / 逻辑测试 + 纯逻辑 Node 回归。 */
 const clientGroup = [
@@ -152,6 +177,9 @@ const clientGroup = [
   'check-shot-studio.mjs',
   'logs-diagnostics.mjs',
   'stats-logic.mjs',
+  'poses.mjs',
+  'spatial-research.mjs',
+  'studio-transition.mjs',
 ]
 
 /** worker 组：Python 执行端测试（原 test/remote/run.py，改名后为 test/worker/run.py）。 */

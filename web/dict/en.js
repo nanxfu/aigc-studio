@@ -2586,13 +2586,15 @@ export const en = {
   'settings.ui.title': 'Interface',
   'settings.ui.hint': 'Takes effect immediately and is saved in the global app settings.',
   'settings.ui.saved': 'Interface settings saved',
-  'settings.experimental.intro': 'These features are still under active iteration. Enable them on demand; turning them off will not disrupt standard workflows.',
+  'settings.experimental.intro':
+    'These features are still under active iteration. Enable them on demand; turning them off will not disrupt standard workflows.',
   'settings.experimental.on': 'On',
   'settings.experimental.off': 'Off',
   'settings.experimental.saved': 'Experimental settings saved',
   'settings.experimental.saveFailed': 'Failed to save experimental settings',
   'settings.experimental.sketchControl.label': 'Lineart / sketch reference',
-  'settings.experimental.sketchControl.hint': 'Shows the Lineart / Scribble / Canny ControlNet card in the left rail for compatible SDXL models and enables the "Colorize lineart" import quick action. Does not affect Pose Library (depth).',
+  'settings.experimental.sketchControl.hint':
+    'Shows the Lineart / Scribble / Canny ControlNet card in the left rail for compatible SDXL models and enables the "Colorize lineart" import quick action. Does not affect Pose Library (depth).',
   'settings.ui.saveFailed': 'Could not save interface settings',
   'settings.ui.language.label': 'Language',
   'settings.ui.language.zh': '中文',

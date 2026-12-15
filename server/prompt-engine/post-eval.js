@@ -1,13 +1,6 @@
 /**
  * 成图后白盒归因复盘与根因诊断（宿主侧）。
  *
- * 只消费真实白盒数据：
- *  - 热力图 sidecar（`<stem>.attr.json.gz`，来自 Diffusers DAAM / ConceptAttention）；
- *  - 单步因果差分 `Δε`（来自 Diffusers `/attribution_delta` 或本机 `sd-server` DGL 探针）。
- *
- * 无白盒数据时（例如商业 API 成图或未生成归因数据的旧图）直接返回 `unconfigured`，
- * 不再调用黑盒 VLM 猜测画面内容。
- *
  * @module server/prompt-engine/post-eval
  */
 
@@ -20,7 +13,7 @@ import { normalizePromptAnnotations } from '../../shared/prompt-protocol.js'
 import { normalizeTagKey } from '../../shared/tag-lexicon.js'
 import { getActiveLocalGpuEndpoint } from '../providers/local-gpu.js'
 import { readAffinity } from './affinity.js'
-import { findSdCppProbeLatents, MAX_ABLATED_CLAUSES } from './causal-scorer.js'
+import { findSdCppProbeLatents } from './causal-scorer.js'
 import { MAX_PROMPT_CLAUSES, splitPromptClauses } from './clauses.js'
 import { clipBudgetFor } from './lexicon.js'
 
@@ -287,31 +280,6 @@ function findCompetition(clause, sidecar) {
   return null
 }
 
-/**
- * 常见画质/元标签起手词识别：本机预算有限时把测试名额留给真正有画面的主体/动作词。
- */
-const BOILERPLATE_CLAUSE_RE =
-  /^(?:score_[0-9_a-z]+|masterpiece|best quality|high quality|ultra[- ]?detailed|extremely detailed|absurdres|highres|8k|4k|uhd|hdr|photorealistic|hyperrealistic|sfw|nsfw|(?:raw|candid|cinematic|realistic|nsfw|sfw)(?:\s+(?:nsfw|sfw|raw|photo|photography|image|shot))+)$/i
-
-function prioritizeClausesForBudget(clauses, limit) {
-  const indexed = clauses.map((clause, index) => ({ ...clause, index }))
-  const content = []
-  const boilerplate = []
-  for (const item of indexed) {
-    if (BOILERPLATE_CLAUSE_RE.test(String(item.text ?? '').trim())) {
-      boilerplate.push(item)
-    } else {
-      content.push(item)
-    }
-  }
-  return [...content, ...boilerplate].slice(0, limit)
-}
-
-/**
- * 多从句下 `Δε` 原始比值会被分母（整句总引导向量）摊薄：
- * 当 >= 3 条从句均有分且最高分 < 0.65 时，用有界相对标尺映射回 [0, 1]，
- * 避免全员被静态 0.45/0.72 阈值打成 miss；极弱底噪（< 0.22 基准）仍保持低分。
- */
 function deltaScaleOf(rawEntries, sidecar) {
   const deltaScores = rawEntries
     .filter((entry) => entry.score !== null && (entry.source === 'delta' || sidecar?.method === 'causal_delta'))
@@ -375,8 +343,7 @@ export async function evaluatePostGeneration({
 
   let causalByIndex = null
   if (!hasCachedCausalSidecar && typeof causalScorer === 'function' && imagePath) {
-    // 因果差分单次上限为 MAX_ABLATED_CLAUSES（8 段），优先挑出实义从句而非纯画质起手词。
-    const indexed = prioritizeClausesForBudget(clauses, MAX_ABLATED_CLAUSES)
+    const indexed = clauses.map((clause, index) => ({ ...clause, index }))
     const list = await causalScorer({ imagePath, clauses: indexed, allClauses: clauses, signal }).catch(() => null)
     if (signal?.aborted) {
       return { mode: 'unconfigured', guidance: true, clauses: [], annotations: [], sidecar: null }

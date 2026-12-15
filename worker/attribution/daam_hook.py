@@ -1,18 +1,4 @@
-"""SDXL Diffusers 白盒归因钩子（DAAM：UNet Cross-Attention 空间聚合）。
-
-用法：
-    with DaamAttributionCollector(pipe, prompt, total_steps=steps, width=w, height=h) as attr:
-        image = pipe(..., callback_on_step_end=attr.on_step_end).images[0]
-    sidecar_bytes = attr.export_sidecar()
-
-M5.2 起聚合口径从「原始 softmax 概率」升级为 **Value-Norm 加权**（`||A_j · V_j||_2`）：
-softmax 概率在真实 SDXL 上会被 attention sink 与虚词 token 长期占据，按概率取峰值等于
-在测「模型爱看哪里」而不是「这个词画出了什么」。乘上 value 投影后取通道 L2 范数，量纲
-变成该词真正写进图像特征的幅度，function word 的贡献自然被压下去。
-
-同时按去噪阶段分两个桶：`early`（构图期）与 `mid`（语义绑定期）。同一个词在两段的能量
-分布不同——低 early + 高 mid 通常意味着「构图时没参与、后期才补上图」。
-"""
+"""SDXL Diffusers 白盒归因钩子（DAAM：UNet Cross-Attention 空间聚合）。"""
 
 from __future__ import annotations
 
@@ -29,22 +15,14 @@ from . import (
     should_record_step,
 )
 
-# 时间桶边界：与计划 §4.2 一致。第一个 30% 是构图期，其后到 75% 是语义绑定期。
 _BUCKET_EARLY_END = 0.30
 _BUCKET_MID_END = 0.75
 BUCKET_EARLY = "early"
 BUCKET_MID = "mid"
-# 聚合窗口（与 `should_record_step` 同一口径）。桶的边界是**窗口内**的相对位置而不是
-# 整条轨迹的位置：常规步数下窗口是 30%–70%，若按整条轨迹算，第一个桶（< 30%）永远
-# 收不到样本——早期峰值会恒为 0，等于这一路统计白做。窗口内相对位置既保住"前段 / 后段"
-# 的语义，又保证两个桶在常规步数下都有观测。蒸馏模型（≤ 6 步）窗口是全程，两者等价。
 _RECORD_WINDOW_REGULAR = (0.30, 0.70)
 _RECORD_WINDOW_DISTILLED = (0.0, 1.0)
 _DISTILLED_MAX_STEPS = 6
-# 用于 SNR 的尾部比例：取数值最大的 5% 像素求均值，代表"这个词实际画出的区域"。
 SNR_TAIL_FRACTION = 0.05
-# 空间信噪比分母（中位数）的下限。低于它说明整张图几乎是同一个值（该词完全没响应），
-# 此时任何峰值比都是纯噪声放大，直接记 0。
 SNR_MEDIAN_FLOOR = 1e-9
 
 
@@ -124,16 +102,7 @@ def aggregate_value_norm_maps(
     spatial_h: int,
     spatial_w: int,
 ) -> list[list[list[float]]]:
-    """`||A_j · V_j||_2` 词组聚合：`[group, H, W]`。
-
-    对每个词组，把注意力矩阵**只在词组自己的 token 行上**与 value 收缩
-    （`A[:, :, lo:hi] @ V[:, lo:hi, :]`），再对通道取 L2 范数、对 head 求均值。
-    这样单张图的值就是「这个词组在各空间位置上实际写进特征的幅度」：
-    attention sink（大量 token 的均匀小概率）与虚词在收缩后贡献极小。
-
-    `attn_probs` 为 `[heads, H*W, seq]`、`value` 为 `[heads, seq, dim]`；两者都在
-    `head_to_batch_dim` 之后（head 已展进 batch 维，CFG 的条件分支已由调用方切出）。
-    """
+    """`||A_j · V_j||_2` 词组聚合：`[group, H, W]`。"""
     import torch  # type: ignore[import-not-found]
 
     probs = attn_probs.detach().float()
@@ -166,14 +135,7 @@ def _infer_spatial_dims(hw: int, width: int, height: int) -> tuple[int, int]:
 
 
 def spatial_snr(flat_map: list[float]) -> float:
-    """`top5%_mean / median`：衡量响应是否集中在少数像素上。
-
-    单点极值会被一个坏像素顶起来，中位数则能把"整张图均匀铺开"和"只在人物身上响应"
-    区分开：真正画出某个词的图，5% 的高值区会显著高于中位数。
-
-    全平图（`max - min <= 1e-8`，包括全零）返回 0.0：此时比值恒为 1，既没有信息量也会
-    让 Host 侧"有响应"的阈值判断永远为真。中位数低于 `SNR_MEDIAN_FLOOR` 同样返回 0.0。
-    """
+    """`top5%_mean / median`：衡量响应是否集中在少数像素上。"""
     if not flat_map:
         return 0.0
     lo = min(flat_map)
@@ -216,8 +178,6 @@ class DaamAttributionCollector:
             [0.0] * (self.grid * self.grid) for _ in self.spans
         ]
         self._peaks: list[float] = [0.0] * len(self.spans)
-        # 双时间桶：每个桶各存一份累加图与峰值。`_bucket_hits` 记录该桶实际收到多少层
-        # 的观测——0 表示这段去噪窗口内没有任何采样（导出时峰值记 0，而不是编一个值）。
         self._bucket_accum: dict[str, list[list[float]]] = {
             BUCKET_EARLY: [[0.0] * (self.grid * self.grid) for _ in self.spans],
             BUCKET_MID: [[0.0] * (self.grid * self.grid) for _ in self.spans],
@@ -235,13 +195,7 @@ class DaamAttributionCollector:
         return estimate_token_groups(self.pipe, self.prompt, self.spans, has_bos=True)
 
     def _current_fraction(self) -> float:
-        """当前步在**聚合窗口内**的相对位置（0 = 窗口起点，1 = 窗口终点）。
-
-        `current_step` 是"已完成的步数"，采样第 `i` 步时它正好等于 `i`，所以轨迹进度
-        就是 `i / (total_steps - 1)`，与 `should_record_step` 判定用的 `frac` 同源。
-        再按 `record_window` 线性映射进窗口：常规步数下窗口是 30%–70%，映射后前 30%
-        仍是构图段、其余是绑定段，两个桶都能收到观测。
-        """
+        """当前步在聚合窗口内的相对位置（0..1）。"""
         if self.total_steps <= 1:
             return 0.0
         trajectory = self.current_step / (self.total_steps - 1)
@@ -258,12 +212,7 @@ class DaamAttributionCollector:
         spatial_h: int | None = None,
         spatial_w: int | None = None,
     ) -> None:
-        """由钩子或单元测试喂入单层 Cross-Attention 概率张量 `[heads, HW, seq]`。
-
-        `value` 是该层 `to_v(encoder_hidden_states)` 经 `head_to_batch_dim` 后的
-        `[heads, seq, dim]`，用于 Value-Norm 加权。**它缺失时退回旧的 raw 概率口径**：
-        离线单测只给得出嵌套列表，旧模型的 processor 也可能拿不到 value。
-        """
+        """记录单层 Cross-Attention 张量 `[heads, HW, seq]`。"""
         if not should_record_step(self.current_step, self.total_steps):
             return
         if not self.spans:

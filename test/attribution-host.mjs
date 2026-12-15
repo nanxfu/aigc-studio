@@ -61,7 +61,7 @@ function deltaResponse(count) {
   )
 }
 
-test('local causal scorer defaults to one latest probe step and four clauses', async () => {
+test('local causal scorer defaults to one latest probe step and evaluates all clauses in batches of 8', async () => {
   const { imgPath, late } = await makeLocalImage()
   const requests = []
   const scorer = createCausalScorer({
@@ -82,10 +82,35 @@ test('local causal scorer defaults to one latest probe step and four clauses', a
 
   assert.equal(requests.length, 1)
   assert.equal(requests[0].latents, late)
-  assert.equal(requests[0].ablated_prompts.length, 4)
+  assert.equal(requests[0].ablated_prompts.length, 6)
   assert.equal(result.mode, 'whitebox_only')
   assert.equal(result.clauses.length, 6)
-  assert.equal(result.clauses[4].score, null)
+  assert.ok(result.clauses.every((c) => c.score === 0.8))
+
+  // 超过 8 段从句时按每批 8 段自动分批全测
+  const tenPrompt = Array.from({ length: 10 }, (_, i) => `clause_${i + 1}`).join(', ')
+  const batchRequests = []
+  const batchScorer = createCausalScorer({
+    getLocalGpuEndpoint: () => 'http://127.0.0.1:18080',
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body)
+      batchRequests.push(body)
+      return deltaResponse(body.ablated_prompts.length)
+    },
+    logger: noopLog,
+  })
+  const tenResult = await evaluatePostGeneration({
+    imagePath: imgPath,
+    prompt: tenPrompt,
+    force: true,
+    causalScorer: batchScorer,
+  })
+  assert.deepEqual(
+    batchRequests.map((r) => r.ablated_prompts.length),
+    [8, 2],
+  )
+  assert.equal(tenResult.clauses.length, 10)
+  assert.ok(tenResult.clauses.every((c) => c.score === 0.8))
 })
 
 test('local causal scorer stops before the next probe when a generation is queued', async () => {
@@ -224,7 +249,7 @@ test('persists causal_delta sidecar for offline reuse and reports local_gpu_offl
   })
   assert.equal(first.mode, 'whitebox_only')
   assert.equal(first.sidecar?.method, 'causal_delta')
-  assert.equal(first.sidecar?.tokens.length, 4)
+  assert.equal(first.sidecar?.tokens.length, 6)
 
   // 重启后即使没有 causalScorer，也能直接从磁盘 sidecar 秒开热力图
   const cached = await evaluatePostGeneration({
@@ -233,7 +258,7 @@ test('persists causal_delta sidecar for offline reuse and reports local_gpu_offl
   })
   assert.equal(cached.mode, 'whitebox_only')
   assert.equal(cached.sidecar?.method, 'causal_delta')
-  assert.equal(cached.sidecar?.tokens.length, 4)
+  assert.equal(cached.sidecar?.tokens.length, 6)
 
   // 有 causal_delta sidecar 时，未传 force 不应再次触发 GPU 侧 causalScorer；force: true 时才重算
   let scorerCalls = 0
@@ -258,16 +283,16 @@ test('persists causal_delta sidecar for offline reuse and reports local_gpu_offl
   assert.equal(scorerCalls, 1)
 })
 
-test('calibrates multi-clause causal_delta scores and skips boilerplate tags in local budget', async () => {
+test('calibrates multi-clause causal_delta scores across all clauses without skipping boilerplate', async () => {
   const { imgPath } = await makeLocalImage()
-  const boilerplatePrompt = 'raw nsfw photo, best quality, 1girl, red dress, blue hat, wooden bridge'
+  const prompt = 'raw nsfw photo, best quality, 1girl, red dress, blue hat, wooden bridge'
   const seenAblated = []
   const scorer = createCausalScorer({
     getLocalGpuEndpoint: () => 'http://127.0.0.1:18080',
     fetchImpl: async (_url, init) => {
       const body = JSON.parse(init.body)
       seenAblated.push(...body.ablated_prompts)
-      const rawScores = [0.3, 0.2, 0.08, 0.02]
+      const rawScores = [0.15, 0.05, 0.3, 0.2, 0.08, 0.02]
       return new Response(
         JSON.stringify({
           ok: true,
@@ -287,14 +312,13 @@ test('calibrates multi-clause causal_delta scores and skips boilerplate tags in 
 
   const evaluated = await evaluatePostGeneration({
     imagePath: imgPath,
-    prompt: boilerplatePrompt,
+    prompt,
     causalScorer: scorer,
   })
 
-  // 前 2 个画质起手词不应抢占本机 4 段预算，4 个名额全部留给实义从句
-  assert.equal(seenAblated.length, 4)
-  assert.equal(evaluated.clauses[0].score, null)
-  assert.equal(evaluated.clauses[1].score, null)
+  assert.equal(seenAblated.length, 6)
+  assert.equal(evaluated.clauses[0].visualStatus, 'miss')
+  assert.equal(evaluated.clauses[1].visualStatus, 'miss')
   assert.equal(evaluated.clauses[2].visualStatus, 'hit')
   assert.equal(evaluated.clauses[2].causalScore, 0.3)
   assert.equal(evaluated.clauses[3].visualStatus, 'partial')

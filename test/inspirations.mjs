@@ -349,11 +349,18 @@ test('video feed passes type=video and isolates cache from image feed', async ()
 test('video preset & ratio matching stays scoped to video presets and allowed ratios', () => {
   const presets = [
     { id: 'krea-2', family: 'Krea', providers: ['colab'] },
-    { id: 'MiniMaxAI/MiniMax-H3', family: 'MiniMax', mediaType: 'video', providers: ['siliconflow'] },
+    {
+      id: 'MiniMaxAI/MiniMax-H3',
+      family: 'MiniMax',
+      mediaType: 'video',
+      providers: ['cloud-api'],
+      cloud: { vendor: 'siliconflow' },
+    },
     { id: 'wan22-t2v', family: 'Wan', mediaType: 'video', providers: ['vast'] },
   ]
   assert.equal(
-    matchPresetForInspiration({ baseModel: 'MiniMax H3', mediaType: 'video' }, presets, 'siliconflow')?.id,
+    matchPresetForInspiration({ baseModel: 'MiniMax H3', mediaType: 'video' }, presets, 'cloud-api')
+      ?.id,
     'MiniMaxAI/MiniMax-H3',
   )
   assert.equal(

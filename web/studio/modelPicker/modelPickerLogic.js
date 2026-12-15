@@ -71,6 +71,9 @@ export const POSTERS = {
   'krea-2': posterKrea,
   'moss-image': posterMoss,
   'wan22-i2v-a14b': posterWan22,
+  'wan22-rapid-aio-nsfw': posterWan22,
+  'ltx-2.5': posterWan22,
+  'ltx-2.5-nsfw': posterWan22,
 }
 
 export const LABELS = {

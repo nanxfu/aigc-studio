@@ -1572,7 +1572,12 @@ export function buildScenarios() {
         ...states.ready,
         defaultPreset: 'realvisxl-lightning',
         provider: 'local-gpu',
-        localGpu: { ok: true, engineReady: true, configuredPresets: ['realvisxl-lightning'], modelStates: { 'realvisxl-lightning': { ready: true } } },
+        localGpu: {
+          ok: true,
+          engineReady: true,
+          configuredPresets: ['realvisxl-lightning'],
+          modelStates: { 'realvisxl-lightning': { ready: true } },
+        },
       },
       settings: { provider: 'local-gpu' },
       history: historyItems,
@@ -1581,13 +1586,15 @@ export function buildScenarios() {
         panelMode: 'form',
         workspaceMode: 'new_draft',
         initialPrompt: HERO_PROMPT,
-        initialReferences: [{
-          path: 'outputs/live/2026-11-21T12-40-47/01-source-1.png',
-          url: `${LIVE_URL}/2026-11-21T12-40-47/01-source-1.png`,
-          name: '01-source-1.png',
-          width: 1024,
-          height: 1024,
-        }],
+        initialReferences: [
+          {
+            path: 'outputs/live/2026-11-21T12-40-47/01-source-1.png',
+            url: `${LIVE_URL}/2026-11-21T12-40-47/01-source-1.png`,
+            name: '01-source-1.png',
+            width: 1024,
+            height: 1024,
+          },
+        ],
       },
     },
     'studio-sdxl-base-pose-en-dark': {
@@ -1598,7 +1605,12 @@ export function buildScenarios() {
         ...states.ready,
         defaultPreset: 'realvisxl-lightning',
         provider: 'local-gpu',
-        localGpu: { ok: true, engineReady: true, configuredPresets: ['realvisxl-lightning'], modelStates: { 'realvisxl-lightning': { ready: true } } },
+        localGpu: {
+          ok: true,
+          engineReady: true,
+          configuredPresets: ['realvisxl-lightning'],
+          modelStates: { 'realvisxl-lightning': { ready: true } },
+        },
       },
       settings: { provider: 'local-gpu' },
       history: historyItems,
@@ -1607,13 +1619,15 @@ export function buildScenarios() {
         panelMode: 'form',
         workspaceMode: 'new_draft',
         initialPrompt: HERO_PROMPT,
-        initialReferences: [{
-          path: 'outputs/live/2026-11-21T12-40-47/01-source-1.png',
-          url: `${LIVE_URL}/2026-11-21T12-40-47/01-source-1.png`,
-          name: '01-source-1.png',
-          width: 1024,
-          height: 1024,
-        }],
+        initialReferences: [
+          {
+            path: 'outputs/live/2026-11-21T12-40-47/01-source-1.png',
+            url: `${LIVE_URL}/2026-11-21T12-40-47/01-source-1.png`,
+            name: '01-source-1.png',
+            width: 1024,
+            height: 1024,
+          },
+        ],
       },
     },
     'creation-mesh3d': {

@@ -2383,13 +2383,15 @@ export const zh = {
   'settings.ui.title': '界面',
   'settings.ui.hint': '选择后立即生效，并保存在全局应用设置里。',
   'settings.ui.saved': '界面设置已保存',
-  'settings.experimental.intro': '以下能力仍在迭代验证中，可按需开启体验，随时关闭不会影响常规创作流程。',
+  'settings.experimental.intro':
+    '以下能力仍在迭代验证中，可按需开启体验，随时关闭不会影响常规创作流程。',
   'settings.experimental.on': '已开启',
   'settings.experimental.off': '已关闭',
   'settings.experimental.saved': '实验特性设置已保存',
   'settings.experimental.saveFailed': '实验特性设置保存失败',
   'settings.experimental.sketchControl.label': '线稿 / 草图参考',
-  'settings.experimental.sketchControl.hint': '在支持 SDXL ControlNet 的模型下，于左侧创作栏展示「线稿 / 轻涂 / 轮廓」参考卡片，并启用导入图「线稿/草图上色」快捷入口；不影响姿势库（深度控制）。',
+  'settings.experimental.sketchControl.hint':
+    '在支持 SDXL ControlNet 的模型下，于左侧创作栏展示「线稿 / 轻涂 / 轮廓」参考卡片，并启用导入图「线稿/草图上色」快捷入口；不影响姿势库（深度控制）。',
   'settings.ui.saveFailed': '保存界面设置失败',
   'settings.ui.language.label': '语言',
   'settings.ui.language.zh': '中文',

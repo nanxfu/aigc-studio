@@ -18,11 +18,7 @@ SIDECAR_VERSION = 1
 
 
 def should_record_step(step_index: int, total_steps: int) -> bool:
-    """判定当前去噪步是否参与热力图聚合。
-
-    - 常规步数（> 6 步）：只聚合 30%–70% 构图与语义绑定最稳定窗口，额外开销 < 5%；
-    - 极速蒸馏模型（≤ 6 步，如 4 步 Lightning / Klein）：改为全步聚合，避免仅剩 1–2 步发糊。
-    """
+    """判定当前去噪步是否参与热力图聚合（≤6 步全步聚合，其余取 30%–70%）。"""
     if total_steps <= 0 or step_index < 0 or step_index >= total_steps:
         return False
     if total_steps <= 6:
@@ -40,11 +36,7 @@ def should_disable_for_vram(width: int, height: int, vram_gb: float | None = Non
 
 
 def downsample_to_grid_float(grid: Any, size: int = GRID_SIZE) -> list[float]:
-    """将任意 2D 浮点热力图双线性重采样为 `size × size` 的**未归一化**浮点平坦数组。
-
-    单列出来是因为 SNR / 能量占比必须在归一化之前算：`downsample_to_64x64_uint8` 会把每
-    张图各自拉到 `[0, 255]`，量纲被抹掉后跨图比较与中位数统计都失去意义。
-    """
+    """将任意 2D 浮点热力图双线性重采样为 `size × size` 未归一化平坦数组。"""
     if hasattr(grid, "detach"):
         import torch.nn.functional as f  # type: ignore[import-not-found]
 
@@ -102,15 +94,7 @@ def downsample_to_64x64_uint8(grid: Any, size: int = GRID_SIZE) -> bytes:
 
 
 def attention_map_peak(grid: Any) -> float:
-    """把原始 cross-attention 图映射到 `[0, 1]` 的可比较响应分。
-
-    注意力概率经过 softmax，单 token 在典型 SDXL 分辨率下的峰值只有
-    `1e-3` 量级；如果直接把这个数写进 sidecar 的 `peak`，后端用 0.25 / 0.5
-    做阈值判定时会把所有从句都判成“低响应”。
-
-    这里用同一张图内各词/短语的峰值做相对归一化（`peak / max_peak`），
-    既保留“哪个词激活更强”的信息，又让阈值在真实数据上可解释。
-    """
+    """读取热力图峰值，供后续相对归一化。"""
     values = []
     if hasattr(grid, "detach"):
         tensor = grid.detach().float()
@@ -231,11 +215,7 @@ def estimate_token_groups(
 
 
 def _finite_round(value: Any, digits: int) -> float:
-    """把可选统计量归一成有限的 JSON 数值：非数字或 NaN/Inf 一律记 0.0。
-
-    sidecar 会被 Host 直接 `JSON.parse` 后当数值用；`NaN` / `Infinity` 不是合法 JSON，
-    写进去会让整份 sidecar 解析失败（连带丢掉所有词的热力图）。
-    """
+    """钳制非有限数值为 0.0，避免写出非法 JSON。"""
     try:
         number = float(value)
     except (TypeError, ValueError):
@@ -255,13 +235,7 @@ def serialize_attribution_sidecar(
     prompt: str,
     grid: int = GRID_SIZE,
 ) -> bytes:
-    """将聚合后的词热力图序列化为 gzip 压缩 JSON（`<stem>.attr.json.gz`）。
-
-    M5.2 起每词额外携带空间信噪比 `snr`、能量占比 `energyShare` 与双时间桶峰值
-    `earlyPeak` / `midPeak`。统计量缺省时写 0.0 而不是省略键，Host 端不必做存在性
-    分支；`earlyPeak` / `midPeak` 只在采集器真的按桶聚合过时才出现，ConceptAttention
-    那条路径（没有时间桶）产出的 sidecar 结构与改造前逐字一致。
-    """
+    """将聚合后的词热力图序列化为 gzip 压缩 JSON（`<stem>.attr.json.gz`）。"""
     encoded_tokens: list[dict[str, Any]] = []
     for item in tokens:
         raw_map = item.get("map_bytes")
@@ -286,8 +260,6 @@ def serialize_attribution_sidecar(
         if item.get("midPeak") is not None:
             entry["midPeak"] = _finite_round(item.get("midPeak"), 4)
         encoded_tokens.append(entry)
-    # 相对响应归一化：先在未舍入的原始浮点上求 max_peak 并除法，最后再保留 4 位小数，
-    # 防止 SDXL cross-attention 1e-4 量级的峰值被提前 round(..., 4) 截断为 0。
     max_peak = max((item["peak"] for item in encoded_tokens), default=0.0)
     if max_peak > 1e-8:
         for item in encoded_tokens:

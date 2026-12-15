@@ -1,26 +1,43 @@
-import { render, screen } from '@testing-library/react'
-import userEvent from '@testing-library/user-event'
-import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-function CounterProbe() {
-  const [count, setCount] = useState(0)
-  return (
-    <div>
-      <span data-testid="value">{count}</span>
-      <button type="button" onClick={() => setCount((n) => n + 1)}>
-        increment
-      </button>
-    </div>
-  )
+import { ErrorBoundary } from '../components/ErrorBoundary.tsx'
+
+function Boom({ gate }: { gate: { shouldThrow: boolean } }) {
+  if (gate.shouldThrow) throw new Error('boom-render-failure')
+  return <div>recovered-content</div>
 }
 
-describe('React 19 + Testing Library harness', () => {
-  it('mounts real React components in jsdom and handles user interactions', async () => {
-    const user = userEvent.setup()
-    render(<CounterProbe />)
-    expect(screen.getByTestId('value')).toHaveTextContent('0')
-    await user.click(screen.getByRole('button', { name: 'increment' }))
-    expect(screen.getByTestId('value')).toHaveTextContent('1')
+describe('ErrorBoundary', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    delete (window as unknown as { aigcStudio?: unknown }).aigcStudio
+  })
+
+  it('catches child render errors, reports to host bridge, and recovers on retry', () => {
+    const reportRendererError = vi.fn()
+    ;(window as unknown as { aigcStudio?: { reportRendererError: typeof reportRendererError } }).aigcStudio = {
+      reportRendererError,
+    }
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    const gate = { shouldThrow: true }
+    render(
+      <ErrorBoundary>
+        <Boom gate={gate} />
+      </ErrorBoundary>,
+    )
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText('界面渲染遇到异常')).toBeInTheDocument()
+    expect(screen.getByText('boom-render-failure')).toBeInTheDocument()
+    expect(reportRendererError).toHaveBeenCalledTimes(1)
+    expect(reportRendererError.mock.calls[0][0]).toMatchObject({
+      kind: 'react-boundary',
+      message: 'boom-render-failure',
+    })
+
+    gate.shouldThrow = false
+    fireEvent.click(screen.getByRole('button', { name: '尝试恢复' }))
+    expect(screen.getByText('recovered-content')).toBeInTheDocument()
   })
 })

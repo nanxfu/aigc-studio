@@ -684,7 +684,7 @@ test('M3 post-eval cross-attribution root causes and channel-1 clause_miss annot
     assert.doesNotMatch(nonParenEval.clauses[2].fix?.replacement ?? '', /:1\.15/)
   }
 
-  // causal-only 且超过 8 段从句时：只向 causalScorer 发送前 8 段；第 9+ 段无分时不伪造 0.5，标为 unknown 且不报错。
+  // 全量发送所有从句；若 scorer 仅返回部分下标，未返回项保持 unknown 且不伪造分数。
   const longPrompt = Array.from({ length: 10 }, (_, i) => `clause_${i + 1}`).join(', ')
   let sentCount = 0
   const causalLong = await evaluatePostGeneration({
@@ -693,10 +693,12 @@ test('M3 post-eval cross-attribution root causes and channel-1 clause_miss annot
     family: 'SDXL',
     causalScorer: async ({ clauses: list }) => {
       sentCount = list.length
-      return list.map((c, idx) => ({ index: c.index, causalScore: idx === 0 ? 0.1 : 0.9, map_b64: '' }))
+      return list
+        .slice(0, 8)
+        .map((c, idx) => ({ index: c.index, causalScore: idx === 0 ? 0.1 : 0.9, map_b64: '' }))
     },
   })
-  assert.equal(sentCount, 8)
+  assert.equal(sentCount, 10)
   assert.equal(causalLong.mode, 'whitebox_only')
   assert.equal(causalLong.clauses.length, 10)
   assert.equal(causalLong.clauses[0].visualStatus, 'miss')

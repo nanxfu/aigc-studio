@@ -1,23 +1,4 @@
-"""CFG 归一化单步因果差分 `Δε`：判断「删掉这一句，模型这一步到底改了多少」。
-
-固定去噪到某个中间步的潜变量 `x_t`，对目标从句 `c_i` 构造删词提示词 `P \\ c_i`，
-各做一次条件前向：
-
-    S_causal(c_i, t) = || eps(x_t, P) - eps(x_t, P \\ c_i) ||_2
-                     / || eps(x_t, P) - eps(x_t, ∅) ||_2
-
-分母是整条提示词的 CFG 引导总向量，所以比值自带物理标尺（0 = 该词完全没生效，
-1 = 该词单独贡献了全部引导量），不需要人工标定 sigmoid 中心值。空间图 `Δ_i(h, w)`
-是同一份差值在通道维上的 L2 范数，再按与 sidecar 一致的 64×64 uint8 编码。
-
-两条约束：
-
-1. **导入本模块不得拉起 numpy 或 torch**。Worker 的 HTTP 层导入 `worker.attribution.*`
-   只是为了拿纯函数；重型依赖一律在函数体内惰性导入，缺失时抛 `RuntimeError` 而不是
-   `ImportError`（后者冒到路由层会被归成未知 500，排障时看不出是缺依赖）。
-2. **潜变量快照是可选诊断产物**：写盘失败绝不能影响出图；落盘用同目录临时文件 +
-   `os.replace`，读回时校验魔数与形状，坏文件按「没有快照」处理。
-"""
+"""CFG 归一化单步因果差分 `Δε`。"""
 
 from __future__ import annotations
 
@@ -362,14 +343,7 @@ def prune_probe_latents(
 
 
 def _prompt_condition(pipe: Any, text: str, guidance_kwargs: dict[str, Any]) -> dict[str, Any]:
-    """用管线自己的 `encode_prompt` 编码一段文本，取 `(embedding, pooled)`。
-
-    `encode_prompt` 的返回形状在 Diffusers 各版本间不一致（SDXL 返回
-    `(prompt_embeds, negative_prompt_embeds)`，FLUX 返回 `(prompt_embeds, pooled, text_ids)`，
-    带 negative_prompt 时还会翻倍）。所以这里不按位置硬解：**条件与无条件各调一次**，
-    每次只从返回元组里挑第一个 3D 张量当文本 embedding、第一个 2D 浮点张量当 pooled。
-    这样无论元组长度怎么变，取到的都是「这段文本自己的条件」。
-    """
+    """用管线 `encode_prompt` 编码文本，提取 `(embeds, pooled, txt_ids)`。"""
     encode = getattr(pipe, "encode_prompt", None)
     if not callable(encode):
         raise RuntimeError("该管线没有 encode_prompt，无法做因果差分")
@@ -566,19 +540,7 @@ def compute_causal_delta(
     cfg_scale: float = 1.0,
     guidance_kwargs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """对每条可疑从句算 CFG 归一化因果贡献 + 64×64 差分图。
-
-    只做单步前向：`x_t` 来自生图期落盘的快照，这里不再跑完整采样。
-    `snapshots` 按时间顺序给出，第一条是 early、最后一条是 mid_late（只有一条时两者相同）。
-
-    - `causal_score`：所有有效快照比值的均值（单快照时即该快照的比值），
-      对应「这一步删掉它，模型整体改了多少」；
-    - `early_score` / `mid_score`：早段 / 晚段快照各自的比值；
-    - `map_b64`：晚段快照的通道 L2 差值图（细节绑定阶段的空间证据最清楚）。
-
-    分母 `||eps_P - eps_null||` 低于 `DEGENERATE_EPSILON` 时（CFG=0 或潜变量已收敛）比值
-    无物理意义：所有分数记 0，顶层 `degenerate=true`，绝不产出 NaN / Infinity。
-    """
+    """对每条从句计算 CFG 归一化因果贡献与 64×64 差分图。"""
     torch = _require_torch()
     if not snapshots:
         raise RuntimeError("没有可用的潜变量快照")

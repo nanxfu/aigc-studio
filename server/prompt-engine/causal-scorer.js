@@ -1,17 +1,8 @@
 /**
  * 白盒单步因果差分 `Δε` 宿主客户端。
  *
- * 职责：
- *  - 接收 `post-eval.js` 传入的从句列表；
- *  - 读取同目录 `meta.json` 识别图片来源（Diffusers Worker 还是本机 `sd-server`）；
- *  - 构造删词提示词 `ablated_prompts`（P \ c_i），按通道分别请求：
- *    1. Diffusers Worker：`POST /attribution_delta`；
- *    2. 本机 `sd-server`：检查探针潜变量文件是否存在，存在时调用 `POST /sdcpp/v1/attribution/delta`
- *       执行单步因果差分（底层复用 DGL 组件缓存与 `attribution::causal_delta` 算子）；
- *  - 复用 `shouldYield` 显存让路机制：生图队列运行中时直接跳过并返回 `null`；
- *  - 支持外部 `AbortSignal`：客户端断开后停止发起下一步，并丢弃在途响应；
- *  - 任何不可用情况（`LatentsUnavailable`、快照缺失/过期、Worker 离线、未打补丁 `sd-server`、
- *    HTTP/网络异常、分母退化）均优雅返回 `null`，由 `post-eval.js` 自动回退热力图峰值或跳过。
+ * 按 `meta.json` 路由至 Diffusers Worker（`POST /attribution_delta`）或本机 `sd-server`
+ * （`POST /sdcpp/v1/attribution/delta`），超出单次上限 8 条时自动分批，支持显存让路与 `AbortSignal`。
  *
  * @module server/prompt-engine/causal-scorer
  */
@@ -25,22 +16,8 @@ import { getActiveLocalGpuEndpoint } from '../providers/local-gpu.js'
 
 const defaultLog = createLogger({ scope: 'prompt-causal-scorer' })
 
-/** Worker 与 sd.cpp 补丁共同约定的单次删词上限。 */
 export const MAX_ABLATED_CLAUSES = 8
-
-/**
- * 本机 `sd-server`（尤其 Intel/AMD 核显 + `--params-backend disk`）单次归因预算。
- *
- * 每个探针步都会先编码 P / P\c_i，再为每条删词各跑一次完整 UNet 前向；
- * 2 步 × 8 段在核显上就是 3–6 分钟的后台计算。默认只取离成品最近的一个探针步、
- * 最多 4 段从句，把单次点击压到可取消、可等待的量级；需要更细粒度时由调用方显式提高。
- *
- * 断开 HTTP 只能让 Host 停止等待并丢弃结果；已经进入 DGL 算子的当前单步仍会跑完，
- * 因为 C++ `run_causal_delta` 内部没有协作取消点。预算缩小后，最坏残留从“多步 × 8 段”
- * 降为“单步 × 4 段”；要提前中断当前单步，需要在补丁里轮询取消标志并重编 `sd-server`。
- */
 export const LOCAL_SD_SERVER_PROBE_STEPS = 1
-export const LOCAL_MAX_ABLATED_CLAUSES = 4
 
 const DEFAULT_TIMEOUT_MS = 30_000
 const LOCAL_SD_SERVER_TIMEOUT_MS = 180_000
@@ -48,12 +25,15 @@ const WORKER_PROVIDERS = new Set(['kaggle', 'colab', 'worker', 'salad', 'vast'])
 const NON_WHITEBOX_PROVIDERS = new Set(['image-api', 'import'])
 const STEP_INDEX_RE = /\.step(\d+)\.latents\.bin$/i
 
-/**
- * 构造删词提示词列表（P \ c_i），保持与原从句下标的映射。
- *
- * Worker 与 sd.cpp 都拒绝空字符串；当整条提示词只有 1 段从句时，删词后为空串
- * （此时 P \ c_0 = ∅，无法再做有效差分），直接跳过该条。
- */
+function chunkList(items, size = MAX_ABLATED_CLAUSES) {
+  const step = Math.max(1, Math.floor(Number(size) || MAX_ABLATED_CLAUSES))
+  const out = []
+  for (let i = 0; i < items.length; i += step) {
+    out.push(items.slice(i, i + step))
+  }
+  return out
+}
+
 export function buildAblatedPrompts(clauses, allClauses = [], fallbackPrompt = '') {
   if (!Array.isArray(clauses) || clauses.length === 0) return []
   const fullList = Array.isArray(allClauses) ? allClauses : []
@@ -61,7 +41,6 @@ export function buildAblatedPrompts(clauses, allClauses = [], fallbackPrompt = '
   const targets = []
 
   for (const clause of clauses) {
-    if (targets.length >= MAX_ABLATED_CLAUSES) break
     if (!clause || !Number.isFinite(Number(clause.index))) continue
     const clauseIndex = Number(clause.index)
     let ablated = ''
@@ -356,7 +335,7 @@ export function createCausalScorer({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   localTimeoutMs = Math.max(timeoutMs, LOCAL_SD_SERVER_TIMEOUT_MS),
   localProbeSteps = LOCAL_SD_SERVER_PROBE_STEPS,
-  localMaxAblatedClauses = LOCAL_MAX_ABLATED_CLAUSES,
+  localMaxAblatedClauses = null,
   logger = defaultLog,
 } = {}) {
   function resolveWorkerConnection() {
@@ -372,91 +351,103 @@ export function createCausalScorer({
     const endpoint = typeof conn?.endpoint === 'string' ? conn.endpoint.trim().replace(/\/+$/, '') : ''
     if (!endpoint) return null
 
-    const headers = {}
-    if (typeof conn?.token === 'string' && conn.token.trim()) {
-      headers.authorization = `Bearer ${conn.token.trim()}`
-    }
+    const batches = chunkList(targets, MAX_ABLATED_CLAUSES)
+    const mapped = []
 
-    // E2EE（阶段 3）：Worker 声明 v1 时请求体与响应都走加密信封。归因失败本来就
-    // 只降级为 vlm_only，所以这里任何握手异常都不往外抛。
-    let e2eeSession = null
-    let envelope = null
-    try {
-      e2eeSession = await getE2ee?.()?.session?.()
+    for (const batch of batches) {
+      if (signal?.aborted) return null
+      const yieldReason = yieldNow()
+      if (yieldReason) {
+        logger?.info?.(`归因差分让路（${yieldReason}），停止后续批次`)
+        break
+      }
+
+      const headers = {}
+      if (typeof conn?.token === 'string' && conn.token.trim()) {
+        headers.authorization = `Bearer ${conn.token.trim()}`
+      }
+
+      let e2eeSession = null
+      let envelope = null
+      try {
+        e2eeSession = await getE2ee?.()?.session?.()
+        if (e2eeSession) {
+          envelope = e2eeSession.sealJson('POST', '/attribution_delta', {
+            jobId,
+            taskIndex,
+            prompt,
+            negativePrompt,
+            ablatedPrompts: batch.map((item) => item.ablatedPrompt),
+            cfgScale,
+          })
+        }
+      } catch (error) {
+        logger?.debug?.(`E2EE 会话不可用，归因请求降级为明文：${error?.message ?? error}`)
+        e2eeSession = null
+        envelope = null
+      }
       if (e2eeSession) {
-        envelope = e2eeSession.sealJson('POST', '/attribution_delta', {
+        headers['x-aigc-e2ee'] = 'v1'
+        headers['x-aigc-e2ee-kid'] = e2eeSession.kid
+      }
+
+      const res = await postJsonSafe(`${endpoint}/attribution_delta`, {
+        body: envelope ?? {
           jobId,
           taskIndex,
           prompt,
           negativePrompt,
-          ablatedPrompts: targets.map((item) => item.ablatedPrompt),
+          ablatedPrompts: batch.map((item) => item.ablatedPrompt),
           cfgScale,
+        },
+        headers,
+        timeoutMs,
+        fetchImpl,
+        signal,
+      })
+      if (res.aborted || signal?.aborted) return null
+
+      let data = res.data
+      if (e2eeSession && data?.e2ee === 'v1') {
+        try {
+          data = e2eeSession.openJson(data, 'POST', '/attribution_delta')
+        } catch (error) {
+          logger?.debug?.(`归因响应解密失败，跳过因果差分：${error?.message ?? error}`)
+          if (mapped.length === 0) return null
+          break
+        }
+      }
+
+      if (!res.ok || !data || data.ok !== true || data.degenerate === true) {
+        const code = data?.error?.code
+        if (res.status === 404 || code === 'latents_not_found') {
+          logger?.debug?.(`Worker 潜变量快照不可用（jobId=${jobId}），跳过因果差分`)
+        } else if (res.status !== 0) {
+          logger?.debug?.(`Worker attribution_delta 返回 ${res.status}，跳过因果差分`)
+        }
+        if (mapped.length === 0) return null
+        break
+      }
+
+      const rawResults = Array.isArray(data.results) ? data.results : []
+      for (const item of rawResults) {
+        if (!item || typeof item !== 'object') continue
+        const localIdx = Number(item.index)
+        if (!Number.isInteger(localIdx) || localIdx < 0 || localIdx >= batch.length) continue
+        const causalScore = Number(item.causal_score ?? item.causalScore)
+        if (!Number.isFinite(causalScore)) continue
+        const earlyScore = Number(item.early_score ?? item.earlyScore)
+        const midScore = Number(item.mid_score ?? item.midScore)
+        mapped.push({
+          index: batch[localIdx].clauseIndex,
+          causalScore,
+          earlyScore: Number.isFinite(earlyScore) ? earlyScore : causalScore,
+          midScore: Number.isFinite(midScore) ? midScore : causalScore,
+          map_b64: typeof item.map_b64 === 'string' ? item.map_b64 : '',
         })
       }
-    } catch (error) {
-      logger?.debug?.(`E2EE 会话不可用，归因请求降级为明文：${error?.message ?? error}`)
-      e2eeSession = null
-      envelope = null
-    }
-    if (e2eeSession) {
-      headers['x-aigc-e2ee'] = 'v1'
-      headers['x-aigc-e2ee-kid'] = e2eeSession.kid
     }
 
-    const res = await postJsonSafe(`${endpoint}/attribution_delta`, {
-      body: envelope ?? {
-        jobId,
-        taskIndex,
-        prompt,
-        negativePrompt,
-        ablatedPrompts: targets.map((item) => item.ablatedPrompt),
-        cfgScale,
-      },
-      headers,
-      timeoutMs,
-      fetchImpl,
-      signal,
-    })
-    if (res.aborted || signal?.aborted) return null
-
-    let data = res.data
-    if (e2eeSession && data?.e2ee === 'v1') {
-      try {
-        data = e2eeSession.openJson(data, 'POST', '/attribution_delta')
-      } catch (error) {
-        logger?.debug?.(`归因响应解密失败，跳过因果差分：${error?.message ?? error}`)
-        return null
-      }
-    }
-
-    if (!res.ok || !data || data.ok !== true || data.degenerate === true) {
-      const code = data?.error?.code
-      if (res.status === 404 || code === 'latents_not_found') {
-        logger?.debug?.(`Worker 潜变量快照不可用（jobId=${jobId}），跳过因果差分`)
-      } else if (res.status !== 0) {
-        logger?.debug?.(`Worker attribution_delta 返回 ${res.status}，跳过因果差分`)
-      }
-      return null
-    }
-
-    const rawResults = Array.isArray(data.results) ? data.results : []
-    const mapped = []
-    for (const item of rawResults) {
-      if (!item || typeof item !== 'object') continue
-      const localIdx = Number(item.index)
-      if (!Number.isInteger(localIdx) || localIdx < 0 || localIdx >= targets.length) continue
-      const causalScore = Number(item.causal_score ?? item.causalScore)
-      if (!Number.isFinite(causalScore)) continue
-      const earlyScore = Number(item.early_score ?? item.earlyScore)
-      const midScore = Number(item.mid_score ?? item.midScore)
-      mapped.push({
-        index: targets[localIdx].clauseIndex,
-        causalScore,
-        earlyScore: Number.isFinite(earlyScore) ? earlyScore : causalScore,
-        midScore: Number.isFinite(midScore) ? midScore : causalScore,
-        map_b64: typeof item.map_b64 === 'string' ? item.map_b64 : '',
-      })
-    }
     return mapped.length > 0 ? mapped : null
   }
 
@@ -484,65 +475,75 @@ export function createCausalScorer({
     const stepBudget = Number.isFinite(Number(localProbeSteps))
       ? Math.max(1, Math.min(latentFiles.length, Math.floor(Number(localProbeSteps))))
       : LOCAL_SD_SERVER_PROBE_STEPS
-    const clauseBudget = Number.isFinite(Number(localMaxAblatedClauses))
-      ? Math.max(1, Math.min(MAX_ABLATED_CLAUSES, Math.floor(Number(localMaxAblatedClauses))))
-      : LOCAL_MAX_ABLATED_CLAUSES
-    // 单步取离成品最近的探针（排序后的最后一个），比早期步更接近最终构图。
+    const clauseCap = Number.isFinite(Number(localMaxAblatedClauses)) && Number(localMaxAblatedClauses) > 0
+      ? Math.floor(Number(localMaxAblatedClauses))
+      : targets.length
     const probeFiles = latentFiles.slice(-stepBudget)
-    const localTargets = targets.slice(0, clauseBudget)
+    const localTargets = targets.slice(0, clauseCap)
     if (localTargets.length === 0) return null
 
     const { record } = locateImageRecord(imagePath, meta)
     const width = Number(record?.width ?? meta?.params?.width) || 1024
     const height = Number(record?.height ?? meta?.params?.height) || 1024
-    const ablatedPrompts = localTargets.map((item) => item.ablatedPrompt)
+    const batches = chunkList(localTargets, MAX_ABLATED_CLAUSES)
     const snapshots = []
 
     for (const latentsPath of probeFiles) {
       if (signal?.aborted) return null
-      const yieldReason = yieldNow()
-      if (yieldReason) {
-        logger?.info?.(`归因差分让路（${yieldReason}），停止后续探针步`)
-        break
-      }
-      const body = buildSdCppDglRequest({
-        prompt,
-        negativePrompt,
-        ablatedPrompts,
-        cfgScale,
-        width,
-        height,
-        latentsPath,
-      })
-      const res = await postJsonSafe(`${baseUrl}/sdcpp/v1/attribution/delta`, {
-        body,
-        timeoutMs: localTimeoutMs,
-        fetchImpl,
-        signal,
-      })
-      if (res.aborted || signal?.aborted) return null
-      if (!res.ok || !res.data) {
-        const detail = typeof res.data?.error === 'string' ? res.data.error : ''
-        if (res.status === 404 || res.status === 400) {
-          logger?.debug?.(`本机 sd-server 不支持 /sdcpp/v1/attribution/delta（HTTP ${res.status}）${detail ? `: ${detail}` : ''}`)
-        } else {
-          logger?.warn?.(`本机 sd-server 归因差分失败（HTTP ${res.status}）${detail ? `: ${detail}` : ''}`)
+      const stepResults = []
+      let yielded = false
+
+      for (const batch of batches) {
+        if (signal?.aborted) return null
+        const yieldReason = yieldNow()
+        if (yieldReason) {
+          logger?.info?.(`归因差分让路（${yieldReason}），停止后续批次`)
+          yielded = true
+          break
         }
+        const body = buildSdCppDglRequest({
+          prompt,
+          negativePrompt,
+          ablatedPrompts: batch.map((item) => item.ablatedPrompt),
+          cfgScale,
+          width,
+          height,
+          latentsPath,
+        })
+        const res = await postJsonSafe(`${baseUrl}/sdcpp/v1/attribution/delta`, {
+          body,
+          timeoutMs: localTimeoutMs,
+          fetchImpl,
+          signal,
+        })
+        if (res.aborted || signal?.aborted) return null
+        if (!res.ok || !res.data) {
+          const detail = typeof res.data?.error === 'string' ? res.data.error : ''
+          if (res.status === 404 || res.status === 400) {
+            logger?.debug?.(`本机 sd-server 不支持 /sdcpp/v1/attribution/delta（HTTP ${res.status}）${detail ? `: ${detail}` : ''}`)
+          } else {
+            logger?.warn?.(`本机 sd-server 归因差分失败（HTTP ${res.status}）${detail ? `: ${detail}` : ''}`)
+          }
+          break
+        }
+        const parsed = parseSdCppDglResponse(res.data, batch)
+        if (!parsed) break
+        stepResults.push(...parsed)
+        if (signal?.aborted) return null
+        const afterYield = yieldNow()
+        if (afterYield) {
+          logger?.info?.(`归因差分让路（${afterYield}），停止后续批次`)
+          yielded = true
+          break
+        }
+      }
+
+      if (stepResults.length === 0) {
         if (snapshots.length === 0) return null
         break
       }
-      const parsed = parseSdCppDglResponse(res.data, localTargets)
-      if (!parsed) {
-        if (snapshots.length === 0) return null
-        break
-      }
-      snapshots.push(parsed)
-      if (signal?.aborted) return null
-      const afterYield = yieldNow()
-      if (afterYield) {
-        logger?.info?.(`归因差分让路（${afterYield}），停止后续探针步`)
-        break
-      }
+      snapshots.push(stepResults)
+      if (yielded) break
     }
 
     return mergeStepSnapshots(snapshots)

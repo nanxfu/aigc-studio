@@ -97,7 +97,10 @@ try {
 
       controller.abort()
       await reader.cancel().catch(() => {})
-      await new Promise((r) => setTimeout(r, 80))
+      const closeDeadline = Date.now() + 1500
+      while (app.eventBus.clientCount() > 0 && Date.now() < closeDeadline) {
+        await new Promise((r) => setTimeout(r, 20))
+      }
       assert.equal(app.eventBus.clientCount(), 0, '断开连接后客户端计数应归零')
     })
   } finally {

@@ -144,12 +144,21 @@ export async function runPipeline(ctx, options = {}) {
 
       // 需要接下一步（或需要汇报产物路径）时等任务完成；预算不够就停在这里，
       // 已经提交的任务照常跑完，调用方可用 jobId 轮询。
-      const remainSec = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
-      if (remainSec <= 0) {
+      const remainMs = deadline - Date.now()
+      if (remainMs <= 0) {
         deadlineHit = true
-        record = { path: imagePath, ok: true, stage: step.op, jobId: submitted.jobId, jobIds, pending: true }
+        record = {
+          path: imagePath,
+          ok: false,
+          stage: step.op,
+          message: `任务 ${submitted.jobId} 未在等待预算内产出图片`,
+          jobId: submitted.jobId,
+          jobIds,
+          pending: true,
+        }
         break
       }
+      const remainSec = Math.max(1, Math.ceil(remainMs / 1000))
       const job = typeof options.queue?.waitFor === 'function'
         ? await options.queue.waitFor(submitted.jobId, remainSec)
         : null

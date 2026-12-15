@@ -54,8 +54,6 @@ export function createAttributionRoutes({ ctx, log, modelsDir, causal } = {}) {
         }
         const prompt = typeof body?.prompt === 'string' ? body.prompt.slice(0, 16000) : ''
         const imagePath = found.absolute
-        // `req` 的 'close' 在请求体读完后就会触发，不能当断线信号；响应流关闭且尚未
-        // 正常结束时，才是客户端真的走了。取消要传到打分器，才能停掉后续探针步。
         const controller = new AbortController()
         const onClientGone = () => {
           if (!res.writableEnded) controller.abort(new Error('client_closed'))
