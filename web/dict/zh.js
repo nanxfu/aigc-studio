@@ -780,6 +780,11 @@ export const zh = {
   'error.code.vision_unavailable': '工坊视觉感知暂不可用，其它工具不受影响',
   'error.code.local_model_not_found': '未找到指定的本机端侧模型',
   'error.code.local_model_unavailable': '本机端侧模型暂不可用，请检查网络或模型目录后重试',
+  'error.code.feedback_empty': '请填写反馈描述内容',
+  'error.code.feedback_too_long': '反馈内容超过字数上限，请精简后重试',
+  'error.code.feedback_rate_limited': '提交过于频繁，请稍后再试',
+  'error.code.feedback_network_error': '无法连接反馈服务，可复制内容前往 GitHub 提交',
+  'error.code.feedback_rejected': '反馈服务暂不可用，请稍后重试',
 
   // ── 工作台骨架 ───────────────────────────────────────────────
   'studio.nav.label': 'AIGC Studio',
@@ -1581,6 +1586,35 @@ export const zh = {
   'studio.logs.diag.title': '生图工作台诊断信息',
   'studio.logs.hostNote':
     '云端暂无远端日志，以下为 Host 本地运行日志（已脱敏），可据此排查启动与连接问题。',
+
+  // ── 应用内用户反馈 ───────────────────────────────────────────
+  'studio.feedback.open': '反馈问题或建议',
+  'studio.feedback.reportIssue': '反馈此问题',
+  'studio.feedback.title': '提交反馈',
+  'studio.feedback.close': '关闭反馈',
+  'studio.feedback.categoryLabel': '反馈类型',
+  'studio.feedback.category.bug': '遇到问题',
+  'studio.feedback.category.feature': '功能建议',
+  'studio.feedback.category.other': '其他',
+  'studio.feedback.messageLabel': '描述内容',
+  'studio.feedback.messagePlaceholder': '请描述你做了什么、预期结果和实际现象…',
+  'studio.feedback.contactLabel': '联系方式',
+  'studio.feedback.contactPlaceholder': '邮箱 / 微信 / QQ（选填）',
+  'studio.feedback.contactHint': '选填，仅在需要进一步定位或回复时联系你',
+  'studio.feedback.includeDiagnostics': '附带脱敏诊断信息',
+  'studio.feedback.diagnosticsHint':
+    '包含应用版本、系统、当前算力来源、模型预设与最近错误码，不含提示词、图片、本地路径或密钥。',
+  'studio.feedback.previewToggle': '查看将发送的信息',
+  'studio.feedback.githubLink': '习惯用 GitHub？前往提交 Issue',
+  'studio.feedback.submit': '提交反馈',
+  'studio.feedback.submitting': '提交中…',
+  'studio.feedback.success': '感谢反馈，已收到',
+  'studio.feedback.copyContent': '复制内容',
+  'studio.feedback.error.rateLimited': '提交过于频繁，请稍后再试',
+  'studio.feedback.error.network': '网络不可达，可复制内容前往 GitHub 提交',
+  'studio.feedback.error.empty': '请填写反馈描述内容',
+  'studio.feedback.error.tooLong': '反馈描述不能超过 {max} 字',
+  'studio.feedback.error.generic': '提交失败，请稍后重试或前往 GitHub 提交 Issue',
 
   // ── 运行设置抽屉 ─────────────────────────────────────────────
   'studio.settings.open': '设置',

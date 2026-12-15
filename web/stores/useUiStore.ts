@@ -47,6 +47,20 @@ export interface SettingsTarget {
   provider?: string
 }
 
+export type FeedbackCategory = 'bug' | 'feature' | 'other'
+
+export interface FeedbackContext {
+  category?: FeedbackCategory
+  view?: string
+  provider?: string
+  presetId?: string
+  sessionState?: string
+  lastErrorCode?: string
+  errorKind?: string
+  panelMode?: string
+  mediaType?: string
+}
+
 export interface UiStoreState {
   view: StudioView
   panelMode: RailPanelMode
@@ -62,6 +76,8 @@ export interface UiStoreState {
   settingsTab: string
   settingsTarget: SettingsTarget | null
   promptCompareOpen: boolean
+  feedbackOpen: boolean
+  feedbackContext: FeedbackContext | null
   modelPickerRequest: ModelPickerRequest | null
   draggingWork: DraggingWork | null
   toast: UiToast | null
@@ -83,6 +99,8 @@ export interface UiStoreState {
   openSettings: (tab: string, target?: SettingsTarget | null) => void
   closeSettings: () => void
   setPromptCompareOpen: (open: boolean) => void
+  openFeedback: (context?: FeedbackContext | null) => void
+  closeFeedback: () => void
   setModelPickerRequest: (request: ModelPickerRequest | null) => void
   setDraggingWork: (work: DraggingWork | null) => void
   setSettingsTarget: (target: SettingsTarget | null) => void
@@ -112,6 +130,8 @@ export const INITIAL_UI_STATE = {
   settingsTab: 'assistant',
   settingsTarget: null,
   promptCompareOpen: false,
+  feedbackOpen: false,
+  feedbackContext: null,
   modelPickerRequest: null,
   draggingWork: null,
   toast: null,
@@ -146,6 +166,12 @@ export const useUiStore = create<UiStoreState>((set) => ({
     }),
   closeSettings: () => set({ settingsOpen: false, settingsTarget: null }),
   setPromptCompareOpen: (promptCompareOpen) => set({ promptCompareOpen }),
+  openFeedback: (feedbackContext = null) =>
+    set({
+      feedbackOpen: true,
+      feedbackContext: plain(feedbackContext) ? feedbackContext : null,
+    }),
+  closeFeedback: () => set({ feedbackOpen: false, feedbackContext: null }),
   setModelPickerRequest: (modelPickerRequest) => set({ modelPickerRequest }),
   setDraggingWork: (draggingWork) => set({ draggingWork }),
   setSettingsTarget: (settingsTarget) => set({ settingsTarget }),
@@ -171,6 +197,8 @@ export const useUiStore = create<UiStoreState>((set) => ({
       compareOpen: false,
       queueOpen: false,
       promptCompareOpen: false,
+      feedbackOpen: false,
+      feedbackContext: null,
       modelPickerRequest: null,
       draggingWork: null,
       toast: null,

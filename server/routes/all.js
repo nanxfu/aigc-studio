@@ -18,6 +18,7 @@ import { createAppSettingsRoutes } from './app-settings.js'
 import { createChatRoutes } from './chat.js'
 import { createColabRoutes } from './colab.js'
 import { createEventsRoutes } from './events.js'
+import { createFeedbackRoutes } from './feedback.js'
 import { createFileRoutes } from './files.js'
 import { createImportRoutes } from './import.js'
 import { createImageModelRoutes } from './image-models.js'
@@ -108,6 +109,8 @@ export function registerAllRoutes({
       ctx,
       env: () => buildDiagnosticEnv({ config, session, settings: settings.current() }),
     }),
+    // 应用内用户反馈：本地脱敏装配诊断快照后转发云端，与被动遥测开关解耦。
+    ...createFeedbackRoutes({ ctx, appConfig, config, settings, session, appVersion, log }),
     ...createJobRoutes({ ctx, queue, log, eventBus }),
     ...createFileRoutes({ ctx, log }),
     // 本地图片导入：拖入 / 选择 / 粘贴的 PNG、JPEG 落盘成与生成产物同构的「导入作品」。

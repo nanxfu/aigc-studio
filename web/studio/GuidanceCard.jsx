@@ -376,6 +376,24 @@ export function GuidanceCard(props) {
               {t('studio.guidance.copyDiag')}
             </button>
           ) : null}
+          {hasSecondary && typeof ui?.openFeedback === 'function' ? (
+            <button
+              type="button"
+              className="ofs-chip ofs-guidance-feedback"
+              onClick={(event) => {
+                ui.openFeedback(event.currentTarget, {
+                  category: 'bug',
+                  provider,
+                  presetId: gatedPresetId || compute?.activePresetId || '',
+                  sessionState: compute?.session?.state || '',
+                  lastErrorCode: errorCode || '',
+                  errorKind: kind || '',
+                })
+              }}
+            >
+              {t('studio.feedback.reportIssue')}
+            </button>
+          ) : null}
           {dismiss ? (
             <button type="button" className="ofs-chip" onClick={dismiss}>
               {t('studio.guidance.close')}

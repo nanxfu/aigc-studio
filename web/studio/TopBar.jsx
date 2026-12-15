@@ -458,6 +458,31 @@ export function TopBar(props) {
             defaultOpen={Boolean(props.defaultUpdateOpen)}
           />
 
+          {typeof ui?.openFeedback === 'function' ? (
+            <button
+              type="button"
+              className="ofs-icon-btn ofs-topbar-feedback"
+              onClick={(event) =>
+                ui.openFeedback(event.currentTarget, {
+                  view,
+                  provider: compute?.provider || '',
+                  presetId: fields?.presetId || '',
+                  sessionState: session?.state || '',
+                  lastErrorCode:
+                    compute?.focusedJob?.status === 'failed'
+                      ? compute?.focusedJob?.error?.code || ''
+                      : session?.error?.code || ui?.error?.code || '',
+                  panelMode: ui?.panelMode || '',
+                  mediaType: fields?.mediaType || '',
+                })
+              }
+              title={t('studio.feedback.open')}
+              aria-label={t('studio.feedback.open')}
+            >
+              <Icon name="feedback" size={16} />
+            </button>
+          ) : null}
+
           {openSettings ? (
             <button
               type="button"

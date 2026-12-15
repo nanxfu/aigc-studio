@@ -221,7 +221,20 @@ export const ROUTES = {
   tracesRuns: { method: 'GET', path: '/api/traces/runs' },
   tracesExport: { method: 'GET', path: '/api/traces/export' },
   tracesClear: { method: 'DELETE', path: '/api/traces' },
+  // 应用内用户反馈：本地 Host 脱敏装配环境指纹后转发至 Cloudflare Pages Function。
+  feedback: { method: 'POST', path: '/api/feedback' },
 }
+
+/** 应用内用户反馈共享口径（Host 校验 / Web 表单上限 / 上游端点与超时）。 */
+export const FEEDBACK = Object.freeze({
+  categories: Object.freeze(['bug', 'feature', 'other']),
+  maxMessageChars: 2000,
+  maxContactChars: 120,
+  maxContextKeys: 16,
+  maxContextChars: 1024,
+  defaultEndpoint: 'https://aigc-studio-8rj.pages.dev/api/feedback',
+  timeoutMs: 10000,
+})
 
 /** 客户端请求用的相对路径（与改造前 `request('imagen-api/state')` 完全同形）。 */
 export function clientPath(route) {
@@ -1817,6 +1830,12 @@ export const ERROR_CODES = {
   // 减面后端报错、写出失败、超时）。与 mesh3d_invalid 分开，客户端才能区分
   // 「源模型坏了」与「后处理环境没装好」。
   mesh3d_optimize_failed: { layer: 'host', status: 500 },
+  // ---- Host：应用内用户反馈 ----
+  feedback_empty: { layer: 'host', status: 400 },
+  feedback_too_long: { layer: 'host', status: 400 },
+  feedback_rate_limited: { layer: 'host', status: 429 },
+  feedback_network_error: { layer: 'host', status: 502 },
+  feedback_rejected: { layer: 'host', status: 502 },
   // ---- Remote daemon ----
   unauthorized: { layer: 'remote' },
   load_failed: { layer: 'remote' },

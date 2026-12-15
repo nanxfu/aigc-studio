@@ -1,6 +1,7 @@
 import React, { type ReactNode } from 'react'
 
 import type { FormValues } from '../stores/useFormStore.ts'
+import type { FeedbackContext } from '../stores/useUiStore.ts'
 
 export interface StudioUiSlice {
   view: 'studio' | 'gallery' | 'workshop'
@@ -23,6 +24,8 @@ export interface StudioUiSlice {
   settingsOpen: boolean
   settingsTab: string
   promptCompareOpen: boolean
+  feedbackOpen?: boolean
+  feedbackContext?: FeedbackContext | null
   handoffReceipt: { model?: string; count?: number; ratio?: string; cross?: boolean } | null
   modelPickerRequest: { presetId?: string; variantId?: string } | null
   dismissed: string
@@ -58,6 +61,8 @@ export interface StudioUiSlice {
   closeSettings: () => void
   openPromptCompare: (trigger?: EventTarget | null) => void
   closePromptCompare: () => void
+  openFeedback?: (trigger?: EventTarget | null, context?: FeedbackContext | null) => void
+  closeFeedback?: () => void
   setQueueOpen: (open: boolean) => void
   openModelPicker: (presetId?: string, variantId?: string) => void
   clearModelPickerRequest: () => void

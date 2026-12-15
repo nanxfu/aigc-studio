@@ -150,6 +150,31 @@ export function LogsDrawer(props) {
             </button>
           </div>
           <span className="ofs-grow" />
+          {typeof ui?.openFeedback === 'function' ? (
+            <button
+              type="button"
+              className="ofs-chip ofs-logs-feedback"
+              onClick={() => {
+                const lastErrorCode =
+                  snapshot?.lastJob?.error?.code ||
+                  snapshot?.session?.error?.code ||
+                  compute?.session?.error?.code ||
+                  ''
+                const provider = compute?.provider || snapshot?.provider || ''
+                const sessionState = snapshot?.session?.state || compute?.session?.state || ''
+                onClose?.()
+                ui.openFeedback(null, {
+                  category: 'bug',
+                  provider,
+                  sessionState,
+                  lastErrorCode,
+                })
+              }}
+            >
+              <Icon name="feedback" size={13} />
+              {t('studio.feedback.reportIssue')}
+            </button>
+          ) : null}
           {canExportBundle ? (
             <button
               type="button"

@@ -124,6 +124,10 @@ export function useStudioUi({
   const storeCloseSettings = useUiStore((state) => state.closeSettings)
   const promptCompareOpen = useUiStore((state) => state.promptCompareOpen)
   const storeSetPromptCompareOpen = useUiStore((state) => state.setPromptCompareOpen)
+  const feedbackOpen = useUiStore((state) => state.feedbackOpen)
+  const feedbackContext = useUiStore((state) => state.feedbackContext)
+  const storeOpenFeedback = useUiStore((state) => state.openFeedback)
+  const storeCloseFeedback = useUiStore((state) => state.closeFeedback)
 
   const dismissed = dismissedKeys[dismissedKeys.length - 1] || ''
 
@@ -141,6 +145,7 @@ export function useStudioUi({
   const logsReturnRef = React.useRef(null)
   const settingsReturnRef = React.useRef(null)
   const promptCompareReturnRef = React.useRef(null)
+  const feedbackReturnRef = React.useRef(null)
   const advancedOpenRef = React.useRef(advancedOpen)
   advancedOpenRef.current = advancedOpen
 
@@ -350,6 +355,24 @@ export function useStudioUi({
     if (target && typeof target.focus === 'function' && target.isConnected !== false) target.focus()
   }
 
+  /** 打开用户反馈弹窗：记下触发元素，关闭后把焦点还回去。 */
+  /**
+   * @param {EventTarget | null} [trigger]
+   * @param {import('../../stores/useUiStore.ts').FeedbackContext | null} [context]
+   */
+  function openFeedback(trigger, context = null) {
+    feedbackReturnRef.current =
+      trigger || (typeof document !== 'undefined' ? document.activeElement : null)
+    storeOpenFeedback(context && typeof context === 'object' ? context : null)
+  }
+
+  function closeFeedback() {
+    storeCloseFeedback()
+    const target = feedbackReturnRef.current
+    feedbackReturnRef.current = null
+    if (target && typeof target.focus === 'function' && target.isConnected !== false) target.focus()
+  }
+
   return {
     view,
     setView,
@@ -399,6 +422,10 @@ export function useStudioUi({
     promptCompareOpen,
     openPromptCompare,
     closePromptCompare,
+    feedbackOpen,
+    feedbackContext,
+    openFeedback,
+    closeFeedback,
   }
 }
 

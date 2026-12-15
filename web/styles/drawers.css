@@ -4432,3 +4432,299 @@ progress.ofs-shelf-progress-bar::-moz-progress-bar { background: var(--ofs-ink);
 .ofs-local-ready { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0; color: var(--ofs-ink-2); font-size: 11px; line-height: 1.5; }
 .ofs-local-ready > .ofs-icon { color: var(--ofs-ok); }
 .ofs-local-ready .ofs-text-action { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; }
+
+/* ── 应用内用户反馈弹窗 ─────────────────────────────────────── */
+.ofs-feedback {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ofs-z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(16 16 18 / 42%);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: ofs-fade-in 160ms ease;
+}
+
+.ofs-feedback[data-exiting="true"] {
+  pointer-events: none;
+  animation: ofs-fade-out 170ms var(--ofs-ease-in) forwards;
+}
+
+.ofs-feedback-panel {
+  display: flex;
+  flex-direction: column;
+  width: min(520px, 100%);
+  max-height: min(740px, calc(100vh - 48px));
+  overflow: hidden;
+  border: 1px solid var(--ofs-window-border);
+  border-radius: var(--ofs-r-xl);
+  background: var(--ofs-card-solid);
+  box-shadow: var(--ofs-shadow-window);
+  animation: ofs-modal-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ofs-feedback[data-exiting="true"] .ofs-feedback-panel {
+  animation: ofs-modal-out 170ms var(--ofs-ease-in) forwards;
+}
+
+.ofs-feedback-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--ofs-hairline);
+}
+
+.ofs-feedback-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 620;
+  letter-spacing: 0.01em;
+  color: var(--ofs-ink);
+}
+
+.ofs-feedback-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.ofs-feedback-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px 20px;
+}
+
+.ofs-feedback-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ofs-feedback-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ofs-feedback-label {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ofs-ink);
+}
+
+.ofs-feedback-count {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-feedback-count.is-error {
+  color: var(--ofs-error);
+}
+
+.ofs-feedback-seg {
+  align-self: flex-start;
+}
+
+.ofs-feedback-textarea {
+  width: 100%;
+  min-height: 100px;
+  max-height: 220px;
+  padding: 10px 12px;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: var(--ofs-r-md);
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink);
+  font-size: 13px;
+  line-height: 1.55;
+  resize: vertical;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.ofs-feedback-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink);
+  font-size: 13px;
+  transition:
+    border-color 150ms ease,
+    background-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+.ofs-feedback-textarea:focus,
+.ofs-feedback-input:focus {
+  outline: none;
+  background: var(--ofs-card-solid);
+  border-color: var(--ofs-accent-soft-border);
+  box-shadow: var(--ofs-focus-ring);
+}
+
+.ofs-feedback-textarea::placeholder,
+.ofs-feedback-input::placeholder {
+  color: var(--ofs-ink-3);
+}
+
+.ofs-feedback-hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-feedback-diag {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: var(--ofs-r-md);
+  background: var(--ofs-sunken);
+}
+
+.ofs-feedback-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--ofs-ink);
+  cursor: pointer;
+}
+
+.ofs-feedback-check input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--ofs-accent);
+  cursor: pointer;
+}
+
+.ofs-feedback-preview-toggle {
+  appearance: none;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ofs-ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+
+.ofs-feedback-preview-toggle:hover {
+  color: var(--ofs-ink);
+}
+
+.ofs-feedback-chevron {
+  transition: transform 160ms var(--ofs-ease-out);
+}
+
+.ofs-feedback-chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.ofs-feedback-preview {
+  margin: 2px 0 0;
+  padding: 10px 12px;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-card-solid);
+  color: var(--ofs-ink-2);
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ofs-feedback-error {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-error-soft);
+  color: var(--ofs-error);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ofs-feedback-error-text {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.ofs-feedback-copy-btn {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+
+.ofs-feedback-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px;
+  border-top: 1px solid var(--ofs-hairline);
+  background: var(--ofs-card-solid);
+}
+
+.ofs-feedback-github {
+  font-size: 12px;
+  color: var(--ofs-ink-2);
+  text-decoration: none;
+  transition: color 140ms ease;
+}
+
+.ofs-feedback-github:hover {
+  color: var(--ofs-ink);
+  text-decoration: underline;
+}
+
+.ofs-logs-feedback {
+  height: 30px;
+}
+
+@media (max-width: 560px) {
+  .ofs-feedback {
+    padding: 12px;
+  }
+
+  .ofs-feedback-panel {
+    max-height: calc(100vh - 24px);
+  }
+
+  .ofs-feedback-foot {
+    flex-wrap: wrap;
+  }
+}

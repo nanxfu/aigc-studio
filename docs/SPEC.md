@@ -231,6 +231,11 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `video_worker_unsupported` | 400 | 远端 Worker 未声明支持当前开源视频模型或 `tool=video` |
 | `mesh3d_invalid` | — | 图生 3D 的 `.glb` 不是完整 glTF 2.0 容器（截断 / 长度不符 / JSON 块损坏 / 空网格）：落盘前拒绝，不留下打不开的产物 |
 | `mesh3d_optimize_failed` | 500 | 3D 游戏级后处理失败：本机缺 `trimesh`/`numpy`、网格无法加载、减面后端报错、写出失败或超出 120 s 超时 |
+| `feedback_empty` | 400 | 用户反馈正文为空（strip 控制字符与空白后长度为 0） |
+| `feedback_too_long` | 400 | 用户反馈正文超过 2000 字上限 |
+| `feedback_rate_limited` | 429 | 反馈提交过于频繁（同一安装实例每小时最多 5 条） |
+| `feedback_network_error` | 502 | 无法连接云端反馈端点或请求超时（10 s） |
+| `feedback_rejected` | 502 | 云端反馈端点返回非 2xx 业务/存储异常 |
 
 **Remote 层（6 个，远端产生、宿主透传）**
 
@@ -404,6 +409,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/agent/chat` | 创作 Agent 对话（SSE；请求体 `{ messages, system?, stream?, stage?, references?, locale?, presetId?, cfg? }`） |
 | GET | `/api/chat` | 读取当前工作区持久化的助手对话历史（`<workspace>/.aigc-studio/chat.json`） |
 | POST | `/api/chat` | 保存或清空当前工作区助手对话历史（body `{ messages }`） |
+| POST | `/api/feedback` | 提交应用内用户反馈（`{ category, message, contact?, includeDiagnostics?, clientContext? }`），Host 脱敏装配环境指纹后转发至云端端点；开发态未配自定义端点走 dry-run |
 
 > 桌面客户端（AIGC Studio）在原有路由之外新增了 `/api/workspace`、`/api/app-settings`、
 > `/api/llm/models`、`/api/agent/chat` 四组接口，并把本地访问限制为 `127.0.0.1` + 启动期 Bearer Token

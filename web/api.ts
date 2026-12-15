@@ -212,3 +212,40 @@ export async function request<T = any>(
     }
   }
 }
+
+export type FeedbackCategory = 'bug' | 'feature' | 'other'
+
+export interface FeedbackClientContext {
+  view?: string
+  provider?: string
+  presetId?: string
+  sessionState?: string
+  lastErrorCode?: string
+  errorKind?: string
+  panelMode?: string
+  mediaType?: string
+}
+
+export interface FeedbackPayload {
+  category: FeedbackCategory
+  message: string
+  contact?: string
+  includeDiagnostics: boolean
+  clientContext?: FeedbackClientContext
+}
+
+export interface FeedbackResponse {
+  ok: boolean
+  dryRun?: boolean
+  deduplicated?: boolean
+  skipped?: boolean
+  error?: { code?: string; message?: string }
+}
+
+/** 提交应用内用户反馈到 Host `/api/feedback`。 */
+export function submitFeedback(payload: FeedbackPayload): Promise<ApiResult<FeedbackResponse>> {
+  return request<FeedbackResponse>(routePath('feedback'), {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  })
+}

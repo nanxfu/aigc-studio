@@ -893,6 +893,12 @@ export const en = {
   'error.code.local_model_not_found': 'The requested local model is not registered',
   'error.code.local_model_unavailable':
     'The local model is unavailable. Check network or model directory and retry',
+  'error.code.feedback_empty': 'Please enter a feedback description',
+  'error.code.feedback_too_long': 'Feedback is too long; please shorten it and retry',
+  'error.code.feedback_rate_limited': 'Too many submissions; please try again later',
+  'error.code.feedback_network_error':
+    'Cannot reach the feedback service; you can copy your text and submit a GitHub issue',
+  'error.code.feedback_rejected': 'Feedback service is temporarily unavailable; please retry later',
 
   // ── Workbench shell ───────────────────────────────────────────
   'studio.nav.label': 'AIGC Studio',
@@ -1742,6 +1748,37 @@ export const en = {
   'studio.logs.close': 'Close logs',
   'studio.logs.diag.title': 'Imagen Studio diagnostics',
   'studio.logs.hostNote': 'No remote logs yet; showing the local host log (redacted) below.',
+
+  // ── In-app feedback ───────────────────────────────────────────
+  'studio.feedback.open': 'Send feedback or report an issue',
+  'studio.feedback.reportIssue': 'Report this issue',
+  'studio.feedback.title': 'Send feedback',
+  'studio.feedback.close': 'Close feedback',
+  'studio.feedback.categoryLabel': 'Category',
+  'studio.feedback.category.bug': 'Bug report',
+  'studio.feedback.category.feature': 'Feature idea',
+  'studio.feedback.category.other': 'Other',
+  'studio.feedback.messageLabel': 'Description',
+  'studio.feedback.messagePlaceholder':
+    'Tell us what you did, what you expected, and what happened instead…',
+  'studio.feedback.contactLabel': 'Contact',
+  'studio.feedback.contactPlaceholder': 'Email or handle (optional)',
+  'studio.feedback.contactHint': 'Optional; used only if we need details to follow up',
+  'studio.feedback.includeDiagnostics': 'Include sanitized diagnostics',
+  'studio.feedback.diagnosticsHint':
+    'Includes app version, OS, active compute provider, model preset, and recent error code. Excludes prompts, images, local paths, and credentials.',
+  'studio.feedback.previewToggle': 'View payload preview',
+  'studio.feedback.githubLink': 'Prefer GitHub? Open an issue',
+  'studio.feedback.submit': 'Submit feedback',
+  'studio.feedback.submitting': 'Submitting…',
+  'studio.feedback.success': 'Thanks for your feedback',
+  'studio.feedback.copyContent': 'Copy text',
+  'studio.feedback.error.rateLimited': 'Too many submissions; please try again later',
+  'studio.feedback.error.network':
+    'Network unreachable; copy your text and open a GitHub issue',
+  'studio.feedback.error.empty': 'Please enter a feedback description',
+  'studio.feedback.error.tooLong': 'Feedback cannot exceed {max} characters',
+  'studio.feedback.error.generic': 'Submission failed; please retry or open a GitHub issue',
 
   // ── Runtime settings drawer ───────────────────────────────────
   'studio.settings.open': 'Settings',

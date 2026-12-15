@@ -132,6 +132,7 @@ const hostGroup = [
   'app-settings-update.mjs',
   'telemetry.mjs',
   'telemetry-reliability.mjs',
+  'feedback.mjs',
   // 性能埋点本地账本：写入 / 脱敏 / 聚合 / 滚动归档 / 导出清空 / 路由。
   'traces.mjs',
   'traces-route.mjs',

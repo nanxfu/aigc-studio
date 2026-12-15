@@ -12,6 +12,7 @@ import { guidanceSurfaceOf } from '../logic/guidance.js'
 import { ChatPanel } from './ChatPanel.jsx'
 import { CommandPalette } from './CommandPalette.jsx'
 import { CompletedWorksNotice } from './CompletedWorksNotice.jsx'
+import { FeedbackModal } from './FeedbackModal.tsx'
 import { Filmstrip } from './Filmstrip.jsx'
 import { Gallery } from './Gallery.jsx'
 import { HostStateProvider } from './HostStateContext.tsx'
@@ -123,7 +124,7 @@ function StudioView(props: StudioProps) {
 
   useStudioShortcuts({
     enabled: !onboardingOpen,
-    modalOpen: Boolean(commandOpen || ui.settingsOpen || ui.logsOpen || ui.promptCompareOpen || ui.zoom || actions?.vastPreflight || actions?.saladPreflight),
+    modalOpen: Boolean(commandOpen || ui.settingsOpen || ui.logsOpen || ui.promptCompareOpen || ui.feedbackOpen || ui.zoom || actions?.vastPreflight || actions?.saladPreflight),
     onToggleCommandPalette: () => setCommandOpen((prev) => !prev),
     onToggleGallery: () => ui.setView(ui.view === 'gallery' ? 'studio' : 'gallery'),
     onNewDraft: startNewCreation,
@@ -370,6 +371,16 @@ function StudioView(props: StudioProps) {
           saladConfig={compute?.salad || null}
           onConfirm={actions.confirmSaladPreflight}
           onCancel={actions.cancelSaladPreflight}
+        />
+
+        <FeedbackModal
+          t={t}
+          lang={isEn ? 'en' : 'zh'}
+          open={Boolean(ui.feedbackOpen)}
+          context={ui.feedbackContext ?? null}
+          onClose={ui.closeFeedback}
+          onSubmitted={() => ui.showToast(t('studio.feedback.success'), 'success')}
+          onCopyMessage={(text) => ui.copyText(text, 'studio.toast.copied')}
         />
 
         <ReferenceFlyOverlay

@@ -171,3 +171,61 @@ CREATE INDEX IF NOT EXISTS idx_events_install_ts ON events(install_id, ts);
 --   AND ts >= (strftime('%s', 'now', '-30 days') * 1000)
 -- GROUP BY provider, preset_id, error_code
 -- ORDER BY hits DESC LIMIT 15;
+
+-- =====================================================================
+-- 应用内用户反馈表（User Feedback，POST /api/feedback）
+-- =====================================================================
+
+CREATE TABLE IF NOT EXISTS feedback (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  install_id TEXT NOT NULL,
+  category TEXT NOT NULL,          -- 'bug' | 'feature' | 'other'
+  message TEXT NOT NULL,
+  contact TEXT NOT NULL DEFAULT '',
+  app_version TEXT NOT NULL DEFAULT '',
+  os TEXT NOT NULL DEFAULT '',
+  lang TEXT NOT NULL DEFAULT '',
+  country TEXT NOT NULL DEFAULT '',
+  context TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'new' -- 'new' | 'triaged' | 'resolved' | 'ignored'
+);
+
+CREATE INDEX IF NOT EXISTS idx_feedback_ts ON feedback(ts);
+CREATE INDEX IF NOT EXISTS idx_feedback_install_ts ON feedback(install_id, ts);
+CREATE INDEX IF NOT EXISTS idx_feedback_status_ts ON feedback(status, ts);
+
+-- =====================================================================
+-- 用户反馈常用排查 SQL
+-- =====================================================================
+--
+-- 10. 最近 7 天未处理反馈（按时间倒序）：
+-- SELECT
+--   id,
+--   datetime(ts / 1000, 'unixepoch', '+8 hours') AS submitted_at,
+--   category,
+--   app_version,
+--   os,
+--   lang,
+--   contact,
+--   message,
+--   context
+-- FROM feedback
+-- WHERE status = 'new'
+--   AND ts >= (strftime('%s', 'now', '-7 days') * 1000)
+-- ORDER BY ts DESC
+-- LIMIT 50;
+--
+-- 11. 近 30 天按反馈类型与版本分组统计：
+-- SELECT
+--   app_version,
+--   category,
+--   status,
+--   COUNT(*) AS total
+-- FROM feedback
+-- WHERE ts >= (strftime('%s', 'now', '-30 days') * 1000)
+-- GROUP BY app_version, category, status
+-- ORDER BY app_version DESC, total DESC;
+--
+-- 12. 反馈状态流转示例（new -> triaged / resolved / ignored）：
+-- UPDATE feedback SET status = 'triaged' WHERE id = ?;

@@ -350,6 +350,13 @@ const SHAPES = {
       <rect x="13.4" y="13.4" width="6.2" height="6.2" rx="1.4" />
     </>
   ),
+  feedback: (
+    <>
+      <path d="M4.6 6.8A2.4 2.4 0 0 1 7 4.4h10a2.4 2.4 0 0 1 2.4 2.4v7.6A2.4 2.4 0 0 1 17 16.8h-5.8L7.2 20v-3.2H7a2.4 2.4 0 0 1-2.4-2.4z" />
+      <path d="M12 8.2v3.4" />
+      <circle cx="12" cy="14" r="0.8" fill="currentColor" stroke="none" />
+    </>
+  ),
 }
 
 export function Icon(props) {
