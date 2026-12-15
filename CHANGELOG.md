@@ -1,6 +1,13 @@
 # 更新日志 (CHANGELOG)
 
-## 未发布
+## 0.24.0 (2026-12-15)
+
+### 发版收口、局部重绘精简、本机引导与定位升级（2026-12-12 至 2026-12-15）
+
+- **局部重绘（Inpaint）与图生图工作流重构**：将局部重绘编辑控件迁移至右侧独立面板（`web/studio/rail/InpaintPanel.tsx`、`ToolSubmitBar.tsx`）并精简遮罩编辑与提交交互；将图生图（Img2Img）并入主创作表单，补齐 SDXL 云端 Hires Fix 与单通道 ControlNet Union 联用（`StableDiffusionXLControlNetUnionImg2ImgPipeline`）；设置页新增「实验特性」标签（`SettingsExperimentalSection.tsx`）收纳线稿/草图 ControlNet。
+- **本地优先定位与本机 GPU 智能引导**：产品文案与默认推荐全面转向本地优先个人 AIGC 工作台；升级首次启动引导（`OnboardingCompute.jsx`、`localGpuRecommendations.js`），支持自动检测本机显卡与存储空间、推荐入门模型、展示 4 步准备进度与实时下载速率，并在不满足硬件条件时一键回退免费云算力。
+- **算力启动遥测、归因校准与发版前稳定性收口**：细化 Kaggle / Colab / 本机 GPU 启动失败分类、排队与自检超时预算；校准白盒因果归因打分、Worker Hook 与长提示词分批计算；修复工坊等待预算耗尽时误报成功、Colab 桥接异常断开清理、以及模型选择器缺失 LTX-2.5 / Wan 2.2 Rapid 海报映射；补齐 `test/compute-lanes.mjs`、`test/events-bus.mjs`、`test/jobs-retention.mjs` 离线回归测试。
+- 验证：`npm run check`（16/16）、`npm run typecheck`、`npm run lint:py`、`npm run typecheck:py`、`npm run icons:check`、`npm run worker:check`、`site` 构建（44 页）与 `check-release-version` / `resolve-release-notes` 全部通过。
 
 ### 白盒归因取消链路、本机预算收敛与空闲 GPU/CPU 占用优化（2026-12-11）
 
