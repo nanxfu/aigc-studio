@@ -1812,8 +1812,6 @@ def run_task(  # noqa: ANN001
     基础管线，把解码后的 PIL 列表作为 ``image=`` 传入，**不使用 from_pipe、不吃 strength、
     宽高严格取请求值**（模型把参考图当条件而不是画布，出图尺寸由 width/height 决定）。
     """
-    import torch
-
     def _check_cancelled() -> None:
         if cancel_check is not None and cancel_check():
             raise JobCancelled()
@@ -1839,6 +1837,7 @@ def run_task(  # noqa: ANN001
     if native_inpaint and not use_inpaint:
         # 专用 inpaint 底座不能文生图 / 纯图生图：少了蒙版就没有可重绘的区域。
         raise RequestError("该模型只支持局部重绘（需要参考图与蒙版），不能文生图或纯图生图")
+    import torch
     if use_control:
         target_pipe = ensure_control_pipeline(img2img=True) if use_reference else ensure_control_pipeline()
         with STATE_LOCK:

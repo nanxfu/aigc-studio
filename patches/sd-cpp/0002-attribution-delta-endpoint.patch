@@ -202,7 +202,7 @@ diff --git a/src/api/generation_program.cpp b/src/api/generation_program.cpp
 index 30cb658..40bb4d3 100644
 --- a/src/api/generation_program.cpp
 +++ b/src/api/generation_program.cpp
-@@ -350,4 +350,62 @@ namespace sd::api {
+@@ -350,4 +350,63 @@ namespace sd::api {
          return generation_program(context, common, explicit_options, seed, &video);
      }
  
