@@ -35,6 +35,7 @@ const FETCH_TIMEOUT_MS = 18_000
 const FILTER_BUDGET_MS = 18_000
 const TAG_SUGGEST_TIMEOUT_MS = 6_000
 const TAG_SUGGEST_TTL_MS = 5 * 60 * 1000
+const DISK_CACHE_VERSION = 2
 const MODEL_CURSOR_PREFIX = 'm:'
 
 export const INSPIRATION_SORTS = ['Most Reactions', 'Most Collected', 'Newest']
@@ -71,15 +72,19 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
+function textMatchesTerm(text, term) {
+  const source = typeof text === 'string' ? text.toLowerCase() : ''
+  if (!source || !term) return false
+  if (/^[a-z0-9 _-]+$/i.test(term)) {
+    return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(term)}(?:$|[^a-z0-9])`, 'i').test(source)
+  }
+  return source.includes(term)
+}
+
 function itemMatchesTerm(item, term) {
   const tags = Array.isArray(item.tags) ? item.tags : []
-  if (tags.some(tag => tag === term)) return true
-  const prompt = typeof item.prompt === 'string' ? item.prompt.toLowerCase() : ''
-  if (!prompt) return false
-  if (/^[a-z0-9 _-]+$/i.test(term)) {
-    return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(term)}(?:$|[^a-z0-9])`, 'i').test(prompt)
-  }
-  return prompt.includes(term)
+  if (tags.some(tag => tag === term || textMatchesTerm(tag, term))) return true
+  return textMatchesTerm(item.prompt, term)
 }
 
 export function matchesInspirationTerms(item, { includeTerms = [], excludeTerms = [] } = {}) {
@@ -205,7 +210,7 @@ export function createInspirationFeed({ cacheFile, now = Date.now } = {}) {
       const info = await stat(cacheFile)
       if (!info.isFile() || info.size > CACHE_MAX_BYTES) return
       const saved = JSON.parse(await readFile(cacheFile, 'utf8'))
-      if (saved?.version !== 1 || !Array.isArray(saved.entries)) return
+      if (saved?.version !== DISK_CACHE_VERSION || !Array.isArray(saved.entries)) return
       for (const entry of saved.entries.slice(-CACHE_MAX_ENTRIES)) {
         const value = entry?.value
         if (typeof entry?.key !== 'string' || inspirationCacheAge(entry.at, now()) > INSPIRATION_CACHE.retainMs
@@ -238,7 +243,7 @@ export function createInspirationFeed({ cacheFile, now = Date.now } = {}) {
         .map(([key, entry]) => ({ key, ...entry }))
       let text
       do {
-        text = JSON.stringify({ version: 1, entries })
+        text = JSON.stringify({ version: DISK_CACHE_VERSION, entries })
         if (Buffer.byteLength(text) <= CACHE_MAX_BYTES) break
         entries.shift()
       } while (true)
@@ -316,7 +321,7 @@ function decodeModelCursor(cursor) {
   }
 }
 
-async function searchModelsForTerms({ terms, rating, fetchImpl }) {
+async function searchModelsForTerms({ terms, excludeTerms = [], rating, fetchImpl }) {
   const endpoint = rating === 'nsfw' ? CIVITAI_RED_MODELS_ENDPOINT : CIVITAI_MODELS_ENDPOINT
   const queries = terms.slice(0, 2)
   const settled = await Promise.allSettled(
@@ -349,13 +354,21 @@ async function searchModelsForTerms({ terms, rating, fetchImpl }) {
     for (const model of entry.value) {
       const versionId = Number(model?.modelVersions?.[0]?.id)
       if (!Number.isFinite(versionId) || versionId <= 0 || seen.has(versionId)) continue
+      const modelName = typeof model?.name === 'string' ? model.name : ''
+      // 只认模型名整词命中的记录，避免 Civitai 子串检索把 "female" 或通用大模型当成 "male"。
+      const nameHitCount = terms.filter(t => textMatchesTerm(modelName, t)).length
+      if (nameHitCount === 0) continue
+      const modelTags = Array.isArray(model?.tags)
+        ? model.tags.map(t => (typeof t === 'string' ? t : t?.name || '')).filter(Boolean)
+        : []
+      if (excludeTerms.length > 0 && excludeTerms.some(exc => (
+        textMatchesTerm(modelName, exc) || modelTags.some(tag => textMatchesTerm(tag, exc))
+      ))) continue
       seen.add(versionId)
-      const nameLower = String(model?.name || '').toLowerCase()
-      const exactMatch = terms.some(t => nameLower.includes(t)) ? 0 : 1
-      scored.push({ versionId, exactMatch })
+      scored.push({ versionId, nameHitCount })
     }
   }
-  scored.sort((a, b) => a.exactMatch - b.exactMatch)
+  scored.sort((a, b) => b.nameHitCount - a.nameHitCount)
   return scored.slice(0, 6).map(x => x.versionId)
 }
 
@@ -485,10 +498,11 @@ async function fetchUpstream(options = {}) {
   const seen = new Set()
   const items = []
 
-  // 两步式通用检索：当存在 include 关键词时，优先通过 /models?query= 定位专攻该题材的模型流。
+  // 两步式通用检索：当存在 include 关键词时，优先通过 /models?query= 定位名称整词命中的模型流。
   let modelState = decodeModelCursor(cursor)
+  const startedFromInitial = !cursor
   if (!modelState && !cursor && includeTerms.length > 0) {
-    const modelIds = await searchModelsForTerms({ terms: includeTerms, rating, fetchImpl })
+    const modelIds = await searchModelsForTerms({ terms: includeTerms, excludeTerms, rating, fetchImpl })
     if (modelIds.length > 0) {
       modelState = { ids: modelIds, idx: 0, c: '' }
     }
@@ -534,7 +548,7 @@ async function fetchUpstream(options = {}) {
       for (const raw of rawItems) {
         const normalized = normalizeCivitaiItem(raw, { mediaType, rating })
         if (!normalized || seen.has(normalized.id)) continue
-        if (!matchesInspirationTerms(normalized, { excludeTerms })) continue
+        if (!matchesInspirationTerms(normalized, { includeTerms, excludeTerms })) continue
         seen.add(normalized.id)
         items.push(normalized)
       }
@@ -553,15 +567,18 @@ async function fetchUpstream(options = {}) {
         break
       }
     }
-    return {
-      source: 'civitai',
-      mediaType,
-      rating,
-      sort,
-      period,
-      items,
-      nextCursor: nextModelCursor,
+    if (items.length > 0 || !startedFromInitial || Date.now() - startedAt >= FILTER_BUDGET_MS) {
+      return {
+        source: 'civitai',
+        mediaType,
+        rating,
+        sort,
+        period,
+        items,
+        nextCursor: nextModelCursor,
+      }
     }
+    cursor = ''
   }
 
   // 视频条目带 prompt 的比例约 40%~50%（静态图约 65%~85%），启用关键词筛选时适度补页并控制单页体积与总耗时预算。

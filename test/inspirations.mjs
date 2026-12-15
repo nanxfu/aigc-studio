@@ -578,7 +578,7 @@ test('include and exclude tag/keyword filters work across sfw and nsfw with mult
   assert.equal(body.items[0].id, '4001')
 })
 
-test('two-step include search resolves matching models and applies exclude filters + tag suggestions', async () => {
+test('two-step include search resolves word-matched models and enforces both include and exclude filters', async () => {
   const feed = createInspirationFeed()
   const fetchImpl = async (url) => {
     if (url.includes('/api/v1/models')) {
@@ -601,7 +601,7 @@ test('two-step include search resolves matching models and applies exclude filte
               nsfw: false,
               nsfwLevel: 'None',
               url: 'https://image.civitai.com/a/5001/original=true/5001.jpeg',
-              tags: [{ name: 'painting' }],
+              tags: [{ name: 'watercolor' }, { name: 'painting' }],
               meta: { prompt: 'soft botanical study' },
             },
             {
@@ -610,8 +610,17 @@ test('two-step include search resolves matching models and applies exclude filte
               nsfw: false,
               nsfwLevel: 'None',
               url: 'https://image.civitai.com/a/5002/original=true/5002.jpeg',
-              tags: [{ name: '3d' }],
+              tags: [{ name: 'watercolor' }, { name: '3d' }],
               meta: { prompt: 'excluded 3d render' },
+            },
+            {
+              id: 5003,
+              type: 'image',
+              nsfw: false,
+              nsfwLevel: 'None',
+              url: 'https://image.civitai.com/a/5003/original=true/5003.jpeg',
+              tags: [{ name: 'portrait' }],
+              meta: { prompt: 'unrelated portrait without filter term' },
             },
           ],
           metadata: { nextCursor: 'next-m1' },
@@ -627,6 +636,124 @@ test('two-step include search resolves matching models and applies exclude filte
 
   const tags = await suggestInspirationTags({ query: 'water', fetchImpl })
   assert.deepEqual(tags, ['watercolor', 'watercolor style'])
+})
+
+test('include=male rejects female substring models, filters non-male model images, and falls back globally when model yields 0', async () => {
+  const feed = createInspirationFeed()
+  const queriedVersions = []
+  const fetchImpl = async (url) => {
+    if (url.includes('/api/v1/models')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            items: [
+              { id: 1, name: 'AlbedoBase XL', modelVersions: [{ id: 101 }] },
+              { id: 2, name: 'Female Portrait Studio', modelVersions: [{ id: 102 }] },
+              { id: 3, name: 'Skin & Hands (male/female)', modelVersions: [{ id: 103 }] },
+            ],
+          }
+        },
+      }
+    }
+    const parsed = new URL(url)
+    const ver = parsed.searchParams.get('modelVersionId')
+    if (ver) {
+      queriedVersions.push(ver)
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            items: [
+              {
+                id: 6001,
+                type: 'image',
+                nsfw: false,
+                nsfwLevel: 'None',
+                url: 'https://image.civitai.com/a/6001/original=true/6001.jpeg',
+                tags: [{ name: 'female' }, { name: 'woman' }],
+                meta: { prompt: 'female portrait in sunlight' },
+              },
+              {
+                id: 6002,
+                type: 'image',
+                nsfw: false,
+                nsfwLevel: 'None',
+                url: 'https://image.civitai.com/a/6002/original=true/6002.jpeg',
+                tags: [{ name: 'male focus' }],
+                meta: { prompt: '1boy, portrait of a young man' },
+              },
+            ],
+            metadata: { nextCursor: null },
+          }
+        },
+      }
+    }
+    return { ok: true, status: 200, async json() { return { items: [], metadata: { nextCursor: null } } } }
+  }
+
+  const res = await feed.fetch({ include: 'male', fetchImpl })
+  assert.deepEqual(queriedVersions, ['103'])
+  assert.deepEqual(res.items.map(i => i.id), ['6002'])
+
+  // If the matched model only has female images, fall back to global /images scan.
+  const fallbackFeed = createInspirationFeed()
+  let hitGlobal = false
+  const fallbackFetch = async (url) => {
+    if (url.includes('/api/v1/models')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() { return { items: [{ id: 3, name: 'Male/Female Mix', modelVersions: [{ id: 203 }] }] } },
+      }
+    }
+    const parsed = new URL(url)
+    if (parsed.searchParams.get('modelVersionId')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            items: [{
+              id: 7001,
+              type: 'image',
+              nsfw: false,
+              nsfwLevel: 'None',
+              url: 'https://image.civitai.com/a/7001/original=true/7001.jpeg',
+              tags: [{ name: 'female' }],
+              meta: { prompt: 'female fashion editorial' },
+            }],
+            metadata: { nextCursor: null },
+          }
+        },
+      }
+    }
+    hitGlobal = true
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          items: [{
+            id: 7002,
+            type: 'image',
+            nsfw: false,
+            nsfwLevel: 'None',
+            url: 'https://image.civitai.com/a/7002/original=true/7002.jpeg',
+            tags: [{ name: 'male' }],
+            meta: { prompt: 'male knight in armor' },
+          }],
+          metadata: { nextCursor: null },
+        }
+      },
+    }
+  }
+
+  const fallbackRes = await fallbackFeed.fetch({ include: 'male', fetchImpl: fallbackFetch })
+  assert.equal(hitGlobal, true)
+  assert.deepEqual(fallbackRes.items.map(i => i.id), ['7002'])
 })
 
 test('extractSuggestedTags ranks high-frequency tags and excludes active filter terms', () => {

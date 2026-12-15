@@ -84,21 +84,22 @@ function InspirationCard({
   onQuickUse,
 }) {
   const isVideo = item.mediaType === 'video'
-  const posterSrc = item.posterUrl || item.thumbUrl || item.previewUrl || item.originalUrl
+  const posterSrc = item.posterUrl || item.thumbUrl || item.previewUrl || item.originalUrl || ''
   const [loaded, setLoaded] = React.useState(false)
-  const [failed, setFailed] = React.useState(false)
+  const [failed, setFailed] = React.useState(!posterSrc)
   const [src, setSrc] = React.useState(posterSrc)
   const [videoReady, setVideoReady] = React.useState(false)
   const imageRef = React.useRef(null)
+  const allowHoverVideo = isVideo && motionAllowed()
 
   React.useLayoutEffect(() => {
     void item.id
-    const nextSrc = item.posterUrl || item.thumbUrl || item.previewUrl || item.originalUrl
+    const nextSrc = item.posterUrl || item.thumbUrl || item.previewUrl || item.originalUrl || ''
     setSrc(nextSrc)
     // 命中浏览器图片缓存时可能早于 effect 完成加载，直接读取解码状态避免重复显影。
     const image = imageRef.current
-    setLoaded(Boolean(image?.getAttribute('src') === nextSrc && image.complete && image.naturalWidth > 0))
-    setFailed(false)
+    setLoaded(Boolean(nextSrc && image?.getAttribute('src') === nextSrc && image.complete && image.naturalWidth > 0))
+    setFailed(!nextSrc)
   }, [item.id, item.posterUrl, item.thumbUrl, item.previewUrl, item.originalUrl])
 
   React.useEffect(() => {
@@ -112,10 +113,10 @@ function InspirationCard({
   return (
     <article
       className={`ofs-inspire-card${loaded ? ' is-loaded' : ''}${applied ? ' is-applied' : ''}${isVideo ? ' is-video' : ''}${hoverPlaying && videoReady ? ' is-playing' : ''}`}
-      onMouseEnter={isVideo ? () => onHoverChange?.(item.id) : undefined}
-      onMouseLeave={isVideo ? () => onHoverChange?.('') : undefined}
-      onFocus={isVideo ? () => onHoverChange?.(item.id) : undefined}
-      onBlur={isVideo ? (event) => {
+      onMouseEnter={allowHoverVideo ? () => onHoverChange?.(item.id) : undefined}
+      onMouseLeave={allowHoverVideo ? () => onHoverChange?.('') : undefined}
+      onFocus={allowHoverVideo ? () => onHoverChange?.(item.id) : undefined}
+      onBlur={allowHoverVideo ? (event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) onHoverChange?.('')
       } : undefined}
     >
@@ -127,27 +128,29 @@ function InspirationCard({
           aria-haspopup="dialog"
           onClick={() => onOpen(item)}
         >
-          <img
-            ref={imageRef}
-            src={src}
-            alt={item.prompt.slice(0, 120)}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onLoad={() => setLoaded(true)}
-            onError={() => {
-              if (!isVideo && src !== item.originalUrl && item.originalUrl) {
-                setSrc(item.originalUrl)
-              } else {
-                setFailed(true)
-              }
-            }}
-          />
-          {isVideo && hoverPlaying && item.videoUrl ? (
+          {src ? (
+            <img
+              ref={imageRef}
+              src={src}
+              alt={item.prompt.slice(0, 120)}
+              loading="lazy"
+              decoding="async"
+              referrerPolicy="no-referrer"
+              onLoad={() => setLoaded(true)}
+              onError={() => {
+                if (!isVideo && src !== item.originalUrl && item.originalUrl) {
+                  setSrc(item.originalUrl)
+                } else {
+                  setFailed(true)
+                }
+              }}
+            />
+          ) : null}
+          {allowHoverVideo && hoverPlaying && item.videoUrl ? (
             <video
               className={`ofs-inspire-card-video${videoReady ? ' is-ready' : ''}`}
               src={item.videoUrl}
-              poster={src}
+              poster={src || undefined}
               muted
               loop
               autoPlay
@@ -169,6 +172,12 @@ function InspirationCard({
             </span>
           ) : null}
         </button>
+        {applied ? (
+          <span className="ofs-inspire-applied-pill" aria-hidden="true">
+            <Icon name="check" size={11} />
+            <span>{t('studio.inspire.appliedShort')}</span>
+          </span>
+        ) : null}
         <div className="ofs-inspire-card-overlay">
           <div className="ofs-inspire-card-meta">
             {modelTag ? <span className="ofs-inspire-model-pill">{modelTag}</span> : <span />}
@@ -183,7 +192,7 @@ function InspirationCard({
             <p className="ofs-inspire-card-prompt">{item.prompt}</p>
             <button
               type="button"
-              className="ofs-inspire-quick-btn"
+              className={`ofs-inspire-quick-btn${applied ? ' is-applied' : ''}`}
               onClick={(event) => {
                 event.stopPropagation()
                 onQuickUse(item)
@@ -199,6 +208,11 @@ function InspirationCard({
   )
 }
 
+const MODAL_MAX_SCALE = 4
+const MODAL_ZOOM_STEP = 1.25
+const MODAL_FIT = { scale: 1, x: 0, y: 0 }
+const MODAL_TAG_LIMIT = 12
+
 function InspirationPreviewModal({
   t,
   item,
@@ -207,17 +221,22 @@ function InspirationPreviewModal({
   presets,
   provider,
   frameBusy = false,
+  includeTerms = [],
+  excludeTerms = [],
   onClose,
   onPrev,
   onNext,
   onApply,
   onApplyWithFirstFrame,
+  onPrefetchMore,
+  onToggleIncludeTag,
 }) {
   const isVideo = item.mediaType === 'video'
-  const [imgSrc, setImgSrc] = React.useState(item.previewUrl || item.originalUrl)
+  const initialImgSrc = item.previewUrl || item.originalUrl || ''
+  const [imgSrc, setImgSrc] = React.useState(initialImgSrc)
   const [imgLoaded, setImgLoaded] = React.useState(false)
   const [copyState, setCopyState] = React.useState('')
-  const [imgFailed, setImgFailed] = React.useState(false)
+  const [imgFailed, setImgFailed] = React.useState(!isVideo && !initialImgSrc)
   const panelRef = React.useRef(null)
   const closeRef = React.useRef(null)
   const returnFocusRef = React.useRef(typeof document !== 'undefined' ? document.activeElement : null)
@@ -230,8 +249,54 @@ function InspirationPreviewModal({
   const lastIndexRef = React.useRef(index)
   const directionRef = React.useRef(0)
   const dragRef = React.useRef(null)
-  const [view, setView] = React.useState({ scale: 1, x: 0, y: 0 })
+  const [view, setView] = React.useState(MODAL_FIT)
+  const viewRef = React.useRef(view)
   const [dragging, setDragging] = React.useState(false)
+  const [tagsExpanded, setTagsExpanded] = React.useState(false)
+
+  function constrainView(next) {
+    const viewport = viewportRef.current
+    const img = imageRef.current
+    if (!viewport || !img) return next
+    const maxX = Math.max(0, (img.offsetWidth * next.scale - viewport.clientWidth) / 2)
+    const maxY = Math.max(0, (img.offsetHeight * next.scale - viewport.clientHeight) / 2)
+    return {
+      scale: next.scale,
+      x: Math.max(-maxX, Math.min(maxX, next.x)),
+      y: Math.max(-maxY, Math.min(maxY, next.y)),
+    }
+  }
+
+  const updateView = React.useCallback((next) => {
+    viewRef.current = next
+    setView(next)
+  }, [])
+
+  function pointOf(event) {
+    const rect = viewportRef.current?.getBoundingClientRect()
+    if (!rect) return { x: 0, y: 0 }
+    return { x: event.clientX - rect.left - rect.width / 2, y: event.clientY - rect.top - rect.height / 2 }
+  }
+
+  function zoomTo(scale, point) {
+    imageMotionRef.current?.cancel()
+    const prev = viewRef.current
+    const nextScale = Math.max(1, Math.min(MODAL_MAX_SCALE, scale))
+    if (nextScale <= 1.01) {
+      updateView(MODAL_FIT)
+      return
+    }
+    const ratio = nextScale / prev.scale
+    const anchor = point || { x: 0, y: 0 }
+    updateView(constrainView({
+      scale: nextScale,
+      x: anchor.x - (anchor.x - prev.x) * ratio,
+      y: anchor.y - (anchor.y - prev.y) * ratio,
+    }))
+  }
+
+  const zoomHandlersRef = React.useRef({ zoomTo, pointOf, updateView, constrainView })
+  zoomHandlersRef.current = { zoomTo, pointOf, updateView, constrainView }
 
   React.useEffect(() => {
     if (panelRef.current && !panelRef.current.open) panelRef.current.showModal()
@@ -248,24 +313,34 @@ function InspirationPreviewModal({
     directionRef.current = Math.sign(index - lastIndexRef.current)
     lastIndexRef.current = index
     imageMotionRef.current?.cancel()
-    setImgSrc(item.previewUrl || item.originalUrl)
-    setImgLoaded(false)
+    const nextImgSrc = item.previewUrl || item.originalUrl || ''
+    setImgSrc(nextImgSrc)
+    const image = imageRef.current
+    const alreadyLoaded = !isVideo && Boolean(nextImgSrc && image?.getAttribute('src') === nextImgSrc && image.complete && image.naturalWidth > 0)
+    setImgLoaded(alreadyLoaded)
     setCopyState('')
     copyRequestRef.current += 1
-    setImgFailed(false)
+    setImgFailed(!isVideo && !nextImgSrc)
     clearTimeout(copyTimerRef.current)
-    setView({ scale: 1, x: 0, y: 0 })
+    updateView(MODAL_FIT)
     setDragging(false)
+    setTagsExpanded(false)
     dragRef.current = null
     if (contentRef.current) contentRef.current.scrollTop = 0
-  }, [item.id, item.previewUrl, item.originalUrl, index])
+  }, [item.id, item.previewUrl, item.originalUrl, index, isVideo, updateView])
 
-  function toggleZoom() {
-    imageMotionRef.current?.cancel()
-    setView((prev) => ({ scale: prev.scale > 1 ? 1 : 2, x: 0, y: 0 }))
+  React.useEffect(() => {
+    if (index >= total - 3 && typeof onPrefetchMore === 'function') onPrefetchMore()
+  }, [index, total, onPrefetchMore])
+
+  function toggleZoom(event) {
+    const anchor = event?.clientX != null ? pointOf(event) : { x: 0, y: 0 }
+    zoomTo(viewRef.current.scale > 1 ? 1 : 2, anchor)
   }
 
   function endDrag(event) {
+    const drag = dragRef.current
+    if (!drag || drag.id !== event.pointerId) return
     dragRef.current = null
     setDragging(false)
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId)
@@ -273,15 +348,28 @@ function InspirationPreviewModal({
 
   React.useEffect(() => {
     const viewport = viewportRef.current
-    if (!viewport || typeof ResizeObserver !== 'function') return undefined
-    const observer = new ResizeObserver(() => {
-      setView({ scale: 1, x: 0, y: 0 })
-      dragRef.current = null
-      setDragging(false)
-    })
-    observer.observe(viewport)
-    return () => observer.disconnect()
-  }, [])
+    if (!viewport) return undefined
+    function onWheel(event) {
+      if (isVideo || !event.deltaY) return
+      event.preventDefault()
+      const { zoomTo: zoomAt, pointOf: getPoint } = zoomHandlersRef.current
+      zoomAt(viewRef.current.scale * (event.deltaY < 0 ? MODAL_ZOOM_STEP : 1 / MODAL_ZOOM_STEP), getPoint(event))
+    }
+    viewport.addEventListener('wheel', onWheel, { passive: false })
+    const observer = typeof ResizeObserver === 'function'
+      ? new ResizeObserver(() => {
+          const { updateView: applyView, constrainView: clampView } = zoomHandlersRef.current
+          applyView(clampView(viewRef.current))
+          dragRef.current = null
+          setDragging(false)
+        })
+      : null
+    if (observer) observer.observe(viewport)
+    return () => {
+      viewport.removeEventListener('wheel', onWheel)
+      if (observer) observer.disconnect()
+    }
+  }, [isVideo])
 
   React.useEffect(() => {
     function handleKey(event) {
@@ -388,7 +476,7 @@ function InspirationPreviewModal({
             </>
           ) : (
             <>
-              <img
+                <img
                 key={`${item.id}:${imgSrc}`}
                 ref={imageRef}
                 className={`ofs-inspire-modal-img${imgLoaded ? ' is-loaded' : ''}`}
@@ -399,22 +487,21 @@ function InspirationPreviewModal({
                 style={{ transform: `translate3d(${view.x}px, ${view.y}px, 0) scale(${view.scale})` }}
                 onDoubleClick={toggleZoom}
                 onPointerDown={(event) => {
-                  if (view.scale <= 1 || event.button !== 0 || dragRef.current) return
+                  if (viewRef.current.scale <= 1 || event.button !== 0 || dragRef.current) return
                   event.preventDefault()
-                  dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, view }
+                  imageMotionRef.current?.cancel()
+                  dragRef.current = { id: event.pointerId, x: event.clientX, y: event.clientY, view: viewRef.current }
                   event.currentTarget.setPointerCapture(event.pointerId)
                   setDragging(true)
                 }}
                 onPointerMove={(event) => {
                   const drag = dragRef.current
-                  const viewport = viewportRef.current
-                  if (!drag || drag.id !== event.pointerId || !viewport) return
-                  const maxX = Math.max(0, (event.currentTarget.offsetWidth * drag.view.scale - viewport.clientWidth) / 2)
-                  const maxY = Math.max(0, (event.currentTarget.offsetHeight * drag.view.scale - viewport.clientHeight) / 2)
-                  setView({ scale: drag.view.scale,
-                    x: Math.max(-maxX, Math.min(maxX, drag.view.x + event.clientX - drag.x)),
-                    y: Math.max(-maxY, Math.min(maxY, drag.view.y + event.clientY - drag.y)),
-                  })
+                  if (!drag || drag.id !== event.pointerId) return
+                  updateView(constrainView({
+                    scale: drag.view.scale,
+                    x: drag.view.x + event.clientX - drag.x,
+                    y: drag.view.y + event.clientY - drag.y,
+                  }))
                 }}
                 onPointerUp={endDrag}
                 onPointerCancel={endDrag}
@@ -422,6 +509,7 @@ function InspirationPreviewModal({
                 onLoad={(event) => {
                   setImgLoaded(true)
                   setImgFailed(false)
+                  updateView(constrainView(viewRef.current))
                   const image = event.currentTarget
                   if (motionAllowed() && typeof image.animate === 'function') {
                     imageMotionRef.current?.cancel()
@@ -474,10 +562,10 @@ function InspirationPreviewModal({
                 title={t(view.scale > 1 ? 'studio.stage.fit' : 'studio.stage.zoomIn')}
                 aria-pressed={view.scale > 1}
                 disabled={!imgLoaded || imgFailed}
-                onClick={toggleZoom}
+                onClick={() => toggleZoom()}
               >
                 <Icon name="expand" size={15} />
-                <span>{view.scale > 1 ? '200%' : t('studio.inspire.detail')}</span>
+                <span>{view.scale > 1 ? `${Math.round(view.scale * 100)}%` : t('studio.inspire.detail')}</span>
               </button>
             ) : <span aria-hidden="true" />}
           </div>
@@ -511,7 +599,11 @@ function InspirationPreviewModal({
             <div className="ofs-inspire-modal-block">
               <div className="ofs-inspire-modal-block-head">
                 <span>{t('studio.prompt')}</span>
-                <button type="button" className={`ofs-inspire-copy-btn${copyState === 'copied' ? ' is-copied' : ''}`} onClick={copyPrompt}>
+                <button
+                  type="button"
+                  className={`ofs-inspire-copy-btn${copyState === 'copied' ? ' is-copied' : copyState === 'failed' ? ' is-failed' : ''}`}
+                  onClick={copyPrompt}
+                >
                   <Icon name={copyState === 'copied' ? 'check' : 'copy'} size={12} />
                   <span aria-live="polite">{t(copyState === 'copied' ? 'studio.inspire.copied' : copyState === 'failed' ? 'studio.inspire.copyFailed' : 'studio.inspire.copyPrompt')}</span>
                 </button>
@@ -525,6 +617,62 @@ function InspirationPreviewModal({
                 <div className="ofs-inspire-prompt-box is-negative">{item.negativePrompt}</div>
               </details>
             ) : null}
+
+            {(() => {
+              const rawTags = Array.isArray(item.tags) ? item.tags : []
+              const tags = []
+              const seen = new Set()
+              for (const raw of rawTags) {
+                const tag = String(raw || '').trim()
+                const key = tag.toLowerCase()
+                if (!tag || seen.has(key)) continue
+                seen.add(key)
+                tags.push(tag)
+              }
+              if (tags.length === 0) return null
+              const visibleTags = tagsExpanded ? tags : tags.slice(0, MODAL_TAG_LIMIT)
+              const hasMoreTags = tags.length > MODAL_TAG_LIMIT
+              return (
+                <div className="ofs-inspire-modal-block ofs-inspire-modal-tags">
+                  <div className="ofs-inspire-modal-block-head">
+                    <span>{t('studio.inspire.tags')}</span>
+                    {hasMoreTags ? (
+                      <button
+                        type="button"
+                        className="ofs-inspire-tags-more"
+                        onClick={() => setTagsExpanded((prev) => !prev)}
+                      >
+                        {tagsExpanded
+                          ? t('studio.inspire.tagsCollapse')
+                          : formatText(t('studio.inspire.tagsShowAll'), { count: tags.length })}
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="ofs-inspire-tag-list">
+                    {visibleTags.map((tag) => {
+                      const lower = tag.toLowerCase()
+                      const included = includeTerms.includes(lower)
+                      const excluded = excludeTerms.includes(lower)
+                      return typeof onToggleIncludeTag === 'function' ? (
+                        <button
+                          key={lower}
+                          type="button"
+                          className={`ofs-inspire-tag-chip${included ? ' is-included' : ''}${excluded ? ' is-excluded' : ''}`}
+                          aria-pressed={included}
+                          title={t(included ? 'studio.inspire.filterTagActiveHint' : 'studio.inspire.filterTagHint')}
+                          onClick={() => onToggleIncludeTag(lower)}
+                        >
+                          {included ? <Icon name="check" size={11} /> : null}
+                          <span>{tag}</span>
+                        </button>
+                      ) : (
+                        <span key={lower} className="ofs-inspire-tag-chip">{tag}</span>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })()}
 
             <div className="ofs-inspire-modal-match">
               <Icon name="sparkles" size={13} />
@@ -593,8 +741,12 @@ function FilterTermField({
   t,
 }) {
   const [focused, setFocused] = React.useState(false)
+  const [dropdownDismissed, setDropdownDismissed] = React.useState(false)
   const [debouncedQuery, setDebouncedQuery] = React.useState('')
   const [activeIndex, setActiveIndex] = React.useState(-1)
+  const inputRef = React.useRef(null)
+  const listRef = React.useRef(null)
+  const listboxId = React.useId()
 
   React.useEffect(() => {
     const q = value.trim().toLowerCase()
@@ -609,7 +761,7 @@ function FilterTermField({
   const remoteQuery = useInspirationTagSuggestionsQuery({
     q: debouncedQuery,
     rating,
-    enabled: focused && debouncedQuery.length >= 1,
+    enabled: focused && !dropdownDismissed && debouncedQuery.length >= 1,
   })
 
   const candidates = React.useMemo(() => {
@@ -636,13 +788,32 @@ function FilterTermField({
     setActiveIndex(-1)
   }, [candidates.length, value])
 
-  const showDropdown = focused && value.trim().length > 0 && (candidates.length > 0 || remoteQuery.isFetching)
+  React.useEffect(() => {
+    if (activeIndex < 0 || !listRef.current) return
+    const option = listRef.current.children[activeIndex]
+    if (option && typeof option.scrollIntoView === 'function') {
+      option.scrollIntoView({ block: 'nearest' })
+    }
+  }, [activeIndex])
+
+  const showDropdown = focused && !dropdownDismissed && value.trim().length > 0 && (candidates.length > 0 || remoteQuery.isFetching)
+  const activeOptionId = showDropdown && activeIndex >= 0 && candidates[activeIndex]
+    ? `${listboxId}-opt-${activeIndex}`
+    : undefined
 
   return (
     <div className="ofs-inspire-filter-group">
       <span className="ofs-inspire-filter-label">{label}</span>
       <div className="ofs-inspire-filter-field-wrap">
-        <div className="ofs-inspire-filter-field">
+        <div
+          className="ofs-inspire-filter-field"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              event.preventDefault()
+              inputRef.current?.focus()
+            }
+          }}
+        >
           {terms.map((term) => (
             <span key={term} className={`ofs-inspire-filter-chip${isExclude ? ' is-exclude' : ''}`}>
               <span>{term}</span>
@@ -657,30 +828,46 @@ function FilterTermField({
             </span>
           ))}
           <input
+            ref={inputRef}
             type="text"
             className="ofs-inspire-filter-input"
             value={value}
             placeholder={placeholder}
+            aria-label={label}
             role="combobox"
             aria-expanded={showDropdown}
             aria-autocomplete="list"
-            onFocus={() => setFocused(true)}
+            aria-controls={showDropdown ? listboxId : undefined}
+            aria-activedescendant={activeOptionId}
+            onFocus={() => {
+              setFocused(true)
+              setDropdownDismissed(false)
+            }}
             onBlur={() => {
               setFocused(false)
-              if (value.trim()) onAdd(value)
+              setActiveIndex(-1)
             }}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={(e) => {
+              setDropdownDismissed(false)
+              onChange(e.target.value)
+            }}
             onKeyDown={(e) => {
+              if (e.nativeEvent?.isComposing || e.keyCode === 229) return
               if (e.key === 'ArrowDown' && candidates.length > 0) {
                 e.preventDefault()
+                setDropdownDismissed(false)
                 setActiveIndex((idx) => (idx + 1) % candidates.length)
               } else if (e.key === 'ArrowUp' && candidates.length > 0) {
                 e.preventDefault()
+                setDropdownDismissed(false)
                 setActiveIndex((idx) => (idx <= 0 ? candidates.length - 1 : idx - 1))
               } else if (e.key === 'Escape') {
-                setFocused(false)
-                setActiveIndex(-1)
-              } else if (e.key === 'Enter' || e.key === ',') {
+                if (showDropdown) {
+                  e.preventDefault()
+                  setDropdownDismissed(true)
+                  setActiveIndex(-1)
+                }
+              } else if (e.key === 'Enter' || e.key === ',' || e.key === '，') {
                 e.preventDefault()
                 if (activeIndex >= 0 && candidates[activeIndex]) {
                   onAdd(candidates[activeIndex])
@@ -697,23 +884,23 @@ function FilterTermField({
             <button
               type="button"
               className="ofs-inspire-filter-add"
-              onMouseDown={(e) => {
-                e.preventDefault()
-                onAdd(value)
-              }}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onAdd(value)}
             >
               {t('studio.inspire.filterAdd')}
             </button>
           ) : null}
         </div>
         {showDropdown ? (
-          <ul className="ofs-inspire-filter-dropdown" role="listbox">
+          <ul ref={listRef} id={listboxId} className="ofs-inspire-filter-dropdown" role="listbox">
             {candidates.map((tag, idx) => (
               <li
                 key={tag}
+                id={`${listboxId}-opt-${idx}`}
                 role="option"
                 aria-selected={idx === activeIndex}
                 className={`ofs-inspire-filter-option${idx === activeIndex ? ' is-active' : ''}`}
+                onMouseEnter={() => setActiveIndex(idx)}
                 onMouseDown={(e) => {
                   e.preventDefault()
                   onAdd(tag)
@@ -810,9 +997,16 @@ export function InspirationWall({
   const items = feed.data ? fetchedItems : initialItems
   const nextCursor = feed.hasNextPage ? (feed.data?.pages.at(-1)?.nextCursor ?? null) : null
   const loading = feed.isPending && initialItems.length === 0
+  const refreshing = feed.isFetching && !feed.isFetchingNextPage
+  const busy = loading || refreshing
   const loadingMore = feed.isFetchingNextPage
   const error = feed.isError ? feed.error.message || t('studio.inspire.loadFailed') : ''
-  const showingCached = Boolean(feed.data?.pages[0]?.fromCache) && Boolean(error)
+  const nextPageError = Boolean(error && items.length > 0 && feed.isFetchNextPageError)
+  const showingCached = Boolean(feed.data?.pages[0]?.fromCache) && Boolean(error) && !nextPageError
+
+  const prefetchMore = React.useCallback(() => {
+    if (nextCursor && !feed.isFetchingNextPage && !error) void feed.fetchNextPage()
+  }, [nextCursor, feed, error])
 
   /** 手动刷新：翻页游标一并重置，从第一页重新取。 */
   const reload = React.useCallback(
@@ -959,7 +1153,7 @@ export function InspirationWall({
           <h2 className="ofs-inspire-heading">
             {t(feedType === 'video' ? 'studio.inspire.videoWallTitle' : 'studio.inspire.wallTitle')}
           </h2>
-          <p className="ofs-inspire-sub">
+          <p className="ofs-inspire-sub" aria-live="polite">
             {notice ? (
               <span className="ofs-inspire-notice" role="status">
                 <Icon name="check" size={12} />
@@ -1029,10 +1223,10 @@ export function InspirationWall({
 
           <button
             type="button"
-            className={`ofs-inspire-refresh${loading ? ' is-spinning' : ''}`}
+            className={`ofs-inspire-refresh${busy ? ' is-spinning' : ''}`}
             title={t('studio.inspire.refresh')}
             aria-label={t('studio.inspire.refresh')}
-            disabled={loading}
+            disabled={busy}
             onClick={() => reload({ force: true })}
           >
             <Icon name="refresh" size={14} />
@@ -1108,11 +1302,11 @@ export function InspirationWall({
             ) : null}
           </div>
         ) : null}
-        {loading ? <span className="ofs-inspire-progress" aria-hidden="true" /> : null}
+        {busy ? <span className="ofs-inspire-progress" aria-hidden="true" /> : null}
       </header>
 
-      <div className="ofs-inspire-scroll" ref={scrollRef} aria-busy={loading || loadingMore}>
-        {error && items.length > 0 ? (
+      <div className="ofs-inspire-scroll" ref={scrollRef} aria-busy={busy || loadingMore}>
+        {error && items.length > 0 && !nextPageError ? (
           <div className="ofs-inspire-inline-error" role="alert">
             <Icon name="alert" size={14} />
             <span className="ofs-inspire-inline-error-text">{showingCached ? t('studio.inspire.cachedFallback') : error}</span>
@@ -1158,18 +1352,32 @@ export function InspirationWall({
             <div className="ofs-inspire-error-box">
               <Icon name={feedType === 'video' ? 'film' : 'image'} size={24} />
               <p className="ofs-inspire-error-title">{t('studio.inspire.emptyTitle')}</p>
-              <p className="ofs-inspire-error-msg">{t('studio.inspire.emptyHint')}</p>
-              {nextCursor ? (
-                <button
-                  type="button"
-                  className="ofs-inspire-retry-btn"
-                  disabled={loadingMore}
-                  onClick={() => { if (!feed.isFetchingNextPage) void feed.fetchNextPage() }}
-                >
-                  <Icon name="refresh" size={13} />
-                  <span>{t(loadingMore ? 'studio.inspire.loadingMore' : 'studio.inspire.scanNextPage')}</span>
-                </button>
-              ) : null}
+              <p className="ofs-inspire-error-msg">
+                {t(activeFilterCount > 0 ? 'studio.inspire.emptyFilteredHint' : 'studio.inspire.emptyHint')}
+              </p>
+              <div className="ofs-inspire-empty-actions">
+                {activeFilterCount > 0 ? (
+                  <button
+                    type="button"
+                    className="ofs-inspire-retry-btn"
+                    onClick={clearAllFilterTerms}
+                  >
+                    <Icon name="close" size={12} />
+                    <span>{t('studio.inspire.filterClear')}</span>
+                  </button>
+                ) : null}
+                {nextCursor ? (
+                  <button
+                    type="button"
+                    className="ofs-inspire-retry-btn"
+                    disabled={loadingMore}
+                    onClick={() => { if (!feed.isFetchingNextPage) void feed.fetchNextPage() }}
+                  >
+                    <Icon name="refresh" size={13} />
+                    <span>{t(loadingMore ? 'studio.inspire.loadingMore' : 'studio.inspire.scanNextPage')}</span>
+                  </button>
+                ) : null}
+              </div>
             </div>
             {fallbackKeys.length > 0 && typeof onUseText === 'function' ? (
               <div className="ofs-inspire-local-wrap"><InspirationPicker t={t} keys={fallbackKeys} onUse={onUseText} /></div>
@@ -1202,11 +1410,23 @@ export function InspirationWall({
             <div className="ofs-inspire-footer" ref={sentinelRef}>
               {loadingMore ? (
                 <span className="ofs-inspire-more-hint">{t('studio.inspire.loadingMore')}</span>
+              ) : nextPageError ? (
+                <div className="ofs-inspire-footer-error" role="alert">
+                  <span className="ofs-inspire-more-hint">{error}</span>
+                  <button
+                    type="button"
+                    className="ofs-inspire-inline-retry"
+                    onClick={() => { if (!feed.isFetchingNextPage) void feed.fetchNextPage() }}
+                  >
+                    <Icon name="refresh" size={12} />
+                    <span>{t('studio.inspire.retry')}</span>
+                  </button>
+                </div>
               ) : nextCursor ? (
                 <button
                   type="button"
                   className="ofs-inspire-more-btn"
-                  disabled={loading}
+                  disabled={busy}
                   onClick={() => { if (!feed.isFetchingNextPage) void feed.fetchNextPage() }}
                 >
                   {t('studio.inspire.loadMore')}
@@ -1228,11 +1448,25 @@ export function InspirationWall({
           presets={presets}
           provider={provider}
           frameBusy={frameBusy}
+          includeTerms={includeTerms}
+          excludeTerms={excludeTerms}
           onClose={() => setPreviewIndex(-1)}
           onPrev={() => setPreviewIndex((i) => Math.max(0, i - 1))}
           onNext={() => setPreviewIndex((i) => Math.min(items.length - 1, i + 1))}
           onApply={handleApply}
           onApplyWithFirstFrame={feedType === 'video' ? handleApplyWithFirstFrame : undefined}
+          onPrefetchMore={prefetchMore}
+          onToggleIncludeTag={(tag) => {
+            if (includeTerms.includes(tag)) {
+              removeFilterTerm('include', tag)
+            } else {
+              const nextInclude = includeTerms.length < 20 ? [...includeTerms, tag] : includeTerms
+              const nextExclude = excludeTerms.filter(tItem => tItem !== tag)
+              commitFilterTerms(nextInclude, nextExclude)
+              setFiltersOpen(true)
+            }
+            setPreviewIndex(-1)
+          }}
         />
       ) : null}
     </div>
