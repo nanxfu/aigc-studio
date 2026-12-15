@@ -36,9 +36,11 @@ export const UPDATE_STATUSES = Object.freeze([
   'available',
   'downloading',
   'downloaded',
+  'applying',
   'up-to-date',
   'error',
 ])
+export const UPDATE_KINDS = Object.freeze(['hot', 'cold'])
 export const UPDATE_SOURCES = Object.freeze(['github', 'custom'])
 
 /**
@@ -326,16 +328,31 @@ function normalizeProgress(raw) {
  * @param {unknown} raw
  * @returns {object | null} 非对象返回 null；其余一律返回完整状态
  */
+function normalizeRollbackNotice(raw) {
+  if (!isPlainObject(raw)) return null
+  const from = versionOf(raw.from) || textOf(raw.from, 32)
+  const to = versionOf(raw.to) || textOf(raw.to, 32)
+  const reason = textOf(raw.reason, 64)
+  if (!from || !to) return null
+  return { from, to, reason: reason || 'startup_failed' }
+}
+
 export function normalizeUpdateState(raw) {
   if (!isPlainObject(raw)) return null
 
   const mode = MODE_SET.has(raw.mode) ? raw.mode : 'readonly'
   const form = FORM_SET.has(raw.form) ? raw.form : 'unsupported'
   const canAutoUpdate = Boolean(raw.canAutoUpdate) && mode === 'electron-updater'
+  const canHotUpdate = raw.canHotUpdate === true
+  const updateKind = raw.updateKind === 'hot' || raw.updateKind === 'cold' ? raw.updateKind : null
+  const canApply = canAutoUpdate || (canHotUpdate && updateKind === 'hot')
   const source = SOURCE_SET.has(raw.source) ? raw.source : 'github'
 
   const current = versionOf(raw.current)
   const latest = versionOf(raw.latest)
+  const bundleVersion = versionOf(raw.bundleVersion)
+  const shellVersion = versionOf(raw.shellVersion)
+  const shellAbi = Number.isInteger(raw.shellAbi) && raw.shellAbi >= 1 ? raw.shellAbi : null
   const hasUpdate = current && latest ? isNewerVersion(latest, current) : raw.hasUpdate === true
 
   let status = STATUS_SET.has(raw.status) ? raw.status : ''
@@ -347,8 +364,10 @@ export function normalizeUpdateState(raw) {
   }
   // 不变量：error 与 status='error' 必须同时出现（旧快照可能只带 hasUpdate + error）。
   if (raw.error && status !== 'error') status = 'error'
-  // 不变量：只读形态永远不会到 downloaded；下载完成后必须允许自动更新。
-  if (status === 'downloaded' && !canAutoUpdate) status = hasUpdate ? 'available' : 'up-to-date'
+  // 不变量：只读形态永远不会到 downloaded / applying；只有允许自动更新或热更通道才允许。
+  if ((status === 'downloaded' || status === 'applying') && !canApply) {
+    status = hasUpdate ? 'available' : 'up-to-date'
+  }
 
   let error = null
   if (status === 'error') {
@@ -369,9 +388,14 @@ export function normalizeUpdateState(raw) {
     mode,
     form,
     canAutoUpdate,
+    canHotUpdate,
+    updateKind,
     channel: UPDATE_CHANNEL,
     source,
     current,
+    bundleVersion,
+    shellVersion,
+    shellAbi,
     latest,
     hasUpdate,
     status,
@@ -383,7 +407,8 @@ export function normalizeUpdateState(raw) {
     releaseNotes: normalizeReleaseNotes(raw.releaseNotes),
     checkedAt: Number.isFinite(Date.parse(checkedAtRaw)) && checkedAtRaw ? new Date(checkedAtRaw).toISOString() : null,
     // 只有下载完成才允许「退出时安装」，避免 UI 记住一个永远不会执行的开关。
-    installOnQuit: status === 'downloaded' && raw.installOnQuit === true,
+    installOnQuit: status === 'downloaded' && canApply && raw.installOnQuit === true,
+    rollbackNotice: normalizeRollbackNotice(raw.rollbackNotice),
     error,
   }
 }
@@ -403,7 +428,10 @@ export function normalizeUpdateState(raw) {
  */
 export function canInstallNow({ state, serverState = null, now = Date.now(), maxAgeMs = 8000 } = {}) {
   const normalized = normalizeUpdateState(state)
-  if (!normalized || !normalized.canAutoUpdate) return { ok: false, reason: 'unsupported_form' }
+  const canApply = Boolean(
+    normalized && (normalized.canAutoUpdate || (normalized.canHotUpdate && normalized.updateKind === 'hot')),
+  )
+  if (!canApply) return { ok: false, reason: 'unsupported_form' }
   if (normalized.status !== 'downloaded') return { ok: false, reason: 'not_downloaded' }
   if (!isPlainObject(serverState)) return { ok: false, reason: 'state_unknown' }
   if (serverState.ok === false) return { ok: false, reason: 'state_unknown' }
@@ -428,8 +456,13 @@ export function createInitialUpdateState(input = {}) {
     mode: input.mode === 'electron-updater' ? 'electron-updater' : 'readonly',
     form: input.form,
     canAutoUpdate: input.canAutoUpdate === true,
+    canHotUpdate: input.canHotUpdate === true,
+    updateKind: input.updateKind ?? null,
     source: input.source,
     current: input.current,
+    bundleVersion: input.bundleVersion ?? input.current ?? null,
+    shellVersion: input.shellVersion ?? input.current ?? null,
+    shellAbi: input.shellAbi ?? null,
     latest: null,
     hasUpdate: false,
     status: 'idle',
@@ -439,6 +472,7 @@ export function createInitialUpdateState(input = {}) {
     releaseNotes: null,
     checkedAt: null,
     installOnQuit: false,
+    rollbackNotice: input.rollbackNotice ?? null,
     error: null,
   })
 }

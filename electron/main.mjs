@@ -34,6 +34,7 @@ import { app, BrowserWindow, dialog, Menu, safeStorage, session, shell } from 'e
 
 import { createLogger, flushShellLoggerSync, initShellLogger } from './logger.mjs'
 import { buildDiagnosticArchive, shouldLogRendererConsole } from './diagnostics-export.mjs'
+import { createUpdateChecker } from '../server/update-check.js'
 import { registerNativeBridge, showDesktopNotification } from './native-bridge.mjs'
 import { DEFAULT_STOP_TIMEOUT_MS, ServerHost } from './server-host.mjs'
 import { createSmokeRunner } from './smoke-runner.mjs'
@@ -44,7 +45,14 @@ import {
   hasUnverifiedCloudInventory,
 } from '../shared/session-activity.js'
 import { createUpdater } from './updater.mjs'
+import {
+  createBundleManager,
+  HOT_MAX_PENDING_ATTEMPTS,
+  HOT_STABLE_WINDOW_MS,
+  HOT_STARTUP_CLEANUP_DELAY_MS,
+} from './updater/bundle-manager.mjs'
 import { resolveInstallForm } from './updater/policy.mjs'
+import { SHELL_ABI } from './updater/shell-abi.mjs'
 import { broadcastUpdaterState, registerUpdaterIpc } from './updater/ipc.mjs'
 import { detectPreferredLang, normalizeUiLang } from '../shared/locale.js'
 import { resolveShellLang, shellText } from './i18n.mjs'
@@ -116,7 +124,10 @@ let activeDevServerUrl = DEV_SERVER_URL
 /** 应用内更新（M2.8 阶段 B）：运行形态、更新器实例与「安装待执行」标志。 */
 let updatePolicy = null
 let updater = null
+let bundleManager = null
 let pendingInstall = false
+let hotStableTimer = null
+let hotApplyInFlight = false
 /** 自检 runner：启动时即创建，用于 uncaught 异常/单实例拒绝等早期失败路径。 */
 const smoke = createSmokeRunner({
   env: process.env,
@@ -180,6 +191,21 @@ async function startApp() {
   shellLang = detectPreferredLang({ locale: safeAppLocale(), env: process.env })
   const dataDir = resolveDataDir()
   initShellLogger({ dataDir })
+  bundleManager = createBundleManager({
+    dataDir,
+    shellVersion: app.getVersion(),
+    shellAppPath: safeAppPath(),
+    shellAbi: SHELL_ABI,
+    logger: createLogger('bundle-manager'),
+  })
+  const startupBundle = bundleManager.resolveStartupBundle()
+  if (startupBundle.isHot) {
+    logger.info(`启用热更新业务包 v${startupBundle.version}（dir=${startupBundle.bundleDir}）`)
+  }
+  const bundleCleanupTimer = setTimeout(() => {
+    void bundleManager?.cleanupOldBundles?.()
+  }, HOT_STARTUP_CLEANUP_DELAY_MS)
+  bundleCleanupTimer.unref?.()
   const mode = detectLoadMode()
   loadMode = mode.mode
   activeDevServerUrl = mode.url ?? DEV_SERVER_URL
@@ -207,6 +233,12 @@ async function startApp() {
 
   // 2.5) 应用内更新：创建更新器并注册 IPC（首次检查延迟 10 秒，不阻塞窗口）
   await initUpdater()
+  if (bundleManager?.hasPending?.()) {
+    scheduleHotCommit(bundleManager.getActiveVersion())
+  }
+  if (startupBundle.rollbackNotice) {
+    updater?.onHotRollback?.(startupBundle.rollbackNotice)
+  }
 
   // 3) 原生桥 + 主窗口 + 托盘
   nativeBridge = registerNativeBridge({
@@ -258,10 +290,12 @@ function detectLoadMode() {
   return { mode: 'dev-server', url: DEV_SERVER_URL }
 }
 
-/** 前端静态产物目录：AIGC_STUDIO_WEB_DIST 覆盖，否则 <appPath>/dist/web。 */
+/** 前端静态产物目录：AIGC_STUDIO_WEB_DIST 覆盖，否则热更新目录或 <appPath>/dist/web。 */
 function resolveWebDist() {
   const override = process.env.AIGC_STUDIO_WEB_DIST
   if (typeof override === 'string' && override.trim()) return resolvePath(override.trim())
+  const activeBundle = bundleManager?.getActiveBundleDir?.()
+  if (activeBundle) return join(activeBundle, 'dist', 'web')
   return join(safeAppPath(), 'dist', 'web')
 }
 
@@ -319,6 +353,11 @@ function resolveServerEntry() {
     const resolved = isAbsolute(value) ? value : resolvePath(process.cwd(), value)
     logger.info(`使用 AIGC_STUDIO_SERVER_ENTRY 指定的服务入口：${resolved}`)
     return resolved
+  }
+  const activeBundle = bundleManager?.getActiveBundleDir?.()
+  if (activeBundle) {
+    const bundleEntry = join(activeBundle, 'server', 'standalone.js')
+    if (existsSync(bundleEntry)) return bundleEntry
   }
   const candidates = []
   try {
@@ -415,14 +454,17 @@ function buildServerEnv({ port, token }) {
     AIGC_STUDIO_TOKEN: token,
     AIGC_STUDIO_DATA_DIR: dataDir,
     AIGC_STUDIO_WEB_DIST: resolveWebDist(),
+    AIGC_STUDIO_SHELL_VERSION: app.getVersion(),
+    AIGC_STUDIO_BUNDLE_VERSION: bundleManager?.getActiveVersion?.() || app.getVersion(),
+    AIGC_STUDIO_SHELL_ABI: String(SHELL_ABI),
     ...(app.isPackaged ? { AIGC_STUDIO_BUNDLED_SD_DIR: join(process.resourcesPath, 'local-gpu') } : {}),
     // 开发态（Vite 5173 页面）放宽 Origin 校验，排障时渲染进程可能直连本地服务。
     AIGC_STUDIO_DEV: process.env.AIGC_STUDIO_DEV ?? (loadMode === 'dev-server' ? '1' : '0'),
     // 未打包运行（npm run dev / npx electron .）一律不上报匿名遥测：本机重复启动与
     // 半成品任务会污染生产 D1 的真实用户分布；打包安装版才计入统计。本地账本不受影响。
     AIGC_STUDIO_TELEMETRY_DISABLED: process.env.AIGC_STUDIO_TELEMETRY_DISABLED ?? (app.isPackaged ? '0' : '1'),
-    // NSIS 安装态：更新由主进程 electron-updater 独占，服务端只读检查器不再发请求。
-    ...(updatePolicy?.canAutoUpdate ? { AIGC_STUDIO_UPDATE_OWNER: 'electron' } : {}),
+    // 打包态：更新由主进程（electron-updater + 热更新通道）独占，服务端只读检查器不再发重复请求。
+    ...((updatePolicy?.canAutoUpdate || updatePolicy?.canHotUpdate) ? { AIGC_STUDIO_UPDATE_OWNER: 'electron' } : {}),
     ...(credentialKey ? { AIGC_STUDIO_CREDENTIAL_KEY: credentialKey } : {}),
     ...(safeAppLocale() ? { AIGC_STUDIO_LOCALE: safeAppLocale() } : {}),
   }
@@ -512,7 +554,7 @@ async function bootServer(options = {}) {
     )
     const host = new ServerHost({
       serverEntry,
-      cwd: safeAppPath(),
+      cwd: bundleManager?.getActiveBundleDir?.() || safeAppPath(),
       env: serverEnv,
       logger: serverLogger,
     })
@@ -547,6 +589,9 @@ async function bootServer(options = {}) {
 function handleServerEvent(event) {
   if (event.type === 'ready') {
     scheduleRestartCounterReset()
+    if (bundleManager?.hasPending?.()) {
+      scheduleHotCommit(bundleManager.getActiveVersion())
+    }
     return
   }
   if (event.type === 'crashed') {
@@ -554,6 +599,17 @@ function handleServerEvent(event) {
     latestState = null
     latestProbe = null
     updateTray()
+    if (bundleManager?.hasPending?.()) {
+      clearHotStableTimer()
+      const attempts = bundleManager.recordPendingCrash()
+      if (attempts >= HOT_MAX_PENDING_ATTEMPTS) {
+        const rollback = bundleManager.rollbackPending('crash_in_stable_window')
+        restartAttempts = 0
+        if (rollback?.rollbackNotice) {
+          updater?.onHotRollback?.(rollback.rollbackNotice)
+        }
+      }
+    }
     scheduleServerRestart(event)
   }
 }
@@ -932,7 +988,12 @@ async function exportDiagnosticsBundle() {
   }
   const archive = await buildDiagnosticArchive({
     dataDir,
-    appVersion: app.getVersion?.() || '',
+    appVersion: bundleManager?.getActiveVersion?.() || app.getVersion?.() || '',
+    shellVersion: app.getVersion?.() || '',
+    bundleVersion: bundleManager?.getActiveVersion?.() || app.getVersion?.() || '',
+    shellAbi: SHELL_ABI,
+    hotUpdateActive: Boolean(bundleManager?.getActiveBundleDir?.()),
+    blacklistedBundles: bundleManager?.getBlacklisted?.() ?? [],
     updatePolicy,
     latestState: stateSnapshot,
     latestProbe,
@@ -1002,12 +1063,30 @@ async function queryServerState() {
  * 初始化顺序（规格 §3.3）：判定形态 → 仅在 `canAutoUpdate` 时创建 electron-updater →
  * 注册 IPC → 启动后延迟 10 秒首次检查 → 之后每 6 小时复查。
  */
+async function runColdFallbackCheck({ source, mirrorUrl }) {
+  try {
+    const checker = createUpdateChecker({
+      currentVersion: bundleManager?.getActiveVersion?.() || app.getVersion(),
+      enabled: true,
+      source: source === 'custom' ? 'custom' : 'github',
+      mirrorUrl: mirrorUrl || '',
+      allowInsecure: Boolean(updatePolicy?.forcedDev),
+    })
+    const snap = await checker.check({ force: true })
+    checker.dispose()
+    return snap
+  } catch (error) {
+    return { error: { code: 'offline', message: String(error?.message ?? error ?? '') } }
+  }
+}
+
 async function initUpdater() {
   if (!updatePolicy) return
-  if (updatePolicy.canAutoUpdate) {
+  if (updatePolicy.canAutoUpdate || updatePolicy.canHotUpdate) {
     try {
       updater = await createUpdater({
         policy: updatePolicy,
+        bundleManager,
         currentVersion: app.getVersion(),
         log: createLogger('updater'),
         getSettings: async () => {
@@ -1018,6 +1097,8 @@ async function initUpdater() {
         },
         // 安装护栏：每次点击都重新拉一次 /api/state（2.5s 超时），不信 5 秒前的缓存。
         getServerState: queryServerState,
+        checkColdFallback: updatePolicy.canColdUpdate ? null : runColdFallbackCheck,
+        onHotInstallReady: (version) => applyHotUpdate(version),
         onInstallReady: () => {
           // 不在这里 quitAndInstall：先让 before-quit 的 shutdown() 完整走完。
           pendingInstall = true
@@ -1040,9 +1121,96 @@ async function initUpdater() {
     onStateChange: broadcastUpdaterState,
     logger,
     stateTimeoutMs: STATE_POLL_TIMEOUT_MS,
-    currentVersion: app.getVersion(),
+    currentVersion: bundleManager?.getActiveVersion?.() || app.getVersion(),
+    shellVersion: app.getVersion(),
+    shellAbi: SHELL_ABI,
   })
   updater?.start()
+}
+
+function clearHotStableTimer() {
+  if (hotStableTimer) {
+    clearTimeout(hotStableTimer)
+    hotStableTimer = null
+  }
+}
+
+function scheduleHotCommit(version) {
+  clearHotStableTimer()
+  if (!bundleManager?.hasPending?.()) return
+  hotStableTimer = setTimeout(() => {
+    hotStableTimer = null
+    if (quitting || shutdownComplete || !serverHost?.isReady()) return
+    if (bundleManager?.commitPending?.(version)) {
+      void bundleManager.cleanupOldBundles?.()
+      updater?.onHotCommitted?.(version)
+    }
+  }, HOT_STABLE_WINDOW_MS)
+  hotStableTimer.unref?.()
+}
+
+/** 不退壳热重启：优雅停止旧 ServerHost → 切换热更新目录 → 拉起新服务并重载窗口，失败自动回滚。 */
+async function applyHotUpdate(version) {
+  if (hotApplyInFlight || quitting || shutdownComplete || forceQuit) {
+    return { ok: false, reason: 'busy' }
+  }
+  if (!bundleManager) return { ok: false, reason: 'unsupported_form' }
+  hotApplyInFlight = true
+  const generation = serverLifecycleGeneration
+  stopStatePolling()
+  clearHotStableTimer()
+  if (restartTimer) {
+    clearTimeout(restartTimer)
+    restartTimer = null
+  }
+  if (stableTimer) {
+    clearTimeout(stableTimer)
+    stableTimer = null
+  }
+  serverRestarting = true
+  try {
+    bundleManager.beginPendingApply(version)
+    await disposeAllServerHosts({
+      timeoutMs: SHUTDOWN_TIMEOUT_MS,
+      hardTimeoutMs: SHUTDOWN_TIMEOUT_MS + 1_000,
+    })
+    if (!isServerLifecycleCurrent(generation)) return { ok: false, reason: 'cancelled' }
+
+    try {
+      const ready = await bootServer({ generation })
+      if (!isServerLifecycleCurrent(generation)) return { ok: false, reason: 'cancelled' }
+      currentBootstrap = buildBootstrap(ready)
+      recreateMainWindow({ showOnReady: true })
+      await refreshShellLanguageFromServer()
+      await refreshServerState()
+      startStatePolling()
+      restartAttempts = 0
+      scheduleHotCommit(version)
+      logger.info(`热更新 v${version} 已切换并重启本地服务`)
+      return { ok: true, version }
+    } catch (bootError) {
+      if (bootError?.code === 'SERVER_START_CANCELLED' || !isServerLifecycleCurrent(generation)) {
+        return { ok: false, reason: 'cancelled' }
+      }
+      logger.error(`热更新 v${version} 启动失败，执行自动回滚：${bootError?.message ?? bootError}`)
+      const rollback = bundleManager.rollbackPending('boot_failed')
+      if (!isServerLifecycleCurrent(generation)) return { ok: false, reason: 'cancelled' }
+      const fallbackReady = await bootServer({ generation })
+      currentBootstrap = buildBootstrap(fallbackReady)
+      recreateMainWindow({ showOnReady: true })
+      await refreshShellLanguageFromServer()
+      await refreshServerState()
+      startStatePolling()
+      restartAttempts = 0
+      if (rollback?.rollbackNotice) {
+        updater?.onHotRollback?.(rollback.rollbackNotice)
+      }
+      return { ok: false, rolledBack: true, rollbackNotice: rollback?.rollbackNotice ?? null }
+    }
+  } finally {
+    hotApplyInFlight = false
+    if (isServerLifecycleCurrent(generation)) serverRestarting = false
+  }
 }
 
 // ── 状态轮询（/api/state） ─────────────────────────────────────────────────
@@ -1317,6 +1485,8 @@ async function finishQuitFlow() {
         logger.warn('退出时安装已暂缓：无法实时确认云端状态，本次只退出不安装')
       } else if (isSessionActive(serverState)) {
         logger.warn('退出时安装已暂缓：仍有活跃云端会话/任务，本次只退出不安装')
+      } else if (state.updateKind === 'hot' && state.latest) {
+        bundleManager?.scheduleActivateOnNextLaunch?.(state.latest)
       } else {
         pendingInstall = true
         logger.info('退出时安装：准备在 shutdown 完成后执行 quitAndInstall')
@@ -1344,6 +1514,7 @@ async function finishQuitFlow() {
 
 async function shutdown() {
   stopStatePolling()
+  clearHotStableTimer()
   if (restartTimer) {
     clearTimeout(restartTimer)
     restartTimer = null

@@ -80,8 +80,10 @@ function isDevMode(raw) {
   return /^(1|true|yes|on)$/i.test(String(raw ?? '').trim())
 }
 
-/** 应用版本：优先 package.json，读不到回退 0.1.0。 */
-async function readAppVersion() {
+/** 应用版本：优先 AIGC_STUDIO_BUNDLE_VERSION，其次 package.json，读不到回退 0.1.0。 */
+async function readAppVersion(env = process.env) {
+  const fromEnv = typeof env?.AIGC_STUDIO_BUNDLE_VERSION === 'string' ? env.AIGC_STUDIO_BUNDLE_VERSION.trim() : ''
+  if (fromEnv) return fromEnv
   try {
     const text = await readFile(join(APP_ROOT, 'package.json'), 'utf8')
     const pkg = JSON.parse(text)
@@ -120,7 +122,7 @@ export async function startStandalone(env = process.env) {
       ? env.AIGC_STUDIO_WORKSPACE.trim()
       : null
 
-  const appVersion = await readAppVersion()
+  const appVersion = await readAppVersion(env)
 
   // 1) 全局配置（app-config.json + credentials/llm.json）
   // 首次运行（无持久化的 ui.lang）根据 Electron 传入的区域或系统环境变量自动推断中/英文。

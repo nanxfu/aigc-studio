@@ -20,7 +20,7 @@ import { releaseNotesRelPath } from './resolve-release-notes.mjs'
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const ZERO_SHA = '0000000000000000000000000000000000000000'
-const RELEASE_TAG_REF = /^refs\/tags\/(v[0-9][^\s]*)$/
+const RELEASE_TAG_REF = /^refs\/tags\/((?:hot-)?v[0-9][^\s]*)$/
 
 function parseExplicitTag(argv) {
   for (let index = 0; index < argv.length; index += 1) {
@@ -101,6 +101,13 @@ async function main() {
         `[pre-push:release-tag] 已拦截推送 ${tag}：${relPath} 尚未提交到该 Tag 指向的 commit（请 git add / commit 后重新打 Tag）。`,
       )
       return 1
+    }
+    if (tag.startsWith('hot-v')) {
+      const abiOk = runNodeScript('tools/check-shell-abi.mjs', ['--head', sha || tag])
+      if (!abiOk) {
+        console.error(`[pre-push:release-tag] 已拦截推送 ${tag}：检测到冷更新层变更，禁止走纯热更（hot-v*）。`)
+        return 1
+      }
     }
   }
 

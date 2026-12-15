@@ -14,6 +14,8 @@ import { normalizeError } from '../../query/errors.ts'
 import { formatText } from '../../logic/format.js'
 import { settingsErrorText } from '../../logic/settings.js'
 import {
+  canApplyUpdate,
+  installActionKey,
   installGateText,
   progressPercentOf,
   progressTextOf,
@@ -155,6 +157,11 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
         <span className="ofs-settings-label">{t('settings.update.current')}</span>
         <div className="ofs-update-setting-value">
           <strong>{state?.current || view.version || '—'}</strong>
+          {state?.shellVersion && state?.bundleVersion && state.bundleVersion !== state.shellVersion ? (
+            <span className="ofs-settings-hint">
+              {formatText(t('studio.update.shellVersion'), { version: state.shellVersion })}
+            </span>
+          ) : null}
           {state?.latest && state.hasUpdate ? (
             <span className="ofs-update-setting-latest">
               {formatText(t('settings.update.latest'), { version: state.latest })}
@@ -274,10 +281,10 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
         </>
       ) : null}
 
-      {state?.status === 'downloaded' && state.canAutoUpdate ? (
+      {state?.status === 'downloaded' && canApplyUpdate(state) ? (
         <div className="ofs-update-setting-actions">
           <button type="button" className="ofs-btn is-primary" onClick={() => update.install()} disabled={update.busy}>
-            {t('studio.update.action.installNow')}
+            {t(installActionKey(state))}
           </button>
           <label className="ofs-update-quit-option">
             <input
@@ -291,6 +298,12 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
         </div>
       ) : null}
 
+      {state?.rollbackNotice ? (
+        <p className="ofs-settings-error" role="status">
+          {formatText(t('studio.update.rollbackNotice'), state.rollbackNotice)}
+        </p>
+      ) : null}
+
       {update.gate ? (
         <p className="ofs-settings-error" role="alert">{installGateText(t, update.gate)}</p>
       ) : null}
@@ -299,7 +312,7 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
         <p className="ofs-settings-error" role="alert">{updateErrorText(t, state)}</p>
       ) : null}
 
-      {state && !state.canAutoUpdate && formKey ? (
+      {state && !canApplyUpdate(state) && formKey && !(state.canHotUpdate && state.updateKind === null) ? (
         <p className="ofs-settings-hint">{t(formKey)}</p>
       ) : null}
 

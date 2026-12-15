@@ -182,6 +182,11 @@ export async function buildDiagnosticArchive({
   dataDir = '',
   workspaceDir = '',
   appVersion = '',
+  shellVersion = '',
+  bundleVersion = '',
+  shellAbi = null,
+  hotUpdateActive = false,
+  blacklistedBundles = [],
   updatePolicy = null,
   latestState = null,
   latestProbe = null,
@@ -249,9 +254,15 @@ export async function buildDiagnosticArchive({
   }
 
   // 5) 结构化诊断元数据（系统环境 + 服务健康 + 硬件/会话/队列快照 + 脱敏配置摘要）
+  const resolvedAppVersion = appVersion || latestState?.version || ''
   const diagnostics = {
     exportedAt: new Date(now).toISOString(),
-    appVersion: appVersion || latestState?.version || '',
+    appVersion: resolvedAppVersion,
+    shellVersion: shellVersion || resolvedAppVersion,
+    bundleVersion: bundleVersion || resolvedAppVersion,
+    shellAbi: Number.isInteger(shellAbi) ? shellAbi : null,
+    hotUpdateActive: Boolean(hotUpdateActive),
+    blacklistedBundles: Array.isArray(blacklistedBundles) ? blacklistedBundles : [],
     system: {
       platform: process.platform,
       arch: process.arch,
@@ -268,6 +279,8 @@ export async function buildDiagnosticArchive({
           form: updatePolicy.form ?? '',
           mode: updatePolicy.mode ?? '',
           canAutoUpdate: Boolean(updatePolicy.canAutoUpdate),
+          canColdUpdate: Boolean(updatePolicy.canColdUpdate ?? updatePolicy.canAutoUpdate),
+          canHotUpdate: Boolean(updatePolicy.canHotUpdate),
           reason: updatePolicy.reason ?? null,
         }
       : null,

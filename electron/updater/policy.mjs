@@ -20,6 +20,7 @@ import {
   classifyUpdateError,
   normalizeMirrorUrl,
 } from '../../shared/update-state.js'
+import { DISABLE_HOT_UPDATE_ENV } from './bundle-manager.mjs'
 
 /** 开发态联调开关：显式设置后才允许创建 updater（配合本地 generic feed）。 */
 export const DEV_UPDATE_ENV = 'AIGC_STUDIO_UPDATE_DEV'
@@ -89,6 +90,8 @@ export function isUnpackedRun({ isPackaged, execPath, platform } = {}) {
  *   form: string,
  *   mode: 'electron-updater' | 'readonly',
  *   canAutoUpdate: boolean,
+ *   canColdUpdate: boolean,
+ *   canHotUpdate: boolean,
  *   reason: string | null,
  *   forcedDev: boolean,
  *   feedUrl: string,
@@ -106,19 +109,22 @@ export function resolveInstallForm(input = {}) {
   const hasUpdateConfig = hasOwn(input, 'hasUpdateConfig')
     ? input.hasUpdateConfig === true
     : Boolean(updateConfigPath && existsSync(updateConfigPath))
+  const hotDisabled = envValue(env, DISABLE_HOT_UPDATE_ENV) === '1'
 
-  const readonly = (form, reason = null) => ({
+  const readonly = (form, reason = null, { canHotUpdate = false } = {}) => ({
     form,
     mode: 'readonly',
     canAutoUpdate: false,
+    canColdUpdate: false,
+    canHotUpdate: !hotDisabled && canHotUpdate,
     reason,
     forcedDev: false,
     feedUrl: '',
     updateConfigPath,
   })
 
-  // 1) 便携版：覆盖安装会毁掉便携目录，只给下载页。
-  if (isPortableRun(env)) return readonly('portable', 'portable')
+  // 1) 便携版：冷更走只读提示；业务热更运行在 userData，完全支持。
+  if (isPortableRun(env)) return readonly('portable', 'portable', { canHotUpdate: true })
 
   // 2) Linux AppImage：本阶段只读（等有 Linux 构建与实测后再放开）。
   if (isAppImageRun(env)) return readonly('linux-appimage', 'appimage')
@@ -133,6 +139,8 @@ export function resolveInstallForm(input = {}) {
       form: 'dev',
       mode: 'electron-updater',
       canAutoUpdate: true,
+      canColdUpdate: true,
+      canHotUpdate: !hotDisabled,
       reason: null,
       forcedDev: true,
       feedUrl,
@@ -140,19 +148,21 @@ export function resolveInstallForm(input = {}) {
     }
   }
 
-  // 4) 解压版：没有安装器接管，升级会覆盖失败。
+  // 4) 解压版：没有安装器接管，保持只读。
   if (isUnpackedRun({ isPackaged, execPath, platform })) return readonly('unpacked', 'unpacked')
 
-  // 5) macOS 未签名：只读检查，等签名 / 公证后放开。
-  if (platform === 'darwin') return readonly('mac-unsigned', 'mac_unsigned')
+  // 5) macOS 未签名：冷更受限，但支持 userData 业务热更新。
+  if (platform === 'darwin') return readonly('mac-unsigned', 'mac_unsigned', { canHotUpdate: true })
 
-  // 6) NSIS 安装版：唯一允许自动更新的形态，且必须带 app-update.yml。
+  // 6) NSIS 安装版：冷更 + 热更双轨全开，且必须带 app-update.yml。
   if (platform === 'win32') {
     if (!hasUpdateConfig) return readonly('unsupported', 'missing_update_config')
     return {
       form: 'nsis',
       mode: 'electron-updater',
       canAutoUpdate: true,
+      canColdUpdate: true,
+      canHotUpdate: !hotDisabled,
       reason: null,
       forcedDev: false,
       feedUrl: '',

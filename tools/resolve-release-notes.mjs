@@ -59,7 +59,7 @@ export function hasReleaseNotesBody(markdown) {
 
 /** 根据版本或 Tag 推导 `docs/releases/vX.Y.Z.md` 的相对路径。 */
 export function releaseNotesRelPath(tagOrVersion) {
-  const raw = String(tagOrVersion ?? '').trim().replace(/^[vV](?=[0-9])/, '')
+  const raw = String(tagOrVersion ?? '').trim().replace(/^(?:hot-)?[vV](?=[0-9])/, '')
   const version = normalizeVersion(raw)
   return version ? `docs/releases/v${version}.md` : null
 }

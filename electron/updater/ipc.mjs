@@ -33,6 +33,8 @@ export function registerUpdaterIpc(options) {
     logger,
     stateTimeoutMs = 2_500,
     currentVersion = '',
+    shellVersion = '',
+    shellAbi = null,
   } = options
 
   const authorized = (event) => {
@@ -49,11 +51,16 @@ export function registerUpdaterIpc(options) {
 
   /** 只读形态的状态：把本地服务的 `/api/state.update` 快照并进统一状态形状。 */
   function readonlyStateOf(snapshot) {
+    const policy = getUpdatePolicy?.()
     const base = {
       mode: 'readonly',
-      form: getUpdatePolicy?.()?.form ?? 'unsupported',
+      form: policy?.form ?? 'unsupported',
       canAutoUpdate: false,
+      canHotUpdate: policy?.canHotUpdate === true,
       current: currentVersion,
+      bundleVersion: currentVersion,
+      shellVersion: shellVersion || currentVersion,
+      shellAbi,
       source: snapshot?.source,
     }
     if (!snapshot || typeof snapshot !== 'object' || snapshot.mode === 'electron') {

@@ -26,6 +26,8 @@ import { fileURLToPath } from 'node:url'
 
 import yaml from 'js-yaml'
 
+import { verifyHotManifest } from '../electron/updater/signing-keys.mjs'
+
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)))
 const PKG_PATH = join(ROOT, 'package.json')
 const SUMS_FILE = 'SHA256SUMS.txt'
@@ -34,6 +36,9 @@ function parseArgs(argv) {
   const options = {
     dir: join(ROOT, 'release'),
     latest: null,
+    hotManifest: null,
+    hotOnly: false,
+    publicKey: '',
     expectVersion: null,
     skipPortable: false,
     quiet: false,
@@ -49,16 +54,22 @@ function parseArgs(argv) {
       options.skipPortable = true
       continue
     }
+    if (arg === '--hot-only') {
+      options.hotOnly = true
+      continue
+    }
     if (arg === '--quiet') {
       options.quiet = true
       continue
     }
-    if (arg === '--dir' || arg === '--latest' || arg === '--expect-version') {
+    if (arg === '--dir' || arg === '--latest' || arg === '--expect-version' || arg === '--hot-manifest' || arg === '--public-key') {
       const value = argv[index + 1]
       if (!value || value.startsWith('--')) throw new Error(`${arg} 需要一个值`)
       if (arg === '--dir') options.dir = resolve(ROOT, value)
       if (arg === '--latest') options.latest = resolve(ROOT, value)
       if (arg === '--expect-version') options.expectVersion = value.trim()
+      if (arg === '--hot-manifest') options.hotManifest = resolve(ROOT, value)
+      if (arg === '--public-key') options.publicKey = value
       index += 1
       continue
     }
@@ -74,9 +85,18 @@ function parseArgs(argv) {
       options.expectVersion = arg.slice('--expect-version='.length).trim()
       continue
     }
+    if (arg.startsWith('--hot-manifest=')) {
+      options.hotManifest = resolve(ROOT, arg.slice('--hot-manifest='.length))
+      continue
+    }
+    if (arg.startsWith('--public-key=')) {
+      options.publicKey = arg.slice('--public-key='.length)
+      continue
+    }
     throw new Error(`未知参数：${arg}`)
   }
   options.latest = options.latest ?? join(options.dir, 'latest.yml')
+  options.hotManifest = options.hotManifest ?? join(options.dir, 'hot-manifest.json')
   return options
 }
 
@@ -86,10 +106,74 @@ function printHelp() {
 选项：
   --dir <目录>              产物目录（默认 release/）
   --latest <文件>           latest.yml 路径（默认 <dir>/latest.yml；负向验证时可指向篡改副本）
+  --hot-manifest <文件>     hot-manifest.json 路径（默认 <dir>/hot-manifest.json）
+  --hot-only                仅校验热更新产物（hot-manifest.json + bundle tar.gz）
+  --public-key <PEM或路径>  热更新验签公钥覆盖（仅测试/dry-run 用）
   --expect-version <版本>   期望版本（默认 package.json.version）
   --skip-portable           不要求 portable 产物
   --quiet                   只输出错误
   -h, --help                显示帮助`)
+}
+
+async function resolvePublicKeyOverride(raw) {
+  const value = String(raw ?? '').trim()
+  if (!value) return null
+  if (value.includes('-----BEGIN')) return value
+  const info = await statFile(value)
+  if (info) return (await readFile(value, 'utf8')).trim()
+  return value
+}
+
+async function verifyHotArtifacts({ dir, hotManifestPath, expectVersion, publicKeyOverride, errors, verified }) {
+  let manifestText
+  try {
+    manifestText = await readFile(hotManifestPath, 'utf8')
+  } catch (error) {
+    fail(errors, `读取 hot-manifest.json 失败：${hotManifestPath}（${error.message}）`)
+    return
+  }
+
+  let preParsed = null
+  try {
+    preParsed = JSON.parse(manifestText)
+  } catch {
+    preParsed = null
+  }
+  const keyId = typeof preParsed?.signature?.keyId === 'string' ? preParsed.signature.keyId.trim() : 'k1'
+  const verifyOpts = publicKeyOverride ? { publicKeys: { [keyId]: publicKeyOverride } } : {}
+  const checkSig = verifyHotManifest(manifestText, verifyOpts)
+  if (!checkSig.ok) {
+    fail(errors, `hot-manifest.json 校验失败（${checkSig.code}）：${checkSig.message}`)
+    return
+  }
+
+  const manifest = checkSig.manifest
+  if (manifest.version !== expectVersion) {
+    fail(errors, `hot-manifest.json version=${manifest.version}，期望 ${expectVersion}`)
+  }
+
+  const bundleName = manifest.bundle.fileName
+  const bundleAbsolute = resolveArtifact(dir, bundleName)
+  if (!bundleAbsolute) {
+    fail(errors, `hot-manifest.json bundle.fileName 越出产物目录：${bundleName}`)
+    return
+  }
+  const bundleInfo = await statFile(bundleAbsolute)
+  if (!bundleInfo) {
+    fail(errors, `热更新压缩包不存在：${bundleName}`)
+    return
+  }
+  if (bundleInfo.size !== manifest.bundle.size) {
+    fail(errors, `热更新包大小不一致：manifest=${manifest.bundle.size}，实际=${bundleInfo.size}（${bundleName}）`)
+  }
+  const hashes = await hashFile(bundleAbsolute, ['sha256', 'sha512'])
+  if (hashes.sha512 !== manifest.bundle.sha512) {
+    fail(
+      errors,
+      `热更新包 sha512 不一致：${bundleName}（manifest=${manifest.bundle.sha512.slice(0, 16)}…，实际=${hashes.sha512.slice(0, 16)}…）`,
+    )
+  }
+  verified.set(bundleAbsolute, { ...hashes, size: bundleInfo.size, file: bundleName })
 }
 
 async function statFile(filePath) {
@@ -162,6 +246,42 @@ async function main() {
     if (!options.quiet) console.log(`[release-verify] ${message}`)
   }
 
+  const verified = new Map() // absolute path -> { sha256, sha512, size, file }
+  const publicKeyOverride = await resolvePublicKeyOverride(options.publicKey)
+
+  if (options.hotOnly) {
+    await verifyHotArtifacts({
+      dir: options.dir,
+      hotManifestPath: options.hotManifest,
+      expectVersion,
+      publicKeyOverride,
+      errors,
+      verified,
+    })
+
+    if (errors.length > 0) {
+      console.error('[release-verify] 校验失败：')
+      for (const line of errors) console.error(`  - ${line}`)
+      return 1
+    }
+
+    const lines = []
+    for (const entry of [...verified.values()].sort((a, b) => a.file.localeCompare(b.file))) {
+      lines.push(`${entry.sha256}  ${entry.file}`)
+    }
+    const manifestInfo = await statFile(options.hotManifest)
+    if (manifestInfo) {
+      const manifestHashes = await hashFile(options.hotManifest, ['sha256'])
+      lines.push(`${manifestHashes.sha256}  ${basename(options.hotManifest)}`)
+    }
+    await writeFile(join(options.dir, SUMS_FILE), `${lines.join('\n')}\n`, 'utf8')
+    info(`OK [hot-only] version=${expectVersion} files=${verified.size} sums=${basename(join(options.dir, SUMS_FILE))}`)
+    for (const entry of [...verified.values()].sort((a, b) => a.file.localeCompare(b.file))) {
+      info(`  ${entry.file}  ${entry.size} bytes  sha512=${entry.sha512.slice(0, 16)}…`)
+    }
+    return 0
+  }
+
   let latestText
   try {
     latestText = await readFile(options.latest, 'utf8')
@@ -189,7 +309,6 @@ async function main() {
   const files = Array.isArray(latest.files) ? latest.files : []
   if (files.length === 0) fail(errors, 'latest.yml 缺少 files[]')
 
-  const verified = new Map() // absolute path -> { sha256, sha512, size, file }
   const versionsOfFiles = new Map()
 
   for (const [index, item] of files.entries()) {
@@ -275,6 +394,19 @@ async function main() {
       const portableHashes = await hashFile(portablePath, ['sha256', 'sha512'])
       verified.set(portablePath, { ...portableHashes, size: portableInfo.size, file: portableName })
     }
+  }
+
+  // 若同目录存在 hot-manifest.json，一并校验签名与哈希。
+  const hotManifestInfo = await statFile(options.hotManifest)
+  if (hotManifestInfo) {
+    await verifyHotArtifacts({
+      dir: options.dir,
+      hotManifestPath: options.hotManifest,
+      expectVersion,
+      publicKeyOverride,
+      errors,
+      verified,
+    })
   }
 
   // 产物目录里是否残留旧版本的可执行文件：不阻断，但提示清理，避免误上传。

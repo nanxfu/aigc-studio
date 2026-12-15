@@ -1,0 +1,175 @@
+name: hot-release
+
+# 独立纯热更新发布通道（Tag `hot-v*` 或手动 dry-run）。
+# 约束（docs/plans/HOT_AND_COLD_UPDATE_PLAN.md §6.2）：
+#  - 仅在未触及冷更新层（electron/**、electron-builder.yml、package.json 依赖）时允许发布；
+#  - GitHub Release 必须传 `--latest=false`，绝不污染 `releases/latest`（冷安装包通道）；
+#  - 先创建/发布 GitHub Release 资产，再部署 Cloudflare Pages `/updates/hot-manifest.json`，
+#    避免客户端拿到清单后下载热更包时 404。
+on:
+  push:
+    tags:
+      - 'hot-v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry-run only (build & verify without publishing Release or Pages)'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hot-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-hot-bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - name: Checkout (full history & tags for SHELL_ABI diff)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Guard SHELL_ABI cold-layer boundary
+        run: node tools/check-shell-abi.mjs
+
+      - name: Check hot release version
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            node tools/check-release-version.mjs --require-tag
+          else
+            node tools/check-release-version.mjs
+          fi
+
+      - name: Check release notes
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            node tools/resolve-release-notes.mjs --tag "$GITHUB_REF_NAME" --require
+          else
+            node tools/resolve-release-notes.mjs
+          fi
+
+      - name: Lint & sync checks
+        run: |
+          npm run lint
+          npm run lint:electron
+          npm run models:check
+          npm run contract:check
+
+      - name: Contract & Client tests
+        run: |
+          npm run test:contract
+          npm run test:client
+
+      - name: Hot-update & core host unit tests
+        run: |
+          node test/hot-update-phase1.mjs
+          node test/hot-update-phase2.mjs
+          node test/hot-update-phase3.mjs
+          node test/update-policy.mjs
+          node test/updater-main.mjs
+          node test/update-check.mjs
+          node test/app-settings-update.mjs
+          node test/diagnostics-export.mjs
+          node test/standalone-server.mjs
+
+      - name: Build web
+        run: npm run build:web
+
+      - name: Build, sign & verify hot bundle
+        shell: bash
+        env:
+          HOT_UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.HOT_UPDATE_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -n "$HOT_UPDATE_SIGNING_PRIVATE_KEY" ]; then
+            node tools/build-hot-bundle.mjs
+            node tools/verify-release.mjs --hot-only
+          elif [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "[hot-release] dry-run: HOT_UPDATE_SIGNING_PRIVATE_KEY 未配置，使用临时测试密钥对验证打包流程"
+            node -e "
+              import('node:fs').then(async ({ writeFileSync, mkdirSync }) => {
+                const { generateEd25519Keypair } = await import('./tools/build-hot-bundle.mjs');
+                const { publicKeyPem, privateKeyPem } = generateEd25519Keypair();
+                mkdirSync('.tmp', { recursive: true });
+                writeFileSync('.tmp/dryrun-priv.pem', privateKeyPem);
+                writeFileSync('.tmp/dryrun-pub.pem', publicKeyPem);
+              });
+            "
+            node tools/build-hot-bundle.mjs --private-key .tmp/dryrun-priv.pem
+            node tools/verify-release.mjs --hot-only --public-key .tmp/dryrun-pub.pem
+            rm -f .tmp/dryrun-priv.pem .tmp/dryrun-pub.pem
+          else
+            echo "[hot-release] ERROR: 正式 hot-v* 发布必须配置 Secret HOT_UPDATE_SIGNING_PRIVATE_KEY" >&2
+            exit 1
+          fi
+
+      - name: Upload hot release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: hot-release-${{ github.run_id }}
+          path: |
+            release/aigc-studio-bundle-*.tar.gz
+            release/hot-manifest.json
+            release/SHA256SUMS.txt
+          retention-days: 14
+
+      - name: Publish GitHub hot release (--latest=false)
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          assets=(
+            release/aigc-studio-bundle-*.tar.gz
+            release/hot-manifest.json
+            release/SHA256SUMS.txt
+          )
+          notes_file=$(node tools/resolve-release-notes.mjs --tag "$GITHUB_REF_NAME" --path-only)
+          if [ -n "$notes_file" ]; then
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+              --latest=false \
+              --title "$GITHUB_REF_NAME" \
+              --notes-file "$notes_file"
+          else
+            gh release create "$GITHUB_REF_NAME" "${assets[@]}" \
+              --latest=false \
+              --title "$GITHUB_REF_NAME" \
+              --generate-notes
+          fi
+
+      - name: Publish hot-manifest.json to Cloudflare Pages
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "[hot-release] 未配置 CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID，跳过自动部署 Pages（请从 artifact 下载 hot-manifest.json 更新站点）"
+            exit 0
+          fi
+          mkdir -p site/public/updates
+          cp release/hot-manifest.json site/public/updates/hot-manifest.json
+          npm --prefix site ci
+          npm --prefix site run build
+          npx --yes wrangler@3 pages deploy site/dist --project-name=aigc-studio

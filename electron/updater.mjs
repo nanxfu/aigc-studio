@@ -1,25 +1,27 @@
 /**
- * 应用内更新器（主进程，electron-updater 适配层）。
+ * 应用内更新器（主进程，热更新 + electron-updater 冷更新双轨编排）。
  *
- * 职责边界（docs/M2_8_RELEASE_AND_UPDATER_SPEC.md §3.3）：
- *  - 只负责「状态机 + 触发动作」，不直接操作窗口 / 托盘 / 退出流程；
- *  - 安装前的防烧额度护栏在这里判定，真正的 `quitAndInstall` 由 `electron/main.mjs`
- *    在 `shutdown()` 完整走完之后调用；
- *  - 运行形态由 `resolveInstallForm` 决定，只有 NSIS 安装版（或显式开发联调）
- *    才会拿到 `canAutoUpdate=true`。
- *
- * 本文件不 import `electron` 与 `electron-updater`：默认实现按需动态导入，
- * 测试注入假 autoUpdater 即可在纯 Node 下跑状态机（test/updater-main.mjs）。
+ * 职责边界（docs/M2_8_RELEASE_AND_UPDATER_SPEC.md §3.3 & docs/plans/HOT_AND_COLD_UPDATE_PLAN.md §5.3）：
+ *  - 只负责「状态机 + 双轨分发」，不直接操作窗口 / 托盘 / 退出流程；
+ *  - `check()` 优先检查热更新清单 `hot-manifest.json`（Ed25519 验签 + `shellAbi` 门禁）；
+ *    不兼容 / 无热更 / 404 时再走冷更新（`electron-updater` 或只读版本提示）；
+ *  - 安装前的防烧额度护栏统一由 `canInstallNow` 判定，再按 `updateKind` 路由至
+ *    `onHotInstallReady(version)`（不退壳热重启）或 `onInstallReady()`（NSIS `quitAndInstall`）；
+ *  - 本文件不 import `electron` 与 `electron-updater`：默认实现按需动态导入，
+ *    纯 Node 测试可注入假 `autoUpdater` 与假 `hotUpdater`。
  */
 
 import { createLogger } from './logger.mjs'
+import { createHotUpdater } from './updater/hot-updater.mjs'
 import { resolveInstallForm } from './updater/policy.mjs'
+import { SHELL_ABI } from './updater/shell-abi.mjs'
 import {
   canInstallNow,
   classifyUpdateError,
   createInitialUpdateState,
   normalizeUpdateState,
 } from '../shared/update-state.js'
+import { isNewerVersion } from '../shared/version.js'
 
 /** 启动后首次检查延迟：避开本地服务启动、首轮状态轮询与出图抢网络。 */
 export const FIRST_CHECK_DELAY_MS = 10_000
@@ -41,6 +43,7 @@ export const UPDATER_CHANNELS = Object.freeze({
 })
 
 const RELEASE_PAGE = 'https://github.com/nanxfu/aigc-studio/releases/tag/v'
+const HOT_RELEASE_PAGE = 'https://github.com/nanxfu/aigc-studio/releases/tag/'
 
 /** electron-updater 的 ESM 导入：CJS 包没有命名导出，必须从 default 上取。 */
 export async function loadAutoUpdater() {
@@ -53,6 +56,10 @@ export async function loadAutoUpdater() {
 /** 版本对应的 GitHub Release 页面。 */
 function releasePageOf(version) {
   return version ? `${RELEASE_PAGE}${version}` : null
+}
+
+function hotReleasePageOf(tag) {
+  return tag ? `${HOT_RELEASE_PAGE}${tag}` : null
 }
 
 /** 去掉日志里的用户目录与查询串（electron-updater 会打印缓存目录 / 下载 URL）。 */
@@ -84,12 +91,18 @@ function loggerAdapter(log) {
  * 创建更新器。
  *
  * @param {object} options
- * @param {object} [options.autoUpdater] 注入实现（缺省动态加载 electron-updater）
+ * @param {object} [options.autoUpdater] 注入实现（缺省仅在 canColdUpdate 时动态加载 electron-updater）
+ * @param {object} [options.bundleManager] 热更新包管理器
+ * @param {object} [options.hotUpdater] 注入热更新器（缺省在传入 bundleManager 且允许热更新时自动创建）
  * @param {object} options.policy `resolveInstallForm()` 的返回值
- * @param {string} options.currentVersion
+ * @param {string} options.currentVersion 壳层当前版本号（`app.getVersion()`）
  * @param {() => Promise<object | null>} [options.getSettings] 读本地服务 `/api/app-settings` 的 update 段
  * @param {() => Promise<object>} [options.getServerState] 安装护栏：重新拉 `/api/state` 并附 `{at, ok}`
- * @param {() => void} [options.onInstallReady] 护栏通过后由主进程置 pendingInstall 并退出
+ * @param {(opts: { source: string, mirrorUrl: string }) => Promise<object | null>} [options.checkColdFallback]
+ *   `canColdUpdate === false`（如 Portable / mac-unsigned）时的冷更新只读检查回退
+ * @param {() => void} [options.onInstallReady] 冷更新护栏通过后由主进程置 pendingInstall 并退出
+ * @param {(version: string) => Promise<{ ok: boolean, rolledBack?: boolean, rollbackNotice?: object }>} [options.onHotInstallReady]
+ *   热更新护栏通过后由主进程执行不退壳热重启
  * @param {(state: object) => void} [options.onStateChange]
  * @param {object} [options.log]
  * @param {() => number} [options.now]
@@ -98,18 +111,39 @@ export async function createUpdater(options = {}) {
   const log = options.log ?? createLogger('updater')
   const now = typeof options.now === 'function' ? options.now : () => Date.now()
   const policy = options.policy ?? resolveInstallForm({ isPackaged: false })
-  const currentVersion = typeof options.currentVersion === 'string' ? options.currentVersion : ''
+  const canColdUpdate = policy.canColdUpdate ?? policy.canAutoUpdate === true
+  const canHotUpdate = policy.canHotUpdate === true
+  const updaterEnabled = canColdUpdate || canHotUpdate
+  const shellVersion = typeof options.currentVersion === 'string' ? options.currentVersion : ''
+  const bundleManager = options.bundleManager ?? null
   const getSettings = typeof options.getSettings === 'function' ? options.getSettings : async () => null
   const getServerState = typeof options.getServerState === 'function' ? options.getServerState : async () => null
+  const checkColdFallback = typeof options.checkColdFallback === 'function' ? options.checkColdFallback : null
   const onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : null
   const onInstallReady = typeof options.onInstallReady === 'function' ? options.onInstallReady : null
+  const onHotInstallReady = typeof options.onHotInstallReady === 'function' ? options.onHotInstallReady : null
 
-  const autoUpdater = options.autoUpdater ?? await loadAutoUpdater()
+  const autoUpdater = options.autoUpdater ?? (canColdUpdate ? await loadAutoUpdater() : null)
+  const hotUpdater =
+    options.hotUpdater !== undefined
+      ? options.hotUpdater
+      : bundleManager && canHotUpdate
+        ? createHotUpdater({ bundleManager, logger: log })
+        : null
+
+  const activeBundleVersion = () => bundleManager?.getActiveVersion?.() || shellVersion
+  const currentShellAbi = () => bundleManager?.getShellAbi?.() ?? SHELL_ABI
+
   let state = createInitialUpdateState({
     form: policy.form,
     mode: policy.mode,
     canAutoUpdate: policy.canAutoUpdate,
-    current: currentVersion,
+    canHotUpdate,
+    current: activeBundleVersion(),
+    bundleVersion: activeBundleVersion(),
+    shellVersion,
+    shellAbi: currentShellAbi(),
+    rollbackNotice: bundleManager?.getLastRollbackNotice?.() ?? null,
     source: policy.forcedDev ? 'custom' : 'github',
   })
   let source = policy.forcedDev ? 'custom' : 'github'
@@ -122,6 +156,7 @@ export async function createUpdater(options = {}) {
   let intervalTimer = null
   let lastProgress = { percent: -1, at: 0 }
   let lastErrorFingerprint = ''
+  let activeHotManifest = null
 
   function emit() {
     try {
@@ -132,14 +167,24 @@ export async function createUpdater(options = {}) {
   }
 
   function patch(next) {
-    state = normalizeUpdateState({ ...state, ...next })
+    state = normalizeUpdateState({
+      ...state,
+      current: activeBundleVersion(),
+      bundleVersion: activeBundleVersion(),
+      shellVersion,
+      shellAbi: currentShellAbi(),
+      canHotUpdate,
+      ...next,
+    })
     emit()
     return state
   }
 
-  /** 状态迁移日志：只记形态 / 来源 / 状态 / 错误码，不记 URL 与目录。 */
+  /** 状态迁移日志：只记形态 / 来源 / 通道 / 状态 / 错误码，不记 URL 与目录。 */
   function transition(reason, extra = '') {
-    log.info(`update_state form=${state.form} source=${state.source} status=${state.status} reason=${reason}${extra}`)
+    log.info(
+      `update_state form=${state.form} source=${state.source} kind=${state.updateKind ?? 'none'} status=${state.status} reason=${reason}${extra}`,
+    )
   }
 
   /**
@@ -161,101 +206,7 @@ export async function createUpdater(options = {}) {
     return state
   }
 
-  // ── electron-updater 初始化 ────────────────────────────────────────────
-  autoUpdater.autoDownload = false
-  autoUpdater.autoInstallOnAppQuit = false
-  autoUpdater.allowPrerelease = false
-  autoUpdater.allowDowngrade = false
-  autoUpdater.channel = 'stable'
-  try {
-    autoUpdater.logger = loggerAdapter(log)
-  } catch {
-    // 某些版本 logger 是只读属性：忽略。
-  }
-  if (policy.forcedDev) {
-    try {
-      autoUpdater.forceDevUpdateConfig = true
-    } catch {
-      // ignore
-    }
-  }
-
-  /** 应用更新源：github 用 app-update.yml / 默认配置，custom 用 generic provider。 */
-  function applySource(nextSource, nextMirror) {
-    // 开发联调固定走本地 feed，不受设置里的更新源影响。
-    const normalizedSource = policy.forcedDev ? 'custom' : nextSource === 'custom' ? 'custom' : 'github'
-    const normalizedMirror = policy.forcedDev
-      ? String(policy.feedUrl ?? '').trim()
-      : normalizedSource === 'custom' ? String(nextMirror ?? '').trim() : ''
-    const changed = normalizedSource !== source || normalizedMirror !== mirrorUrl
-    source = normalizedSource
-    mirrorUrl = normalizedMirror
-    if (!changed) return
-    try {
-      if (source === 'custom') {
-        autoUpdater.setFeedURL({ provider: 'generic', url: mirrorUrl })
-      } else {
-        // 从自定义镜像切回 GitHub：清掉缓存的 generic provider，下次检查重新读 app-update.yml。
-        autoUpdater.clientPromise = null
-      }
-    } catch (error) {
-      log.warn(`设置更新源失败：${error?.message ?? error}`)
-    }
-    // 源变更后旧结果作废；下次检查重新判定。
-    patch({ source, latest: null, hasUpdate: false, status: 'idle', releaseUrl: null, releaseName: null, releaseNotes: null, checkedAt: null, error: null })
-  }
-
-  /** 读取本地服务的 update 段；返回是否允许自动检查。 */
-  async function syncSettings() {
-    let settings = null
-    try {
-      settings = await getSettings()
-    } catch (error) {
-      log.debug(`读取更新配置失败（沿用当前值）：${error?.message ?? error}`)
-    }
-    if (settings && typeof settings === 'object') {
-      autoCheck = settings.updateCheck !== false
-      applySource(settings.updateSource, settings.updateMirrorUrl)
-    }
-    return autoCheck
-  }
-
-  // ── 事件 → 状态 ───────────────────────────────────────────────────────
-  autoUpdater.on('checking-for-update', () => {
-    patch({ status: 'checking', progress: null, error: null })
-    transition('checking')
-  })
-
-  autoUpdater.on('update-available', (info) => {
-    const latest = typeof info?.version === 'string' ? info.version : state.latest
-    patch({
-      latest,
-      status: 'available',
-      checkedAt: new Date(now()).toISOString(),
-      releaseName: typeof info?.releaseName === 'string' ? info.releaseName : state.releaseName,
-      releaseNotes: info?.releaseNotes ?? state.releaseNotes,
-      releaseUrl: source === 'custom' ? (mirrorUrl || null) : releasePageOf(latest),
-      progress: null,
-      error: null,
-    })
-    transition('available', ` latest=${latest ?? ''}`)
-  })
-
-  autoUpdater.on('update-not-available', (info) => {
-    const latest = typeof info?.version === 'string' ? info.version : state.current
-    patch({
-      latest,
-      status: 'up-to-date',
-      checkedAt: new Date(now()).toISOString(),
-      releaseUrl: null,
-      releaseNotes: null,
-      progress: null,
-      error: null,
-    })
-    transition('up-to-date', ` latest=${latest ?? ''}`)
-  })
-
-  autoUpdater.on('download-progress', (progress) => {
+  function emitProgress(progress) {
     const percent = Number(progress?.percent)
     const at = now()
     const safePercent = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0
@@ -278,29 +229,209 @@ export async function createUpdater(options = {}) {
       },
       error: null,
     })
-  })
+  }
 
-  autoUpdater.on('update-downloaded', (info) => {
-    const latest = typeof info?.version === 'string' ? info.version : state.latest
+  // ── electron-updater 初始化（仅 canColdUpdate 或注入替身时） ──────────────
+  if (autoUpdater) {
+    autoUpdater.autoDownload = false
+    autoUpdater.autoInstallOnAppQuit = false
+    autoUpdater.allowPrerelease = false
+    autoUpdater.allowDowngrade = false
+    autoUpdater.channel = 'stable'
+    try {
+      autoUpdater.logger = loggerAdapter(log)
+    } catch {
+      // 某些版本 logger 是只读属性：忽略。
+    }
+    if (policy.forcedDev) {
+      try {
+        autoUpdater.forceDevUpdateConfig = true
+      } catch {
+        // ignore
+      }
+    }
+
+    autoUpdater.on('checking-for-update', () => {
+      if (state.status !== 'checking') {
+        patch({ status: 'checking', progress: null, error: null })
+        transition('checking')
+      }
+    })
+
+    autoUpdater.on('update-available', (info) => {
+      activeHotManifest = null
+      const latest = typeof info?.version === 'string' ? info.version : state.latest
+      // 若当前正运行比冷包更新的热更业务包，不应提示倒退冷包（但通常冷包版本 >= 热更版本）。
+      patch({
+        latest,
+        updateKind: 'cold',
+        status: 'available',
+        checkedAt: new Date(now()).toISOString(),
+        releaseName: typeof info?.releaseName === 'string' ? info.releaseName : state.releaseName,
+        releaseNotes: info?.releaseNotes ?? state.releaseNotes,
+        releaseUrl: source === 'custom' ? (mirrorUrl || null) : releasePageOf(latest),
+        progress: null,
+        error: null,
+      })
+      transition('available', ` latest=${latest ?? ''}`)
+    })
+
+    autoUpdater.on('update-not-available', (info) => {
+      const latest = typeof info?.version === 'string' ? info.version : activeBundleVersion()
+      patch({
+        latest,
+        updateKind: null,
+        status: 'up-to-date',
+        checkedAt: new Date(now()).toISOString(),
+        releaseUrl: null,
+        releaseNotes: null,
+        progress: null,
+        error: null,
+      })
+      transition('up-to-date', ` latest=${latest ?? ''}`)
+    })
+
+    autoUpdater.on('download-progress', emitProgress)
+
+    autoUpdater.on('update-downloaded', (info) => {
+      const latest = typeof info?.version === 'string' ? info.version : state.latest
+      patch({
+        latest,
+        updateKind: 'cold',
+        status: 'downloaded',
+        checkedAt: state.checkedAt ?? new Date(now()).toISOString(),
+        releaseName: typeof info?.releaseName === 'string' ? info.releaseName : state.releaseName,
+        releaseNotes: info?.releaseNotes ?? state.releaseNotes,
+        progress: null,
+        error: null,
+      })
+      transition('downloaded', ` latest=${latest ?? ''}`)
+    })
+
+    autoUpdater.on('error', (error) => {
+      applyError(error, 'error')
+    })
+  }
+
+  /** 应用更新源：github 用 app-update.yml / Pages 清单，custom 用 generic provider。 */
+  function applySource(nextSource, nextMirror) {
+    // 开发联调固定走本地 feed，不受设置里的更新源影响。
+    const normalizedSource = policy.forcedDev ? 'custom' : nextSource === 'custom' ? 'custom' : 'github'
+    const normalizedMirror = policy.forcedDev
+      ? String(policy.feedUrl ?? '').trim()
+      : normalizedSource === 'custom' ? String(nextMirror ?? '').trim() : ''
+    const changed = normalizedSource !== source || normalizedMirror !== mirrorUrl
+    source = normalizedSource
+    mirrorUrl = normalizedMirror
+    if (!changed) return
+    activeHotManifest = null
+    if (autoUpdater) {
+      try {
+        if (source === 'custom') {
+          autoUpdater.setFeedURL({ provider: 'generic', url: mirrorUrl })
+        } else {
+          // 从自定义镜像切回 GitHub：清掉缓存的 generic provider，下次检查重新读 app-update.yml。
+          autoUpdater.clientPromise = null
+        }
+      } catch (error) {
+        log.warn(`设置更新源失败：${error?.message ?? error}`)
+      }
+    }
+    // 源变更后旧结果作废；下次检查重新判定。
     patch({
-      latest,
-      status: 'downloaded',
-      checkedAt: state.checkedAt ?? new Date(now()).toISOString(),
-      releaseName: typeof info?.releaseName === 'string' ? info.releaseName : state.releaseName,
-      releaseNotes: info?.releaseNotes ?? state.releaseNotes,
+      source,
+      latest: null,
+      hasUpdate: false,
+      updateKind: null,
+      status: 'idle',
+      releaseUrl: null,
+      releaseName: null,
+      releaseNotes: null,
+      checkedAt: null,
+      error: null,
+    })
+  }
+
+  /** 读取本地服务的 update 段；返回是否允许自动检查。 */
+  async function syncSettings() {
+    let settings = null
+    try {
+      settings = await getSettings()
+    } catch (error) {
+      log.debug(`读取更新配置失败（沿用当前值）：${error?.message ?? error}`)
+    }
+    if (settings && typeof settings === 'object') {
+      autoCheck = settings.updateCheck !== false
+      applySource(settings.updateSource, settings.updateMirrorUrl)
+    }
+    return autoCheck
+  }
+
+  async function runColdCheck(hotOutcome = null) {
+    if (autoUpdater && canColdUpdate) {
+      await autoUpdater.checkForUpdates()
+      return state
+    }
+    if (checkColdFallback) {
+      const snap = await checkColdFallback({ source, mirrorUrl })
+      if (snap?.error) {
+        applyError(snap.error, 'cold_fallback_failed')
+        return state
+      }
+      const activeVer = activeBundleVersion()
+      const candidateLatest = snap?.latest || activeVer
+      const hasColdUpdate = Boolean(snap?.hasUpdate && isNewerVersion(candidateLatest, activeVer))
+      if (hasColdUpdate) {
+        patch({
+          latest: candidateLatest,
+          updateKind: 'cold',
+          status: 'available',
+          checkedAt: snap.checkedAt || new Date(now()).toISOString(),
+          releaseName: snap.releaseName || null,
+          releaseNotes: snap.releaseNotes ?? null,
+          releaseUrl: snap.releaseUrl || (source === 'custom' ? (mirrorUrl || null) : releasePageOf(candidateLatest)),
+          progress: null,
+          error: null,
+        })
+        transition('available', ` latest=${candidateLatest}`)
+        return state
+      }
+      patch({
+        latest: activeVer,
+        updateKind: null,
+        status: 'up-to-date',
+        checkedAt: snap?.checkedAt || new Date(now()).toISOString(),
+        releaseUrl: null,
+        releaseNotes: null,
+        progress: null,
+        error: null,
+      })
+      transition('up-to-date', ` latest=${activeVer}`)
+      return state
+    }
+
+    if (hotOutcome?.status === 'network_error' && hotOutcome.error) {
+      applyError(hotOutcome.error, 'hot_check_failed')
+      return state
+    }
+    const activeVer = activeBundleVersion()
+    patch({
+      latest: activeVer,
+      updateKind: null,
+      status: 'up-to-date',
+      checkedAt: new Date(now()).toISOString(),
+      releaseUrl: null,
+      releaseNotes: null,
       progress: null,
       error: null,
     })
-    transition('downloaded', ` latest=${latest ?? ''}`)
-  })
-
-  autoUpdater.on('error', (error) => {
-    applyError(error, 'error')
-  })
+    transition('up-to-date', ` latest=${activeVer}`)
+    return state
+  }
 
   // ── 动作 ──────────────────────────────────────────────────────────────
   async function check({ manual = false } = {}) {
-    if (disposed || !policy.canAutoUpdate) return state
+    if (disposed || !updaterEnabled) return state
     if (!manual) {
       const enabled = await syncSettings()
       if (!enabled) return state
@@ -310,7 +441,49 @@ export async function createUpdater(options = {}) {
     if (checkInFlight) return checkInFlight
     checkInFlight = Promise.resolve()
       .then(async () => {
-        await autoUpdater.checkForUpdates()
+        if (hotUpdater && canHotUpdate) {
+          patch({ status: 'checking', progress: null, error: null })
+          transition('checking')
+          let hotOutcome = null
+          try {
+            hotOutcome = await hotUpdater.check({
+              source,
+              mirrorUrl,
+              activeVersion: activeBundleVersion(),
+              allowInsecure: Boolean(policy.forcedDev),
+            })
+          } catch (hotError) {
+            // Ed25519 验签失败 / 清单格式篡改：立即报错阻断，绝不悄然放行。
+            applyError(hotError, 'hot_manifest_rejected')
+            return state
+          }
+
+          if (hotOutcome?.status === 'available' && hotOutcome.manifest) {
+            const manifest = hotOutcome.manifest
+            activeHotManifest = manifest
+            const alreadyReady = bundleManager?.isBundleReady?.(manifest.version) === true
+            patch({
+              latest: manifest.version,
+              updateKind: 'hot',
+              status: alreadyReady ? 'downloaded' : 'available',
+              checkedAt: new Date(now()).toISOString(),
+              releaseName: manifest.releaseName || manifest.bundle.tag,
+              releaseNotes: manifest.releaseNotes ?? null,
+              releaseUrl: source === 'custom' ? (mirrorUrl || null) : hotReleasePageOf(manifest.bundle.tag),
+              progress: null,
+              error: null,
+            })
+            transition(alreadyReady ? 'downloaded' : 'available', ` latest=${manifest.version}`)
+            return state
+          }
+
+          activeHotManifest = null
+          return runColdCheck(hotOutcome)
+        }
+
+        if (autoUpdater) {
+          await autoUpdater.checkForUpdates()
+        }
         return state
       })
       .catch((error) => {
@@ -325,9 +498,9 @@ export async function createUpdater(options = {}) {
   }
 
   async function download() {
-    if (disposed || !policy.canAutoUpdate) return state
+    if (disposed || !updaterEnabled) return state
     if (downloadInFlight) return downloadInFlight
-    if (state.status === 'downloading') return state
+    if (state.status === 'downloading' || state.status === 'applying') return state
     // 下载失败后允许直接从 error 重试；检查失败（没有待下载版本）仍拒绝。
     const retryAfterError =
       state.status === 'error' &&
@@ -335,9 +508,40 @@ export async function createUpdater(options = {}) {
       typeof state.latest === 'string' &&
       state.latest.length > 0
     if (state.status !== 'available' && !retryAfterError) return state
+
     lastProgress = { percent: -1, at: 0 }
+
+    const isHot = state.updateKind === 'hot' && activeHotManifest && hotUpdater && canHotUpdate
+    if (!isHot && (!autoUpdater || !canColdUpdate)) return state
+
     const task = Promise.resolve()
-      .then(() => autoUpdater.downloadUpdate())
+      .then(async () => {
+        if (isHot) {
+          patch({
+            status: 'downloading',
+            progress: { percent: 0, transferred: 0, total: activeHotManifest.bundle.size, bytesPerSecond: 0 },
+            error: null,
+          })
+          await hotUpdater.download({
+            manifest: activeHotManifest,
+            source,
+            mirrorUrl,
+            allowInsecure: Boolean(policy.forcedDev),
+            onProgress: emitProgress,
+          })
+          patch({
+            latest: activeHotManifest.version,
+            updateKind: 'hot',
+            status: 'downloaded',
+            progress: null,
+            error: null,
+          })
+          transition('downloaded', ` latest=${activeHotManifest.version}`)
+          return state
+        }
+        await autoUpdater.downloadUpdate()
+        return state
+      })
       .catch((error) => {
         applyError(error, 'download_failed')
         return state
@@ -357,11 +561,12 @@ export async function createUpdater(options = {}) {
   /**
    * 安装护栏（规格 §3.4）：先重新拉 `/api/state`，活跃会话 / 排队任务时阻止安装。
    *
-   * 通过后不在这里 quitAndInstall：调用 `onInstallReady()` 让主进程走
-   * `pendingInstall → app.quit() → shutdown() → quitAndInstall()` 的固定顺序。
+   * 通过后按 `updateKind` 分发：
+   *  - `'hot'`：调用 `onHotInstallReady(version)` 执行不退壳热重启；
+   *  - `'cold'`：调用 `onInstallReady()` 走 `pendingInstall → app.quit() → shutdown() → quitAndInstall()`。
    */
   async function install() {
-    if (disposed || !policy.canAutoUpdate) return { ok: false, reason: 'unsupported_form' }
+    if (disposed || !updaterEnabled) return { ok: false, reason: 'unsupported_form' }
     let serverState = null
     try {
       serverState = await getServerState()
@@ -371,9 +576,48 @@ export async function createUpdater(options = {}) {
     }
     const gate = canInstallNow({ state, serverState, now: now() })
     if (!gate.ok) {
-      log.info(`update_install_blocked reason=${gate.reason} status=${state.status}`)
+      log.info(`update_install_blocked reason=${gate.reason} status=${state.status} kind=${state.updateKind ?? 'none'}`)
       return gate
     }
+
+    if (state.updateKind === 'hot') {
+      if (!onHotInstallReady || !state.latest) return { ok: false, reason: 'unsupported_form' }
+      const targetVersion = state.latest
+      patch({ status: 'applying', progress: null, error: null })
+      transition('applying', ` target=${targetVersion}`)
+      try {
+        const res = await onHotInstallReady(targetVersion)
+        if (res?.ok) {
+          activeHotManifest = null
+          patch({
+            current: targetVersion,
+            bundleVersion: targetVersion,
+            latest: targetVersion,
+            hasUpdate: false,
+            updateKind: null,
+            status: 'up-to-date',
+            installOnQuit: false,
+            releaseUrl: null,
+            releaseNotes: null,
+            rollbackNotice: null,
+            error: null,
+          })
+          transition('applied', ` active=${targetVersion}`)
+          return { ok: true, reason: null }
+        }
+        if (res?.rolledBack) {
+          onHotRollback(res.rollbackNotice)
+          return { ok: false, reason: 'unknown', rolledBack: true }
+        }
+        patch({ status: 'downloaded', error: null })
+        return { ok: false, reason: res?.reason || 'unknown' }
+      } catch (error) {
+        log.error('热更新应用失败', error)
+        patch({ status: 'downloaded' })
+        return { ok: false, reason: 'unknown' }
+      }
+    }
+
     log.info('update_install_ready：交给主进程执行 shutdown → quitAndInstall')
     try {
       onInstallReady?.()
@@ -389,12 +633,13 @@ export async function createUpdater(options = {}) {
     const next = value === true
     if (next && state.status !== 'downloaded') return state
     patch({ installOnQuit: next })
-    log.info(`update_install_on_quit value=${next}`)
+    log.info(`update_install_on_quit value=${next} kind=${state.updateKind ?? 'cold'}`)
     return state
   }
 
-  /** 真正执行安装（只在 before-quit 的 shutdown 完成后调用）。 */
+  /** 真正执行冷安装（只在 before-quit 的 shutdown 完成后调用）。 */
   function quitAndInstall() {
+    if (!autoUpdater) return false
     try {
       autoUpdater.quitAndInstall(true, true)
       return true
@@ -404,13 +649,41 @@ export async function createUpdater(options = {}) {
     }
   }
 
+  /** 主进程发生热更自动回滚时刷新更新器状态并向渲染进程广播回滚提示。 */
+  function onHotRollback(rollbackNotice) {
+    activeHotManifest = null
+    patch({
+      latest: activeBundleVersion(),
+      hasUpdate: false,
+      updateKind: null,
+      status: 'up-to-date',
+      installOnQuit: false,
+      progress: null,
+      releaseUrl: null,
+      releaseNotes: null,
+      rollbackNotice: rollbackNotice ?? bundleManager?.getLastRollbackNotice?.() ?? null,
+      error: null,
+    })
+    transition('rollback', ` to=${activeBundleVersion()}`)
+  }
+
+  /** 30 秒健康期满正式提交后同步一次当前状态。 */
+  function onHotCommitted(version) {
+    patch({
+      current: version || activeBundleVersion(),
+      bundleVersion: version || activeBundleVersion(),
+      rollbackNotice: null,
+    })
+  }
+
   function start() {
-    if (disposed || !policy.canAutoUpdate) {
+    if (disposed || !updaterEnabled) {
       log.info(`更新器未启用：form=${policy.form} reason=${policy.reason ?? 'readonly'}`)
       return
     }
     log.info(
-      `更新器已启用：form=${policy.form} source=${source} autoCheck=${autoCheck}` +
+      `更新器已启用：form=${policy.form} source=${source} autoCheck=${autoCheck} ` +
+        `canCold=${canColdUpdate} canHot=${canHotUpdate}` +
         `${policy.forcedDev ? '（开发联调）' : ''}`,
     )
     firstTimer = setTimeout(() => {
@@ -452,6 +725,8 @@ export async function createUpdater(options = {}) {
     install,
     setInstallOnQuit,
     quitAndInstall,
+    onHotRollback,
+    onHotCommitted,
     setSource(nextSource, nextMirror) {
       applySource(nextSource, nextMirror)
       return state

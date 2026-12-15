@@ -97,6 +97,15 @@ export function updateStateOf(snapshot, fallback = {}) {
  *   primary: 'check' | 'download' | 'install' | 'open-release' | 'none',
  * }}
  */
+export function canApplyUpdate(state) {
+  if (!state) return false
+  return state.canAutoUpdate === true || (state.canHotUpdate === true && state.updateKind === 'hot')
+}
+
+export function installActionKey(state) {
+  return state?.updateKind === 'hot' ? 'studio.update.action.applyHotNow' : 'studio.update.action.installNow'
+}
+
 export function updateActionsOf(state, options = {}) {
   const busy = options.busy === true
   if (!state) {
@@ -109,9 +118,10 @@ export function updateActionsOf(state, options = {}) {
       primary: 'check',
     }
   }
-  const settled = state.status !== 'checking' && state.status !== 'downloading'
-  const canDownload = state.canAutoUpdate && state.status === 'available' && !busy
-  const canInstall = state.canAutoUpdate && state.status === 'downloaded' && !busy
+  const settled = state.status !== 'checking' && state.status !== 'downloading' && state.status !== 'applying'
+  const canApply = canApplyUpdate(state)
+  const canDownload = canApply && state.status === 'available' && !busy
+  const canInstall = canApply && state.status === 'downloaded' && !busy
   const canOpenRelease = Boolean(state.releaseUrl)
   let primary = 'none'
   if (canDownload) primary = 'download'
@@ -122,7 +132,7 @@ export function updateActionsOf(state, options = {}) {
     canCheck: settled && !busy,
     canDownload,
     canInstall,
-    canInstallOnQuit: state.canAutoUpdate && state.status === 'downloaded',
+    canInstallOnQuit: canApply && state.status === 'downloaded',
     canOpenRelease,
     primary,
   }

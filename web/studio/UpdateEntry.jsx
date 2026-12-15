@@ -11,6 +11,8 @@ import React from 'react'
 import { Icon } from './icons.jsx'
 import { formatText } from '../logic/format.js'
 import {
+  canApplyUpdate,
+  installActionKey,
   installGateText,
   normalizeUpdateState,
   progressPercentOf,
@@ -88,9 +90,10 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
   const status = state?.status ?? 'idle'
   const checking = status === 'checking'
   const downloading = status === 'downloading'
+  const applying = status === 'applying'
   const percent = progressPercentOf(state)
   const formKey = state ? FORM_KEYS[state.form] : null
-  const readonly = !state || !state.canAutoUpdate
+  const readonly = !state || !canApplyUpdate(state)
   const notes = React.useMemo(() => releaseNotesItemsOf(state, { maxItems: 5 }), [state])
 
   function statusLine() {
@@ -98,6 +101,7 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
     if (status === 'error') return t('studio.update.status.error')
     if (status === 'checking') return t('studio.update.status.checking')
     if (status === 'downloading') return t('studio.update.status.downloading')
+    if (status === 'applying') return t('studio.update.status.applying')
     if (status === 'downloaded') return t('studio.update.status.downloaded')
     if (state.hasUpdate) return updateAvailableText(t, state)
     if (status === 'up-to-date') {
@@ -115,8 +119,9 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
 
   function primaryLabel() {
     if (actions.primary === 'download') return t('studio.update.action.download')
-    if (actions.primary === 'install') return t('studio.update.action.installNow')
+    if (actions.primary === 'install') return t(installActionKey(state))
     if (actions.primary === 'open-release') return t('studio.update.action.openRelease')
+    if (applying) return t('studio.update.status.applying')
     return checking ? t('studio.update.status.checking') : t('studio.update.action.check')
   }
 
@@ -139,7 +144,7 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
         aria-haspopup="menu"
         aria-expanded={open}
       >
-        <Icon name="download" size={16} className={checking || downloading ? 'ofs-spin' : ''} />
+        <Icon name="download" size={16} className={checking || downloading || applying ? 'ofs-spin' : ''} />
         {state?.hasUpdate ? <span className="ofs-update-dot ofs-update-entry-dot" aria-hidden="true" /> : null}
       </button>
 
@@ -202,7 +207,17 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
               </label>
             ) : null}
 
-            {readonly && formKey ? (
+            {state?.rollbackNotice ? (
+              <p className="ofs-update-error" role="status">
+                {formatText(t('studio.update.rollbackNotice'), state.rollbackNotice)}
+              </p>
+            ) : null}
+
+            {state?.status === 'downloaded' && state.updateKind === 'hot' ? (
+              <p className="ofs-update-readonly">{t('studio.update.hotInstallHint')}</p>
+            ) : null}
+
+            {readonly && formKey && !(state?.canHotUpdate && state?.updateKind === null) ? (
               <p className="ofs-update-readonly">{t(formKey)}</p>
             ) : null}
 
@@ -237,12 +252,12 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
               className="ofs-popover-row ofs-popover-action is-primary"
               onClick={onPrimary}
               disabled={busy || actions.primary === 'none'}
-              aria-busy={busy || checking || downloading}
+              aria-busy={busy || checking || downloading || applying}
             >
               <Icon
                 name={actions.primary === 'download' ? 'download' : actions.primary === 'install' ? 'check' : 'refresh'}
                 size={14}
-                className={busy || checking ? 'ofs-spin' : ''}
+                className={busy || checking || applying ? 'ofs-spin' : ''}
               />
               {primaryLabel()}
             </button>

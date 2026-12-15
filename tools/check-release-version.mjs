@@ -83,7 +83,7 @@ async function main() {
 
   const envTag = process.env.GITHUB_REF_TYPE === 'tag' ? (process.env.GITHUB_REF_NAME ?? '') : ''
   const rawTag = options.tag || envTag
-  const tagVersion = rawTag ? rawTag.trim().replace(/^[vV](?=[0-9])/, '') : ''
+  const tagVersion = rawTag ? rawTag.trim().replace(/^(?:hot-)?[vV](?=[0-9])/, '') : ''
 
   const errors = []
   if (!normalizeVersion(packageVersion)) {
