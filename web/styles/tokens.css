@@ -250,3 +250,313 @@
   --ofs-shadow-accent: 0 8px 20px -10px rgb(0 0 0 / 60%);
   --ofs-focus-ring: 0 0 0 2px var(--ofs-card-solid), 0 0 0 4px rgb(255 255 255 / 40%);
 }
+
+/* ============================================================================
+ * 皮肤预设（data-skin）：与 data-theme 明暗基底正交。
+ * 1. warm-paper：书斋暖纸（暖象牙纸面 + 暖炭黑墨色）
+ * 2. safelight：暗房安全灯（暗红点缀 + 低眩光炭灰）
+ * 3. archive：工业档案（冷陶瓷灰 / 深靛蓝 + 锐利几何小圆角）
+ * ============================================================================ */
+
+:root[data-skin="warm-paper"] .ofs-root {
+  --ofs-ground-1: #ede8dc;
+  --ofs-ground-2: #f4f1ea;
+  --ofs-ground-3: #e7e1d4;
+  --ofs-ground-base: #f6f4ef;
+
+  --ofs-window: rgb(255 253 249 / 88%);
+  --ofs-window-border: rgb(38 35 32 / 9%);
+  --ofs-card: #fffdf9;
+  --ofs-card-solid: #fffdf9;
+  --ofs-card-border: rgb(38 35 32 / 10%);
+  --ofs-hairline: rgb(38 35 32 / 8%);
+  --ofs-sunken: #efeae0;
+  --ofs-sunken-border: rgb(38 35 32 / 9%);
+
+  --ofs-ink: #262320;
+  --ofs-ink-2: #59534b;
+  --ofs-ink-3: #756e65;
+  --ofs-ink-4: #aea69b;
+
+  --ofs-accent: #2c2623;
+  --ofs-accent-2: #524943;
+  --ofs-accent-ink: #fffdf9;
+  --ofs-accent-soft: #ebe5d9;
+  --ofs-accent-soft-border: #dcd3c4;
+  --ofs-accent-grad: linear-gradient(180deg, #3e3732 0%, #262320 100%);
+
+  --ofs-mat: #ede8dd;
+  --ofs-mat-lit: rgb(255 253 249 / 92%);
+  --ofs-print-paper: #fffdf9;
+  --ofs-print-edge: rgb(38 35 32 / 11%);
+  --ofs-focus-ring: 0 0 0 2px var(--ofs-card-solid), 0 0 0 4px rgb(44 38 35 / 42%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-skin="warm-paper"]:not([data-theme="light"]) .ofs-root:not([data-theme="light"]) {
+    --ofs-ground-1: #231f1b;
+    --ofs-ground-2: #191613;
+    --ofs-ground-3: #28231e;
+    --ofs-ground-base: #141210;
+
+    --ofs-window: rgb(29 26 23 / 90%);
+    --ofs-window-border: rgb(245 238 228 / 9%);
+    --ofs-card: #1d1a17;
+    --ofs-card-solid: #211e1a;
+    --ofs-card-border: rgb(245 238 228 / 10%);
+    --ofs-hairline: rgb(245 238 228 / 8%);
+    --ofs-sunken: rgb(245 238 228 / 5%);
+    --ofs-sunken-border: rgb(245 238 228 / 9%);
+
+    --ofs-ink: #f3ede4;
+    --ofs-ink-2: #b5aba0;
+    --ofs-ink-3: #958b80;
+    --ofs-ink-4: #635c54;
+
+    --ofs-accent: #f0e6d8;
+    --ofs-accent-2: #cfc2b1;
+    --ofs-accent-ink: #1a1714;
+    --ofs-accent-soft: rgb(243 237 228 / 8%);
+    --ofs-accent-soft-border: rgb(243 237 228 / 15%);
+    --ofs-accent-grad: linear-gradient(180deg, #f7f0e6 0%, #dcd0bf 100%);
+
+    --ofs-mat: #24201c;
+    --ofs-mat-lit: rgb(243 237 228 / 7%);
+    --ofs-print-paper: #2f2a25;
+    --ofs-print-edge: rgb(243 237 228 / 14%);
+    --ofs-focus-ring: 0 0 0 2px var(--ofs-card-solid), 0 0 0 4px rgb(240 230 216 / 40%);
+  }
+}
+
+:root[data-theme="dark"][data-skin="warm-paper"] .ofs-root,
+:root[data-skin="warm-paper"] .ofs-root[data-theme="dark"] {
+  --ofs-ground-1: #231f1b;
+  --ofs-ground-2: #191613;
+  --ofs-ground-3: #28231e;
+  --ofs-ground-base: #141210;
+
+  --ofs-window: rgb(29 26 23 / 90%);
+  --ofs-window-border: rgb(245 238 228 / 9%);
+  --ofs-card: #1d1a17;
+  --ofs-card-solid: #211e1a;
+  --ofs-card-border: rgb(245 238 228 / 10%);
+  --ofs-hairline: rgb(245 238 228 / 8%);
+  --ofs-sunken: rgb(245 238 228 / 5%);
+  --ofs-sunken-border: rgb(245 238 228 / 9%);
+
+  --ofs-ink: #f3ede4;
+  --ofs-ink-2: #b5aba0;
+  --ofs-ink-3: #958b80;
+  --ofs-ink-4: #635c54;
+
+  --ofs-accent: #f0e6d8;
+  --ofs-accent-2: #cfc2b1;
+  --ofs-accent-ink: #1a1714;
+  --ofs-accent-soft: rgb(243 237 228 / 8%);
+  --ofs-accent-soft-border: rgb(243 237 228 / 15%);
+  --ofs-accent-grad: linear-gradient(180deg, #f7f0e6 0%, #dcd0bf 100%);
+
+  --ofs-mat: #24201c;
+  --ofs-mat-lit: rgb(243 237 228 / 7%);
+  --ofs-print-paper: #2f2a25;
+  --ofs-print-edge: rgb(243 237 228 / 14%);
+  --ofs-focus-ring: 0 0 0 2px var(--ofs-card-solid), 0 0 0 4px rgb(240 230 216 / 40%);
+}
+
+:root[data-skin="safelight"] .ofs-root {
+  --ofs-ground-1: #ebe7e6;
+  --ofs-ground-2: #f2efef;
+  --ofs-ground-3: #e6e0df;
+  --ofs-ground-base: #f5f3f2;
+
+  --ofs-accent: #b8422b;
+  --ofs-accent-2: #8f3220;
+  --ofs-accent-ink: #fffaf8;
+  --ofs-accent-soft: #f8eae6;
+  --ofs-accent-soft-border: #eccbc2;
+  --ofs-accent-grad: linear-gradient(180deg, #c94c33 0%, #a53822 100%);
+  --ofs-shadow-accent: 0 8px 18px -10px rgb(184 66 43 / 42%);
+  --ofs-focus-ring: 0 0 0 2px var(--ofs-card-solid), 0 0 0 4px rgb(184 66 43 / 40%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-skin="safelight"]:not([data-theme="light"]) .ofs-root:not([data-theme="light"]) {
+    --ofs-ground-1: #241919;
+    --ofs-ground-2: #171313;
+    --ofs-ground-3: #261b1b;
+    --ofs-ground-base: #120f0f;
+
+    --ofs-window: rgb(26 22 22 / 90%);
+    --ofs-window-border: rgb(255 235 230 / 9%);
+    --ofs-card: #191616;
+    --ofs-card-solid: #1e1a1a;
+    --ofs-card-border: rgb(255 235 230 / 9%);
+    --ofs-hairline: rgb(255 235 230 / 8%);
+    --ofs-sunken: rgb(255 235 230 / 5%);
+    --ofs-sunken-border: rgb(255 235 230 / 9%);
+
+    --ofs-ink: #f1eae8;
+    --ofs-ink-2: #ab9e9b;
+    --ofs-ink-3: #8c807d;
+    --ofs-ink-4: #5e5553;
+
+    --ofs-accent: #e2644a;
+    --ofs-accent-2: #c9523a;
+    --ofs-accent-ink: #171211;
+    --ofs-accent-soft: rgb(226 100 74 / 14%);
+    --ofs-accent-soft-border: rgb(226 100 74 / 26%);
+    --ofs-accent-grad: linear-gradient(180deg, #ea7158 0%, #d4553c 100%);
+
+    --ofs-mat: #1f1a1a;
+    --ofs-print-paper: #2c2525;
+    --ofs-shadow-accent: 0 8px 20px -10px rgb(226 100 74 / 36%);
+    --ofs-focus-ring: 0 0 0 2px var(--ofs-card-solid), 0 0 0 4px rgb(226 100 74 / 45%);
+  }
+}
+
+:root[data-theme="dark"][data-skin="safelight"] .ofs-root,
+:root[data-skin="safelight"] .ofs-root[data-theme="dark"] {
+  --ofs-ground-1: #241919;
+  --ofs-ground-2: #171313;
+  --ofs-ground-3: #261b1b;
+  --ofs-ground-base: #120f0f;
+
+  --ofs-window: rgb(26 22 22 / 90%);
+  --ofs-window-border: rgb(255 235 230 / 9%);
+  --ofs-card: #191616;
+  --ofs-card-solid: #1e1a1a;
+  --ofs-card-border: rgb(255 235 230 / 9%);
+  --ofs-hairline: rgb(255 235 230 / 8%);
+  --ofs-sunken: rgb(255 235 230 / 5%);
+  --ofs-sunken-border: rgb(255 235 230 / 9%);
+
+  --ofs-ink: #f1eae8;
+  --ofs-ink-2: #ab9e9b;
+  --ofs-ink-3: #8c807d;
+  --ofs-ink-4: #5e5553;
+
+  --ofs-accent: #e2644a;
+  --ofs-accent-2: #c9523a;
+  --ofs-accent-ink: #171211;
+  --ofs-accent-soft: rgb(226 100 74 / 14%);
+  --ofs-accent-soft-border: rgb(226 100 74 / 26%);
+  --ofs-accent-grad: linear-gradient(180deg, #ea7158 0%, #d4553c 100%);
+
+  --ofs-mat: #1f1a1a;
+  --ofs-print-paper: #2c2525;
+  --ofs-shadow-accent: 0 8px 20px -10px rgb(226 100 74 / 36%);
+  --ofs-focus-ring: 0 0 0 2px var(--ofs-card-solid), 0 0 0 4px rgb(226 100 74 / 45%);
+}
+
+:root[data-skin="archive"] .ofs-root {
+  --ofs-ground-1: #e1e5ec;
+  --ofs-ground-2: #ebedf2;
+  --ofs-ground-3: #dce1ea;
+  --ofs-ground-base: #eef0f3;
+
+  --ofs-window: rgb(249 250 252 / 90%);
+  --ofs-window-border: rgb(22 30 48 / 11%);
+  --ofs-card: #f9fafc;
+  --ofs-card-solid: #ffffff;
+  --ofs-card-border: rgb(22 30 48 / 12%);
+  --ofs-hairline: rgb(22 30 48 / 9%);
+  --ofs-sunken: #e7eaf0;
+  --ofs-sunken-border: rgb(22 30 48 / 10%);
+
+  --ofs-ink: #141923;
+  --ofs-ink-2: #465064;
+  --ofs-ink-3: #636f85;
+  --ofs-ink-4: #9aa4b8;
+
+  --ofs-accent: #1d3557;
+  --ofs-accent-2: #334e75;
+  --ofs-accent-ink: #ffffff;
+  --ofs-accent-soft: #e3e9f2;
+  --ofs-accent-soft-border: #c5d1e3;
+  --ofs-accent-grad: linear-gradient(180deg, #27436b 0%, #1d3557 100%);
+
+  --ofs-mat: #e5e8ef;
+  --ofs-mat-lit: rgb(255 255 255 / 92%);
+  --ofs-print-paper: #ffffff;
+  --ofs-print-edge: rgb(22 30 48 / 14%);
+
+  --ofs-r-xl: 8px;
+  --ofs-r-lg: 4px;
+  --ofs-r-md: 3px;
+  --ofs-r-sm: 2px;
+  --ofs-r-inner-lg: 2px;
+  --ofs-r-inner-md: 2px;
+  --ofs-r-inner-sm: 2px;
+  --ofs-focus-ring: 0 0 0 2px var(--ofs-card-solid), 0 0 0 4px rgb(29 53 87 / 42%);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-skin="archive"]:not([data-theme="light"]) .ofs-root:not([data-theme="light"]) {
+    --ofs-ground-1: #181d27;
+    --ofs-ground-2: #12151d;
+    --ofs-ground-3: #1b222e;
+    --ofs-ground-base: #0e1015;
+
+    --ofs-window: rgb(20 24 33 / 92%);
+    --ofs-window-border: rgb(220 230 248 / 10%);
+    --ofs-card: #151922;
+    --ofs-card-solid: #191e29;
+    --ofs-card-border: rgb(220 230 248 / 11%);
+    --ofs-hairline: rgb(220 230 248 / 9%);
+    --ofs-sunken: rgb(220 230 248 / 5%);
+    --ofs-sunken-border: rgb(220 230 248 / 10%);
+
+    --ofs-ink: #e8edf5;
+    --ofs-ink-2: #9ba5b8;
+    --ofs-ink-3: #7d879b;
+    --ofs-ink-4: #4f5769;
+
+    --ofs-accent: #8fb3e8;
+    --ofs-accent-2: #6d96d1;
+    --ofs-accent-ink: #0f141d;
+    --ofs-accent-soft: rgb(143 179 232 / 12%);
+    --ofs-accent-soft-border: rgb(143 179 232 / 24%);
+    --ofs-accent-grad: linear-gradient(180deg, #9ec0f0 0%, #7da4de 100%);
+
+    --ofs-mat: #191e28;
+    --ofs-mat-lit: rgb(220 230 248 / 7%);
+    --ofs-print-paper: #232a38;
+    --ofs-print-edge: rgb(220 230 248 / 16%);
+    --ofs-focus-ring: 0 0 0 2px var(--ofs-card-solid), 0 0 0 4px rgb(143 179 232 / 45%);
+  }
+}
+
+:root[data-theme="dark"][data-skin="archive"] .ofs-root,
+:root[data-skin="archive"] .ofs-root[data-theme="dark"] {
+  --ofs-ground-1: #181d27;
+  --ofs-ground-2: #12151d;
+  --ofs-ground-3: #1b222e;
+  --ofs-ground-base: #0e1015;
+
+  --ofs-window: rgb(20 24 33 / 92%);
+  --ofs-window-border: rgb(220 230 248 / 10%);
+  --ofs-card: #151922;
+  --ofs-card-solid: #191e29;
+  --ofs-card-border: rgb(220 230 248 / 11%);
+  --ofs-hairline: rgb(220 230 248 / 9%);
+  --ofs-sunken: rgb(220 230 248 / 5%);
+  --ofs-sunken-border: rgb(220 230 248 / 10%);
+
+  --ofs-ink: #e8edf5;
+  --ofs-ink-2: #9ba5b8;
+  --ofs-ink-3: #7d879b;
+  --ofs-ink-4: #4f5769;
+
+  --ofs-accent: #8fb3e8;
+  --ofs-accent-2: #6d96d1;
+  --ofs-accent-ink: #0f141d;
+  --ofs-accent-soft: rgb(143 179 232 / 12%);
+  --ofs-accent-soft-border: rgb(143 179 232 / 24%);
+  --ofs-accent-grad: linear-gradient(180deg, #9ec0f0 0%, #7da4de 100%);
+
+  --ofs-mat: #191e28;
+  --ofs-mat-lit: rgb(220 230 248 / 7%);
+  --ofs-print-paper: #232a38;
+  --ofs-print-edge: rgb(220 230 248 / 16%);
+  --ofs-focus-ring: 0 0 0 2px var(--ofs-card-solid), 0 0 0 4px rgb(143 179 232 / 45%);
+}

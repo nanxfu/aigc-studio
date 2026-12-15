@@ -40,7 +40,7 @@ import { Workshop } from './workshop/Workshop.jsx'
 
 export interface StudioProps {
   t?: (key: string, vars?: Record<string, unknown>) => string
-  onAppearanceChange?: (next: { lang?: string; theme?: string }) => void
+  onAppearanceChange?: (next: { lang?: string; theme?: string; skin?: string }) => void
   defaultOnboardingOpen?: boolean
   defaultOnboardingStep?: number
   defaultOnboardingFeature?: string

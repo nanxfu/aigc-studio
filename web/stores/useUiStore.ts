@@ -4,6 +4,7 @@ export type StudioDrawer = 'settings' | 'logs' | 'queue' | 'gallery' | 'onboardi
 export type StudioView = 'studio' | 'gallery' | 'workshop'
 export type RailPanelMode = 'form' | 'chat' | 'mesh3d'
 export type ThemePreference = 'light' | 'dark' | 'system'
+export type SkinPreference = 'studio' | 'warm-paper' | 'safelight' | 'archive'
 export type ToastTone = 'neutral' | 'success' | 'error'
 
 export interface UiToastAction {
@@ -67,6 +68,7 @@ export interface UiStoreState {
   advancedOpen: boolean
   negativeOpen: boolean
   theme: ThemePreference
+  skin: SkinPreference
   lang: string
   zoomOpen: boolean
   compareOpen: boolean
@@ -91,6 +93,7 @@ export interface UiStoreState {
   toggleAdvancedOpen: () => void
   setNegativeOpen: (open: boolean) => void
   setTheme: (theme: ThemePreference) => void
+  setSkin: (skin: SkinPreference) => void
   setLang: (lang: string) => void
   setZoomOpen: (open: boolean) => void
   setCompareOpen: (open: boolean) => void
@@ -121,6 +124,7 @@ export const INITIAL_UI_STATE = {
   advancedOpen: false,
   negativeOpen: false,
   theme: 'system' as ThemePreference,
+  skin: 'studio' as SkinPreference,
   lang: 'zh',
   zoomOpen: false,
   compareOpen: false,
@@ -153,6 +157,7 @@ export const useUiStore = create<UiStoreState>((set) => ({
   toggleAdvancedOpen: () => set((state) => ({ advancedOpen: !state.advancedOpen })),
   setNegativeOpen: (negativeOpen) => set({ negativeOpen }),
   setTheme: (theme) => set({ theme }),
+  setSkin: (skin) => set({ skin }),
   setLang: (lang) => set({ lang }),
   setZoomOpen: (zoomOpen) => set({ zoomOpen }),
   setCompareOpen: (compareOpen) => set({ compareOpen }),

@@ -12,6 +12,7 @@ import React from 'react'
 
 import {
   APP_LANGUAGES,
+  APP_SKINS,
   APP_THEMES,
   LLM_PROVIDER_GROUPS,
   effectiveBaseUrlOf,
@@ -627,6 +628,34 @@ export function SettingsUiSection({
                 <span className="ofs-theme-preview-canvas" />
               </span>
               <span>{t(`settings.ui.theme.${id}`)}</span>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div className="ofs-settings-row">
+        <span className="ofs-settings-label">{t('settings.ui.skin.label')}</span>
+        <div
+          className="ofs-settings-options ofs-theme-options"
+          role="radiogroup"
+          aria-label={t('settings.ui.skin.label')}
+        >
+          {APP_SKINS.map((id) => (
+            <label key={id} className={`ofs-settings-option${form.skin === id ? ' is-on' : ''}`}>
+              <input
+                type="radio"
+                name="ofs-app-skin"
+                value={id}
+                checked={form.skin === id}
+                disabled={saving}
+                onChange={() => onChange({ skin: id })}
+              />
+              <span className={`ofs-theme-preview is-skin-${id}`} aria-hidden="true">
+                <span className="ofs-theme-preview-nav" />
+                <span className="ofs-theme-preview-panel" />
+                <span className="ofs-theme-preview-canvas" />
+              </span>
+              <span>{t(`settings.ui.skin.${id}`)}</span>
             </label>
           ))}
         </div>

@@ -19,6 +19,7 @@ export const MAX_RECENT_WORKSPACES = 12
 
 export const UI_LANGS = Object.freeze(['zh', 'en'])
 export const UI_THEMES = Object.freeze(['light', 'dark', 'system'])
+export const UI_SKINS = Object.freeze(['studio', 'warm-paper', 'safelight', 'archive'])
 
 /** 可持久化到 app-config.compute 的 createApp config 覆盖项（白名单）。 */
 export const COMPUTE_KEYS = Object.freeze([
@@ -81,7 +82,7 @@ export function defaultState(defaultLang = 'zh') {
   return {
     schema: APP_CONFIG_SCHEMA,
     workspace: { current: null, recent: [] },
-    ui: { lang, theme: 'system' },
+    ui: { lang, theme: 'system', skin: 'studio' },
     onboarding: { version: 1, status: 'pending' },
     llm: { provider: 'openai', baseUrl: '', model: '', reasoningEffort: '' },
     compute: {},
@@ -151,6 +152,7 @@ export function normalizeUiState(raw, defaultLang = 'zh') {
   return {
     lang: UI_LANGS.includes(value.lang) ? value.lang : fallbackLang,
     theme: UI_THEMES.includes(value.theme) ? value.theme : 'system',
+    skin: UI_SKINS.includes(value.skin) ? value.skin : 'studio',
   }
 }
 

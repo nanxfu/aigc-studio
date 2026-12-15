@@ -27,8 +27,10 @@ import { SALAD, VAST } from '../../shared/contract.js'
 
 /** 界面语言（应用设置只支持这两档）。 */
 export const APP_LANGUAGES = ['zh', 'en']
-/** 界面主题。 */
+/** 界面主题（明暗模式）。 */
 export const APP_THEMES = ['light', 'dark', 'system']
+/** 界面视觉皮肤预设。 */
+export const APP_SKINS = ['studio', 'warm-paper', 'safelight', 'archive']
 /**
  * 创作助手模型 Provider：唯一来源是 `shared/llm-providers.js`。
  * 这里保留 id 数组的导出形态，避免调用方为「是不是合法 provider」各写一份判断。
@@ -97,6 +99,7 @@ export function normalizeAppSettingsView(view) {
     ui: {
       lang: APP_LANGUAGES.includes(ui.lang) ? ui.lang : 'zh',
       theme: APP_THEMES.includes(ui.theme) ? ui.theme : 'system',
+      skin: APP_SKINS.includes(ui.skin) ? ui.skin : 'studio',
     },
     llm: {
       provider: LLM_PROVIDERS.includes(llm.provider) ? llm.provider : 'openai',
@@ -222,6 +225,7 @@ export function uiFormOf(view) {
   return {
     lang: APP_LANGUAGES.includes(ui.lang) ? ui.lang : 'zh',
     theme: APP_THEMES.includes(ui.theme) ? ui.theme : 'system',
+    skin: APP_SKINS.includes(ui.skin) ? ui.skin : 'studio',
     telemetryEnabled: telemetry.enabled !== false,
     telemetryActive: telemetry.active !== false,
   }
@@ -274,6 +278,7 @@ export function buildUiPatch(ui) {
   const uiPatch = {}
   if (APP_LANGUAGES.includes(source.lang)) uiPatch.lang = source.lang
   if (APP_THEMES.includes(source.theme)) uiPatch.theme = source.theme
+  if (APP_SKINS.includes(source.skin)) uiPatch.skin = source.skin
   const patch = {}
   if (Object.keys(uiPatch).length > 0) patch.ui = uiPatch
   if (typeof source.telemetryEnabled === 'boolean') {

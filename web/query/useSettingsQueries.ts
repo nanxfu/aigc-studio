@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, unwrapApi } from '../api.ts'
 import { fetchAppSettings, fetchSettings, saveAppSettings, saveSettings } from '../api/resources.ts'
 import { controlSemanticTags, fetchTagStatus } from '../api/core.ts'
-import { normalizeAppSettingsView } from '../logic/appSettings.js'
+import { appSettingsViewOf } from '../logic/appSettings.js'
 import { settingsViewOf } from '../logic/settings.js'
 import { assertBusinessSuccess, assertOk, businessFailureOf } from './errors.ts'
 import { studioQueryKeys } from './keys.ts'
@@ -41,7 +41,15 @@ export function useAppSettingsQuery({ enabled = true }: { enabled?: boolean } = 
     queryKey: studioQueryKeys.appSettings(),
     enabled,
     queryFn: async () => {
-      const view = normalizeAppSettingsView(unwrapApi(await fetchAppSettings()))
+      const result = await fetchAppSettings()
+      const view = appSettingsViewOf(result)
+      if (!view) {
+        throw new ApiError(
+          result.status ?? 0,
+          result.ok ? 'invalid_response' : result.code,
+          result.ok ? 'Invalid app settings response' : result.message,
+        )
+      }
       return view as AppSettingsView
     },
     staleTime: Number.POSITIVE_INFINITY,
@@ -80,7 +88,7 @@ export function useSaveAppSettingsMutation() {
     scope: { id: 'studio:app-settings' },
     mutationFn: async (payload) => {
       const result = await saveAppSettings(payload)
-      const view = result.ok ? normalizeAppSettingsView(result.data) : null
+      const view = appSettingsViewOf(result)
       if (!view) {
         throw new ApiError(
           result.status ?? 0,

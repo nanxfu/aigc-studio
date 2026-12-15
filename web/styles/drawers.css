@@ -3017,6 +3017,35 @@
   --theme-canvas: #242428;
 }
 
+.ofs-theme-preview.is-skin-studio {
+  --theme-ground: #f1f1f2;
+  --theme-panel: #ffffff;
+  --theme-edge: #dedee3;
+  --theme-canvas: #e7e8ea;
+}
+
+.ofs-theme-preview.is-skin-warm-paper {
+  --theme-ground: #ede8dc;
+  --theme-panel: #fffdf9;
+  --theme-edge: #dcd3c4;
+  --theme-canvas: #f6f4ef;
+}
+
+.ofs-theme-preview.is-skin-safelight {
+  --theme-ground: #191616;
+  --theme-panel: #241919;
+  --theme-edge: #e2644a;
+  --theme-canvas: #120f0f;
+}
+
+.ofs-theme-preview.is-skin-archive {
+  --theme-ground: #e1e5ec;
+  --theme-panel: #f9fafc;
+  --theme-edge: #1d3557;
+  --theme-canvas: #eef0f3;
+  border-radius: 2px;
+}
+
 .ofs-theme-preview-nav {
   position: absolute;
   inset: 0 0 auto;

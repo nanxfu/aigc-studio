@@ -11,6 +11,7 @@ import { isPlainObject } from '../utils/object.js'
 import {
   DEFAULT_EXPERIMENTAL,
   UI_LANGS,
+  UI_SKINS,
   UI_THEMES,
   hasOwn,
   normalizeUiState,
@@ -53,8 +54,11 @@ export function applyPreferencesPatch(state, apiKey, patch) {
     if (hasOwn(patch.ui, 'theme') && !UI_THEMES.includes(patch.ui.theme)) {
       return { ok: false, code: 'invalid_request', message: `theme 必须是 ${UI_THEMES.join(' / ')} 之一` }
     }
+    if (hasOwn(patch.ui, 'skin') && !UI_SKINS.includes(patch.ui.skin)) {
+      return { ok: false, code: 'invalid_request', message: `skin 必须是 ${UI_SKINS.join(' / ')} 之一` }
+    }
     const ui = normalizeUiState({ ...next.ui, ...patch.ui })
-    if (ui.lang !== next.ui.lang || ui.theme !== next.ui.theme) {
+    if (ui.lang !== next.ui.lang || ui.theme !== next.ui.theme || ui.skin !== next.ui.skin) {
       next.ui = ui
       configDirty = true
     }

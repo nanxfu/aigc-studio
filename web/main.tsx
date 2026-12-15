@@ -36,14 +36,16 @@ import { request, routePath } from './api.ts'
 import { fallbackTranslate, getLanguage, normalizeLanguage, setLanguage } from './i18n.js'
 import { studioQueryClient } from './query/client.ts'
 import { bootstrap, desktop } from './runtime.ts'
-import { type ThemePreference, useUiStore } from './stores/useUiStore.ts'
+import { type SkinPreference, type ThemePreference, useUiStore } from './stores/useUiStore.ts'
 import { ErrorBoundary } from './components/ErrorBoundary.tsx'
 import { Studio } from './studio/Studio.tsx'
 
 export const THEME_STORAGE_KEY = 'aigc-studio:theme'
+export const SKIN_STORAGE_KEY = 'aigc-studio:skin'
 export const LANGUAGE_STORAGE_KEY = 'aigc-studio:lang'
 
 const THEMES: readonly ThemePreference[] = ['light', 'dark', 'system']
+const SKINS: readonly SkinPreference[] = ['studio', 'warm-paper', 'safelight', 'archive']
 
 const BENIGN_RESIZE_OBSERVER_RE =
   /^ResizeObserver loop (?:completed with undelivered notifications\.|limit exceeded)$/
@@ -77,6 +79,11 @@ export function normalizeTheme(theme: unknown): ThemePreference {
   return (THEMES as readonly string[]).includes(value) ? (value as ThemePreference) : 'system'
 }
 
+export function normalizeSkin(skin: unknown): SkinPreference {
+  const value = typeof skin === 'string' ? skin.trim().toLowerCase() : ''
+  return (SKINS as readonly string[]).includes(value) ? (value as SkinPreference) : 'studio'
+}
+
 function readStorage(key: string): string {
   try {
     return window.localStorage.getItem(key) || ''
@@ -103,6 +110,16 @@ export function applyTheme(theme: unknown): ThemePreference {
   return next
 }
 
+export function applySkin(skin: unknown): SkinPreference {
+  const next = normalizeSkin(skin)
+  if (typeof document !== 'undefined' && document.documentElement) {
+    document.documentElement.setAttribute('data-skin', next)
+  }
+  writeStorage(SKIN_STORAGE_KEY, next)
+  useUiStore.getState().setSkin(next)
+  return next
+}
+
 function detectBrowserLanguage(): string {
   if (typeof navigator === 'undefined') return 'zh'
   const raw =
@@ -126,7 +143,7 @@ export function applyLanguage(lang: unknown): string {
 }
 
 interface InitialAppSettings {
-  ui?: { lang?: string; theme?: string }
+  ui?: { lang?: string; theme?: string; skin?: string }
   onboarding?: { status?: string }
   [key: string]: unknown
 }
@@ -149,10 +166,11 @@ function App({ initialSettings }: { initialSettings: InitialAppSettings | null }
   const [lang, setLang] = React.useState<string>(getLanguage())
   const t = React.useMemo(() => fallbackTranslate(lang), [lang])
 
-  const onAppearanceChange = React.useCallback((next?: { lang?: string; theme?: string }) => {
+  const onAppearanceChange = React.useCallback((next?: { lang?: string; theme?: string; skin?: string }) => {
     if (!next || typeof next !== 'object') return
     if (next.lang) setLang(applyLanguage(next.lang))
     if (next.theme) applyTheme(next.theme)
+    if (next.skin) applySkin(next.skin)
   }, [])
 
   return (
@@ -208,11 +226,13 @@ async function boot(): Promise<void> {
     bootUi.lang || runtime.lang || readStorage(LANGUAGE_STORAGE_KEY) || detectBrowserLanguage(),
   )
   applyTheme(bootUi.theme || runtime.theme || readStorage(THEME_STORAGE_KEY) || 'system')
+  applySkin(bootUi.skin || runtime.skin || readStorage(SKIN_STORAGE_KEY) || 'studio')
 
   const settings = await loadAppSettings()
   const ui = settings && settings.ui && typeof settings.ui === 'object' ? settings.ui : {}
   applyLanguage(normalizeLanguage(ui.lang) || bootUi.lang || getLanguage())
   applyTheme(ui.theme || bootUi.theme || normalizeTheme(readStorage(THEME_STORAGE_KEY)))
+  applySkin(ui.skin || bootUi.skin || normalizeSkin(readStorage(SKIN_STORAGE_KEY)))
 
   const rootEl = document.getElementById('root')
   if (!rootEl) throw new Error('缺少 #root 容器，无法挂载工作台')

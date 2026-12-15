@@ -724,7 +724,7 @@ export function SettingsDrawer(props) {
     setSavedTabs((previous) => ({ ...previous, appearance: true }))
     if (ui && typeof ui.showToast === 'function') ui.showToast(t('settings.ui.saved'))
     if (typeof onAppearanceChange === 'function') {
-      onAppearanceChange({ lang: nextView.ui.lang, theme: nextView.ui.theme })
+      onAppearanceChange({ lang: nextView.ui.lang, theme: nextView.ui.theme, skin: nextView.ui.skin })
     } else {
       setLanguage(nextView.ui.lang)
     }
