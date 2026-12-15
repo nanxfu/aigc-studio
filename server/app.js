@@ -78,6 +78,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   // 白盒单步因果差分（Δε）：与语义引擎共用同一条让路判定，按图片来源路由至
   // Diffusers Worker（/attribution_delta）或本机 sd-server（/sdcpp/v1/dgl/script）。
   const causalScorer = createCausalScorer({
+    ctx,
     remoteSession,
     getE2ee: () => queue.e2ee,
     shouldYield: semanticEngineOptions.shouldYield,

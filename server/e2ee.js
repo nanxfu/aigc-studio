@@ -22,6 +22,8 @@ import {
   timingSafeEqual,
 } from 'node:crypto'
 
+import { httpText } from './net.js'
+
 export const E2EE_PROTOCOL = 'v1'
 export const HEADER_PROTOCOL = 'x-aigc-e2ee'
 export const HEADER_KID = 'x-aigc-e2ee-kid'
@@ -153,9 +155,9 @@ export class E2eeSession {
     this.createdAt = Date.now()
   }
 
-  static async handshake({ endpoint, token, fetchImpl = globalThis.fetch, timeoutMs = 10000, headers = {} }) {
+  static async handshake({ endpoint, token, ctx = null, fetchImpl = globalThis.fetch, timeoutMs = 10000, headers = {} }) {
     if (typeof fetchImpl !== 'function') throw new E2eeError('e2ee_unavailable', '当前运行环境没有 fetch', 0)
-    const health = await getJson(`${endpoint}/health`, { token, fetchImpl, timeoutMs, headers })
+    const health = await getJson(endpointUrl(endpoint, '/health'), { token, ctx, fetchImpl, timeoutMs, headers })
     const advert = health?.e2ee
     if (!advert || advert.version !== E2EE_PROTOCOL) return null
     const workerPublicRaw = unb64(advert.pub, 'worker.pub', 32)
@@ -166,8 +168,9 @@ export class E2eeSession {
     }
     const { publicRaw, privateKey } = generateKeyPair()
     const hostSig = signHostPublicKey(token, publicRaw)
-    const reply = await postJson(`${endpoint}/e2ee/handshake`, {
+    const reply = await postJson(endpointUrl(endpoint, '/e2ee/handshake'), {
       token,
+      ctx,
       fetchImpl,
       timeoutMs,
       headers,
@@ -272,29 +275,65 @@ export class E2eeSession {
   }
 }
 
-async function getJson(url, { token, fetchImpl, timeoutMs, headers = {} }) {
-  const response = await fetchImpl(url, {
-    method: 'GET',
-    headers: { ...headers, authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(timeoutMs),
-  })
-  if (!response.ok) throw new E2eeError('e2ee_health_failed', `health ${response.status}`, response.status)
-  return response.json()
+function endpointUrl(endpoint, pathname) {
+  const url = new URL(String(endpoint))
+  const prefix = url.pathname.replace(/\/+$/, '')
+  const suffix = pathname.startsWith('/') ? pathname : `/${pathname}`
+  url.pathname = `${prefix}${suffix}`
+  url.search = ''
+  url.hash = ''
+  return url
 }
 
-async function postJson(url, { token, fetchImpl, timeoutMs, headers = {}, body }) {
+async function requestJson(url, { method = 'GET', token, ctx = null, fetchImpl = globalThis.fetch, timeoutMs, headers = {}, body = null }) {
+  const reqHeaders = { ...headers, authorization: `Bearer ${token}`, accept: 'application/json' }
+  if (body !== null) reqHeaders['content-type'] = 'application/json'
+  const encodedBody = body !== null ? JSON.stringify(body) : null
+
+  if (fetchImpl === globalThis.fetch && ctx != null) {
+    const result = await httpText(ctx, url, {
+      method,
+      headers: reqHeaders,
+      body: encodedBody,
+      timeoutMs,
+    })
+    return { ok: result.ok, status: result.status ?? 0, text: result.text ?? '' }
+  }
+
   const response = await fetchImpl(url, {
-    method: 'POST',
-    headers: { ...headers, authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify(body),
+    method,
+    headers: reqHeaders,
+    ...(encodedBody !== null ? { body: encodedBody } : {}),
     signal: AbortSignal.timeout(timeoutMs),
   })
   const text = await response.text().catch(() => '')
+  return { ok: response.ok, status: response.status, text }
+}
+
+async function getJson(url, { token, ctx = null, fetchImpl, timeoutMs, headers = {} }) {
+  const result = await requestJson(url, { method: 'GET', token, ctx, fetchImpl, timeoutMs, headers })
+  if (!result.ok) throw new E2eeError('e2ee_health_failed', `health ${result.status || 'request failed'}`, result.status)
   try {
-    return text ? JSON.parse(text) : null
+    return result.text ? JSON.parse(result.text) : null
   } catch {
-    throw new E2eeError('e2ee_invalid', `握手响应不是 JSON（HTTP ${response.status}）`, response.status)
+    throw new E2eeError('e2ee_health_failed', `health 返回非 JSON（HTTP ${result.status}）`, result.status)
   }
+}
+
+async function postJson(url, { token, ctx = null, fetchImpl, timeoutMs, headers = {}, body }) {
+  const result = await requestJson(url, { method: 'POST', token, ctx, fetchImpl, timeoutMs, headers, body })
+  let parsed = null
+  try {
+    parsed = result.text ? JSON.parse(result.text) : null
+  } catch {
+    throw new E2eeError('e2ee_invalid', `握手响应不是 JSON（HTTP ${result.status}）`, result.status)
+  }
+  if (!result.ok) {
+    const code = typeof parsed?.error?.code === 'string' && parsed.error.code ? parsed.error.code : 'e2ee_handshake_failed'
+    const message = parsed?.error?.message || `Worker 拒绝了 E2EE 握手（HTTP ${result.status}）`
+    throw new E2eeError(code, message, result.status)
+  }
+  return parsed
 }
 
 /**

@@ -259,6 +259,10 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 )
             return self._read_json()
         raw = self._read_json()
+        header_kid = self._e2ee_kid()
+        body_kid = str(raw.get("kid") or "").strip() if isinstance(raw, dict) else ""
+        if header_kid and body_kid and header_kid != body_kid:
+            raise e2ee_mod.E2eeError("e2ee_invalid", "请求头与信封中的 kid 不一致")
         return self._api().e2ee.open_json(raw, self.command, route, resource)
 
     def _send_encrypted_json(
@@ -518,8 +522,12 @@ class DaemonHandler(BaseHTTPRequestHandler):
                     )
                 else:
                     self._write_artifact_body(info, start, length)
-            except Exception:
+            except (BrokenPipeError, ConnectionResetError):
                 pass
+            except e2ee_mod.E2eeError as exc:
+                log(f"[artifact] E2EE 分块写入中断：{exc.code}")
+            except Exception as exc:  # noqa: BLE001
+                log(f"[artifact] 响应写入中断：{type(exc).__name__}")
         finally:
             self._close_reader(reader)
 
@@ -639,6 +647,15 @@ class DaemonHandler(BaseHTTPRequestHandler):
         if hub is None:
             self._send_error(404, "not_found", "该 Worker 未启用事件流")
             return
+        encrypted = self._e2ee_enabled() and self._wants_e2ee()
+        e2ee = self._api().e2ee
+        kid = self._e2ee_kid()
+        if encrypted:
+            try:
+                e2ee.session(kid)
+            except e2ee_mod.E2eeError as exc:
+                self._send_error(exc.status, exc.code, exc.message)
+                return
         subscriber = hub.subscribe()
         if subscriber is None:
             self._send_error(429, "too_many_streams", "并发事件流已达上限（4 条），请关闭不用的连接")
@@ -650,11 +667,6 @@ class DaemonHandler(BaseHTTPRequestHandler):
                 last_id = int(raw_last)
             except (TypeError, ValueError):
                 last_id = None
-        encrypted = self._e2ee_enabled() and (
-            self.headers.get(e2ee_mod.HEADER_PROTOCOL, "") or ""
-        ).strip().lower() == e2ee_mod.PROTOCOL
-        e2ee = self._api().e2ee
-        kid = self._e2ee_kid()
         try:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")

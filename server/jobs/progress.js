@@ -185,7 +185,7 @@ export async function fetchArtifacts(queue, job, remoteJobId, items, { endpoint,
   const dir = queue.artifactDirOf(job)
   await mkdir(dir, { recursive: true })
   const output = []
-  const e2eeSession = await queue.e2ee?.session?.().catch(() => null)
+  let e2eeSession = queue.e2ee ? await queue.e2ee.session() : null
   for (const [position, item] of list.entries()) {
     if (!item || typeof item !== 'object') {
       output.push(item)
@@ -207,6 +207,7 @@ export async function fetchArtifacts(queue, job, remoteJobId, items, { endpoint,
     const index = Number.isInteger(item.index) ? item.index : position
     const destPath = join(dir, `${remoteJobId}-${index}.${queue.artifactExtensionOf(item, job)}`)
     const liveEndpoint = () => queue.session?.connection?.()?.endpoint || endpoint
+    if (queue.e2ee) e2eeSession = await queue.e2ee.session()
     await downloadArtifact(liveEndpoint(), token, remoteJobId, index, {
       destPath,
       sha256,
@@ -302,14 +303,20 @@ export async function runRemoteImage(
     typeof job.cancelInFlight !== 'function'
     && (job.provider === 'local-gpu' || queue.remoteSupportsCancel?.() === true)
   ) {
-    job.cancelInFlight = () => cancelRemoteJob(
-      liveEndpoint(), token, job.remoteJobId, 5000, queue.ctx, { e2ee: queue.e2ee },
-    )
+    job.cancelInFlight = () => {
+      const targetEndpoint = liveEndpoint()
+      return cancelRemoteJob(
+        targetEndpoint, token, job.remoteJobId, 5000, queue.ctx,
+        { e2ee: queue.e2ee, connection: { endpoint: targetEndpoint, token } },
+      )
+    }
   }
   if (job.cancelRequested || queue.disposed) {
     // 取消发生在提交返回之前：立刻撤回刚创建的远端任务，随后按取消收敛。
-    await cancelRemoteJob(liveEndpoint(), token, job.remoteJobId, 5000, queue.ctx, {
+    const targetEndpoint = liveEndpoint()
+    await cancelRemoteJob(targetEndpoint, token, job.remoteJobId, 5000, queue.ctx, {
       e2ee: queue.e2ee,
+      connection: { endpoint: targetEndpoint, token },
     }).catch(() => {})
     throw new JobCancelled()
   }
@@ -357,10 +364,21 @@ export async function runRemoteImage(
     if (preview && (!job.preview || preview.step > job.preview.step)) job.preview = preview
   }
   if (queue.remoteEventsEnabled()) {
-    const e2eeSession = await queue.e2ee?.session?.().catch(() => null)
-    stream = openEvents(endpoint, token, {
-      signal,
-      e2eeSession,
+    let sseE2eeSession = null
+    let canOpenEvents = true
+    if (queue.e2ee) {
+      try {
+        sseE2eeSession = await queue.e2ee.session()
+      } catch (error) {
+        // E2EE 握手或验签异常时不回退建立明文 SSE 连接；终态与报错交由 waitForJob 接管。
+        canOpenEvents = false
+        queue.log?.debug?.(`SSE 跳过建立（E2EE 不可用）：${String(error?.message ?? error).slice(0, 120)}`)
+      }
+    }
+    if (canOpenEvents) {
+      stream = openEvents(endpoint, token, {
+        signal,
+        e2eeSession: sseE2eeSession,
       onEvent: (event) => {
         if (!active || event?.event !== 'job' || event?.data?.id !== submitted.job_id) return
         if (['done', 'failed', 'cancelled'].includes(event.data.status)) completion.abort()
@@ -397,10 +415,11 @@ export async function runRemoteImage(
         }
       },
       onError: () => {},
-    })
-    void stream.ready.catch(() => {
-      // 401/404/网络失败：SSE 只是加速通道，失败不改变任务路径。
-    })
+      })
+      void stream.ready.catch(() => {
+        // 401/404/网络失败：SSE 只是加速通道，失败不改变任务路径。
+      })
+    }
   }
 
   let response
@@ -500,8 +519,10 @@ export async function runRemoteImage(
   } catch (error) {
     if (error?.code === 'generate_timeout') {
       if (job.provider === 'local-gpu' && job.remoteJobId) {
-        await cancelRemoteJob(liveEndpoint(), token, job.remoteJobId, 5000, queue.ctx, {
+        const targetEndpoint = liveEndpoint()
+        await cancelRemoteJob(targetEndpoint, token, job.remoteJobId, 5000, queue.ctx, {
           e2ee: queue.e2ee,
+          connection: { endpoint: targetEndpoint, token },
         }).catch(() => {})
       }
       throw queue.generateTimeoutError(job, error)

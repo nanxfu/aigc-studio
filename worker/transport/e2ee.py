@@ -446,6 +446,9 @@ class LazyE2ee:
     def handshake(self, payload: dict) -> str:
         return self.server().handshake(payload)
 
+    def session(self, kid: str) -> Session:
+        return self.server().session(kid)
+
     def open_json(self, envelope: dict, method: str, route: str, resource: str = "") -> dict:
         return self.server().open_json(envelope, method, route, resource)
 

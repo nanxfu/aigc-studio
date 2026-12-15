@@ -351,6 +351,29 @@ class HttpE2eeTest(DaemonUnitTest):
         self.assertEqual(status, 409)
         self.assertEqual(json.loads(body)["error"]["code"], "e2ee_rehandshake")
 
+    def test_events_rejects_unknown_kid_before_streaming(self) -> None:
+        from dataclasses import replace
+
+        peer = self._handshake()
+        peer.kid = "00000000"
+        with mock.patch.object(worker_http.DaemonHandler, "api", replace(self.api, events=object())):
+            status, _headers, body = self._request("/events", headers=self._headers(peer))
+        self.assertEqual(status, 409)
+        self.assertEqual(json.loads(body)["error"]["code"], "e2ee_rehandshake")
+
+    def test_mismatched_header_and_envelope_kid_is_rejected(self) -> None:
+        peer = self._handshake()
+        other = self._handshake()
+        envelope = peer.seal("POST", "/generate", {"pipeline": {}, "tasks": [{"prompt": "x"}]})
+        status, _headers, body = self._request(
+            "/generate",
+            method="POST",
+            headers=self._headers(other, {"Content-Type": "application/json"}),
+            body=json.dumps(envelope).encode(),
+        )
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(body)["error"]["code"], "e2ee_invalid")
+
 
 @unittest.skipUnless(HAS_CRYPTO, "需要 cryptography")
 class ReadyCapabilityParityTest(unittest.TestCase):

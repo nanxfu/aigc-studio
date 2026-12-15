@@ -161,8 +161,14 @@ async function viaFetch(url, {
     })
     if (!res.ok) {
       const text = await res.text().catch(() => '')
+      let remoteCode = ''
+      try {
+        const parsed = text ? JSON.parse(text) : null
+        if (typeof parsed?.error?.code === 'string' && parsed.error.code) remoteCode = parsed.error.code
+      } catch {}
       const error = new Error(`artifact ${res.status}${text ? `：${text.slice(0, 200)}` : ''}`)
       error.status = res.status
+      if (remoteCode) error.code = remoteCode
       throw error
     }
     stall.bump()
@@ -278,6 +284,8 @@ async function viaCurl(ctx, url, { headers, destPath, timeoutMs, signal, maxByte
     if (code !== 0) {
       const error = new Error(`curl 下载失败（exit ${code}）：${stderr.trim().slice(-300)}`)
       error.code = 'artifact_failed'
+      const httpStatus = stderr.match(/returned error:\s*(\d{3})/)?.[1]
+      if (httpStatus) error.status = Number(httpStatus)
       throw error
     }
     const bytes = await fileSizeOf(destPath)
@@ -752,6 +760,9 @@ export async function httpStream(ctx, url, options = {}) {
   // 确定性不可重试错误（如体积超限、校验失败）与 4xx HTTP 语义错误不降级：换通道只会得到同一个结果。
   if (fetchError?.retryable === false) throw fetchError
   if (fetchError?.status && fetchError.status !== 408 && fetchError.status !== 429 && fetchError.status < 500) throw fetchError
+  if (typeof options.beforeCurlFallback === 'function') {
+    await options.beforeCurlFallback(destPath).catch(() => {})
+  }
   let lastCurlError = fetchError
   for (let i = 0; i < urls.length; i += 1) {
     const fallbackTarget = urls[i]

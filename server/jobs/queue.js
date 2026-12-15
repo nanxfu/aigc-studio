@@ -40,6 +40,7 @@ export class JobQueue extends QueueControls {
     // 应用层 E2EE：会话按 (endpoint, token) 懒建并缓存；老 Worker / 降级场景返回 null，
     // 所有调用方拿到 null 就走明文，行为与阶段 2 完全一致。
     this.e2ee = createE2eeClient({
+      ctx,
       getConnection: () => this.session?.connection?.() ?? null,
     })
     this.executionContext = new AsyncLocalStorage()
@@ -402,7 +403,10 @@ export class JobQueue extends QueueControls {
               const laneSession = this.options.getSessionForLane?.(laneOf(job)) ?? this.primarySession
               const conn = laneSession?.connection?.()
               if (!conn?.endpoint || !conn?.token) return false
-              return cancelRemoteJob(conn.endpoint, conn.token, job.remoteJobId, 5000, this.ctx, { e2ee: this.e2ee })
+              return cancelRemoteJob(conn.endpoint, conn.token, job.remoteJobId, 5000, this.ctx, {
+                e2ee: this.e2ee,
+                connection: conn,
+              })
             }
           : null
       if (triggerCancel) {

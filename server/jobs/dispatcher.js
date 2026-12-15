@@ -1342,6 +1342,7 @@ export async function generate(queue, job) {
       if (submitted?.job_id) {
         await cancelRemoteJob(endpoint, token, submitted.job_id, 5000, queue.ctx, {
           e2ee: queue.e2ee,
+          connection: { endpoint, token },
         })
       }
     } catch {
@@ -1356,6 +1357,7 @@ export async function generate(queue, job) {
       if (job.remoteJobId) {
         await cancelRemoteJob(endpoint, token, job.remoteJobId, 5000, queue.ctx, {
           e2ee: queue.e2ee,
+          connection: { endpoint, token },
         })
       }
     }

@@ -22,10 +22,21 @@ import { createLogger } from './log.js'
 
 const log = createLogger({ scope: 'e2ee' })
 const CHUNK_CIPHER = CHUNK_PLAIN + TAG_BYTES
+const MAX_CACHE_ENTRIES = 16
 
 // 握手失败后的冷却期：Worker 公钥签名不对（配置错、网关篡改）时，每个请求都重试
-// 握手既慢又像在打自己的服务。60 秒内的重复尝试直接用上一次的失败结论。
+// 握手既慢又像在打自己的服务。60 秒内的重复尝试直接复抛上一次的失败结论（绝不降级明文）。
 const HANDSHAKE_FAILURE_COOLDOWN_MS = 60_000
+const SECURITY_ERROR_CODES = new Set(['e2ee_sig_invalid', 'e2ee_handshake_failed', 'e2ee_invalid'])
+
+export function isFatalE2eeError(error) {
+  const code = error?.code
+  return SECURITY_ERROR_CODES.has(code) || code === 'e2ee_decrypt_failed'
+}
+
+export function isLegacyUnsupportedE2eeError(error) {
+  return error?.code === 'e2ee_health_failed' && error?.status === 404
+}
 
 /**
  * 把遗留的密文截到块边界。
@@ -53,96 +64,137 @@ export async function alignCipherFile(cipherPath) {
 /**
  * @param {object} options
  * @param {() => ({endpoint?: string|null, token?: string|null})} options.getConnection
+ * @param {object} [options.ctx]
  * @param {number} [options.timeoutMs]
  */
-export function createE2eeClient({ getConnection, timeoutMs = 10000 }) {
-  let cacheKey = ''
-  let session = null
-  let unsupported = false
-  let failedUntil = 0
-  let pending = null
+export function createE2eeClient({ getConnection, ctx = null, timeoutMs = 10000 }) {
+  /** @type {Map<string, { session: E2eeSession|null, unsupported: boolean, failedUntil: number, failedError: Error|null, pending: Promise<E2eeSession|null>|null }>} */
+  const entries = new Map()
 
-  function connection() {
-    const value = getConnection?.() ?? {}
-    return { endpoint: String(value.endpoint ?? '').replace(/\/+$/, ''), token: String(value.token ?? '') }
+  function resolveConnection(override = null) {
+    const value = override && (override.endpoint !== undefined || override.token !== undefined)
+      ? override
+      : (getConnection?.() ?? {})
+    return { endpoint: String(value?.endpoint ?? '').replace(/\/+$/, ''), token: String(value?.token ?? '') }
   }
 
   function keyOf({ endpoint, token }) {
     return `${endpoint}\u0000${token}`
   }
 
-  async function handshake() {
-    const { endpoint, token } = connection()
-    if (!endpoint || !token) return null
-    const key = keyOf({ endpoint, token })
-    if (key === cacheKey && (session || unsupported)) return session
-    if (key === cacheKey && Date.now() < failedUntil) return null
+  function getOrCreateEntry(key) {
+    let entry = entries.get(key)
+    if (entry) {
+      entries.delete(key)
+      entries.set(key, entry)
+      return entry
+    }
+    entry = { session: null, unsupported: false, failedUntil: 0, failedError: null, pending: null }
+    entries.set(key, entry)
+    while (entries.size > MAX_CACHE_ENTRIES) {
+      const oldestKey = entries.keys().next().value
+      if (oldestKey === undefined) break
+      entries.delete(oldestKey)
+    }
+    return entry
+  }
+
+  function currentSession(override = null) {
+    const conn = resolveConnection(override)
+    if (!conn.endpoint || !conn.token) return null
+    return entries.get(keyOf(conn))?.session ?? null
+  }
+
+  async function handshake(conn, entry) {
+    if (entry.session || entry.unsupported) return entry.session
+    if (Date.now() < entry.failedUntil && entry.failedError) throw entry.failedError
     let built = null
     try {
-      built = await E2eeSession.handshake({ endpoint, token, timeoutMs })
+      built = await E2eeSession.handshake({ endpoint: conn.endpoint, token: conn.token, ctx, timeoutMs })
     } catch (error) {
-      cacheKey = key
-      failedUntil = Date.now() + HANDSHAKE_FAILURE_COOLDOWN_MS
-      log.debug(`e2ee 握手失败（${HANDSHAKE_FAILURE_COOLDOWN_MS / 1000}s 内不再重试）`, String(error?.message ?? error).slice(0, 160))
+      if (isLegacyUnsupportedE2eeError(error)) {
+        entry.session = null
+        entry.unsupported = true
+        entry.failedUntil = 0
+        entry.failedError = null
+        return null
+      }
+      if (SECURITY_ERROR_CODES.has(error?.code)) {
+        entry.failedUntil = Date.now() + HANDSHAKE_FAILURE_COOLDOWN_MS
+        entry.failedError = error
+        log.debug(`e2ee 握手被拒绝（${HANDSHAKE_FAILURE_COOLDOWN_MS / 1000}s 内不再重试）`, String(error?.message ?? error).slice(0, 160))
+      } else {
+        log.debug('e2ee 握手暂时失败', String(error?.message ?? error).slice(0, 160))
+      }
       throw error
     }
-    cacheKey = key
-    session = built
-    unsupported = built === null
-    failedUntil = 0
+    entry.session = built
+    entry.unsupported = built === null
+    entry.failedUntil = 0
+    entry.failedError = null
     if (built) log.debug(`e2ee_session ready kid=${built.kid}`)
     return built
   }
 
   return {
     /** 当前连接是否已启用 E2EE（懒握手；老 Worker 返回 false，保持明文协议）。 */
-    async enabled() {
+    async enabled(connOverride = null) {
       try {
-        return (await this.session()) !== null
+        return (await this.session(connOverride)) !== null
       } catch {
         return false
       }
     },
 
-    async session() {
-      if (pending) return pending
-      pending = handshake()
-      try {
-        return await pending
-      } finally {
-        pending = null
+    async session(connOverride = null) {
+      const conn = resolveConnection(connOverride)
+      if (!conn.endpoint || !conn.token) return null
+      const entry = getOrCreateEntry(keyOf(conn))
+      if (entry.session || entry.unsupported) return entry.session
+      if (Date.now() < entry.failedUntil && entry.failedError) throw entry.failedError
+      if (entry.pending) return entry.pending
+      const inflight = handshake(conn, entry).finally(() => {
+        if (entry.pending === inflight) entry.pending = null
+      })
+      entry.pending = inflight
+      return inflight
+    },
+
+    /** 收到 409/426 后丢弃指定连接的旧会话，下一次请求会重新握手（不干扰其他并发通道）。 */
+    invalidate(connOverride = null) {
+      const conn = resolveConnection(connOverride)
+      if (!conn.endpoint || !conn.token) {
+        entries.clear()
+        return
       }
+      entries.delete(keyOf(conn))
     },
 
-    /** 收到 409 e2ee_rehandshake 后丢弃旧会话，下一次请求会重新握手。 */
-    invalidate() {
-      session = null
-      cacheKey = ''
-      unsupported = false
-      failedUntil = 0
-    },
-
-    headers() {
-      if (!session) return {}
-      return { [HEADER_PROTOCOL]: E2EE_PROTOCOL, [HEADER_KID]: session.kid }
+    headers(connOverride = null) {
+      const active = currentSession(connOverride)
+      if (!active) return {}
+      return { [HEADER_PROTOCOL]: E2EE_PROTOCOL, [HEADER_KID]: active.kid }
     },
 
     /** 封一个 JSON 请求体；没有会话时返回 null（调用方走明文）。 */
-    seal(route, payload, resource = '') {
-      if (!session) return null
-      return session.sealJson('POST', route, payload, resource)
+    seal(route, payload, resource = '', connOverride = null) {
+      const active = currentSession(connOverride)
+      if (!active) return null
+      return active.sealJson('POST', route, payload, resource)
     },
 
-    open(route, envelope, resource = '') {
-      if (!session) return envelope
+    open(route, envelope, resource = '', connOverride = null) {
+      const active = currentSession(connOverride)
+      if (!active) return envelope
       if (!envelope || envelope.e2ee !== E2EE_PROTOCOL) {
         throw new Error('响应未加密：Worker 与 Host 的 E2EE 状态不一致')
       }
-      return session.openJson(envelope, 'GET', route, resource)
+      return active.openJson(envelope, 'GET', route, resource)
     },
 
-    artifactSalt(jobId, index) {
-      return session ? session.artifactSalt(jobId, index) : null
+    artifactSalt(jobId, index, connOverride = null) {
+      const active = currentSession(connOverride)
+      return active ? active.artifactSalt(jobId, index) : null
     },
   }
 }

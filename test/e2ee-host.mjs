@@ -20,7 +20,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -28,6 +28,7 @@ import { createE2eeClient } from '../server/e2ee-client.js'
 import {
   CHUNK_PLAIN,
   E2EE_PROTOCOL,
+  E2eeSession,
   HEADER_CHUNK,
   HEADER_KID,
   HEADER_PLAIN_BYTES,
@@ -39,6 +40,8 @@ import {
   deriveKeys,
   generateKeyPair,
 } from '../server/e2ee.js'
+import { createCausalScorer } from '../server/prompt-engine/causal-scorer.js'
+import { JobQueue } from '../server/jobs.js'
 import { deleteArtifact, downloadArtifact, openEvents, submitGenerate, waitForJob } from '../server/remote.js'
 import { createCheckRunner } from './helpers/check.mjs'
 
@@ -95,7 +98,11 @@ function createE2eeWorker() {
     jobPolls: 0,
     deleteCalls: [],
     artifactRanges: [],
+    attributionCalls: [],
     events: 0,
+    handshakes: 0,
+    tamperHealthSig: false,
+    injectPlaintextSse: false,
     // 产物可按用例替换：多块用例要一份 > 2.5 MiB 的真载荷，才能覆盖 tag 偏移。
     payload: PNG,
   }
@@ -148,19 +155,22 @@ function createE2eeWorker() {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
     if (req.method === 'GET' && url.pathname === '/health') {
+      const sig = workerSig(TOKEN)
+      if (state.tamperHealthSig) sig[0] ^= 0xff
       json(res, 200, {
         phase: 'ready',
         protocol_version: '2.0.0',
         e2ee: {
           version: 'v1',
           pub: pubRaw.toString('base64'),
-          sig: workerSig(TOKEN).toString('base64'),
+          sig: sig.toString('base64'),
         },
         capabilities: { result_modes: ['inline', 'binary'], events: true, artifact_range: true, e2ee: 'v1' },
       })
       return
     }
     if (req.method === 'POST' && url.pathname === '/e2ee/handshake') {
+      state.handshakes += 1
       const body = JSON.parse((await readBody(req)).toString('utf8'))
       const peer = Buffer.from(body.pub, 'base64')
       const expected = createHmac('sha256', TOKEN).update('aigc-e2ee-v1:host:', 'utf8').update(peer).digest()
@@ -218,6 +228,10 @@ function createE2eeWorker() {
       return
     }
     if (req.method === 'GET' && url.pathname === '/artifact') {
+      if (!sessions.has(kid)) {
+        json(res, 409, { error: { code: 'e2ee_rehandshake', message: '会话不存在或已过期' } })
+        return
+      }
       const jobId = url.searchParams.get('id')
       const index = Number(url.searchParams.get('index'))
       const salt = artifactSalt(sessions.get(kid).s2c, jobId, index)
@@ -256,6 +270,25 @@ function createE2eeWorker() {
       json(res, 200, { ok: true, released: true })
       return
     }
+    if (req.method === 'POST' && url.pathname === '/attribution_delta') {
+      const raw = JSON.parse((await readBody(req)).toString('utf8'))
+      state.attributionCalls.push(raw)
+      if (!sessions.has(kid)) {
+        json(res, 409, { error: { code: 'e2ee_rehandshake', message: '会话不存在或已过期' } })
+        return
+      }
+      const body = openJson(kid, 'POST', '/attribution_delta', raw)
+      json(
+        res,
+        200,
+        sealJson('POST', kid, '/attribution_delta', {
+          ok: true,
+          degenerate: false,
+          results: body.ablatedPrompts.map((_, index) => ({ index, causal_score: 0.7 })),
+        }),
+      )
+      return
+    }
     if (req.method === 'GET' && url.pathname === '/events') {
       state.events += 1
       res.writeHead(200, {
@@ -264,6 +297,9 @@ function createE2eeWorker() {
         [HEADER_KID]: kid,
       })
       res.write(`: ping\n\n`)
+      if (state.injectPlaintextSse) {
+        res.write(`id: 0\nevent: job\ndata: ${JSON.stringify({ id: 'job-1', status: 'done' })}\n\n`)
+      }
       res.write(
         `id: 1\nevent: job\ndata: ${JSON.stringify(
           sealJson('GET', kid, '/events', { id: 'job-1', status: 'running', progress: { step: 2, steps: 4 } }),
@@ -276,6 +312,7 @@ function createE2eeWorker() {
 
   return {
     state,
+    sessions,
     listen: () =>
       new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`))),
     close: () => new Promise((resolve) => server.close(resolve)),
@@ -454,8 +491,9 @@ async function main() {
       assert.equal(worker.state.deleteCalls.at(-1), '0')
     })
 
-    await check('openEvents：SSE data 帧解密，event/id 仍为明文', async () => {
+    await check('openEvents：SSE data 帧解密且丢弃伪造明文帧，event/id 仍为明文', async () => {
       const session = await e2ee.session()
+      worker.state.injectPlaintextSse = true
       const events = []
       const stream = openEvents(endpoint, TOKEN, {
         e2eeSession: session,
@@ -465,8 +503,280 @@ async function main() {
       const deadline = Date.now() + 3000
       while (events.length === 0 && Date.now() < deadline) await sleep(20)
       stream.close()
+      worker.state.injectPlaintextSse = false
+      assert.equal(events.length, 1)
       assert.equal(events[0].event, 'job')
       assert.equal(events[0].data.progress.step, 2)
+    })
+
+    await check('抗降级：中间人篡改 /health.e2ee.sig 时直接失败，绝不退回明文（含冷却期内二次调用）', async () => {
+      const mitmClient = createE2eeClient({ getConnection: () => ({ endpoint, token: TOKEN }) })
+      const callsBefore = worker.state.generateCalls.length
+      worker.state.tamperHealthSig = true
+      try {
+        for (let i = 0; i < 2; i += 1) {
+          await assert.rejects(
+            () =>
+              submitGenerate(
+                endpoint,
+                TOKEN,
+                { jobId: `job-mitm-${i}`, modelId: 'mock/model', pipeline: {}, tasks: [{ prompt: 'DO_NOT_LEAK_MITM' }] },
+                5000,
+                null,
+                undefined,
+                { e2ee: mitmClient },
+              ),
+            (error) => error?.code === 'e2ee_sig_invalid',
+          )
+        }
+        assert.equal(worker.state.generateCalls.length, callsBefore, '验签失败后绝不能发出明文 /generate')
+      } finally {
+        worker.state.tamperHealthSig = false
+      }
+    })
+
+    await check('downloadArtifact：409 e2ee_rehandshake 后清理残片、重握手并成功下载解密', async () => {
+      const freshClient = createE2eeClient({ getConnection: () => ({ endpoint, token: TOKEN }) })
+      const staleSession = await freshClient.session()
+      assert.ok(staleSession)
+      worker.sessions.delete(staleSession.kid)
+      const dest = join(root, 'rehandshake.png')
+      await writeFile(`${dest}.e2ee`, Buffer.from('stale-cipher-prefix'))
+      const result = await downloadArtifact(endpoint, TOKEN, 'job-1', 0, {
+        destPath: dest,
+        sha256: PNG_SHA,
+        plainBytes: PNG.length,
+        e2eeSession: staleSession,
+        e2ee: freshClient,
+        retries: 0,
+      })
+      assert.equal(result.encrypted, true)
+      assert.equal(result.sha256, PNG_SHA)
+      assert.deepEqual(await readFile(dest), PNG)
+      await assert.rejects(() => readFile(`${dest}.e2ee`), '重握手完成后密文临时文件必须清理')
+    })
+
+    await check('多通道并发缓存隔离：local-gpu（无 E2EE）与 remote-gpu 交替解析不踩踏会话', async () => {
+      const localMock = createServer((req, res) => {
+        if (req.method === 'GET' && req.url === '/health') {
+          json(res, 200, { phase: 'ready', protocol_version: '2.0.0', capabilities: { result_modes: ['inline'] } })
+          return
+        }
+        json(res, 404, { error: { code: 'not_found', message: 'unknown' } })
+      })
+      const localEndpoint = await new Promise((resolve) =>
+        localMock.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${localMock.address().port}`)),
+      )
+      try {
+        let activeConn = { endpoint, token: TOKEN }
+        const sharedClient = createE2eeClient({ getConnection: () => activeConn })
+        const handshakesBefore = worker.state.handshakes
+        const remoteSession1 = await sharedClient.session()
+        assert.ok(remoteSession1)
+        assert.equal(worker.state.handshakes, handshakesBefore + 1)
+
+        activeConn = { endpoint: localEndpoint, token: 'local-token' }
+        const localSession = await sharedClient.session()
+        assert.equal(localSession, null)
+
+        activeConn = { endpoint, token: TOKEN }
+        const remoteSession2 = await sharedClient.session()
+        assert.equal(remoteSession2?.kid, remoteSession1.kid)
+        assert.equal(worker.state.handshakes, handshakesBefore + 1, '不能因另一条通道无 E2EE 而反复重新握手')
+
+        // 定向覆盖 connOverride：外部上下文（如 cancel()）可指定连接且不污染当前连接
+        assert.equal(await sharedClient.session({ endpoint: localEndpoint, token: 'local-token' }), null)
+        assert.equal(sharedClient.headers().hasOwnProperty(HEADER_KID), true)
+      } finally {
+        await new Promise((resolve) => localMock.close(resolve))
+      }
+    })
+
+    await check('E2eeSession.handshake：fetch 失败时通过 ctx 走 curl 代理兜底完成握手', async () => {
+      const origFetch = globalThis.fetch
+      const curlCalls = []
+      const fakeCtx = {
+        subprocess: {
+          resolveExecutable: async () => 'curl',
+          spawn: ({ argv, stdio }) => {
+            curlCalls.push(argv)
+            const target = argv.at(-1)
+            const isHandshake = String(target).includes('/e2ee/handshake')
+            let doneResolve
+            const done = new Promise((resolve) => {
+              doneResolve = resolve
+            })
+            let bodyText = ''
+            const stdoutBuf = []
+            const stdin = stdio?.stdin === 'pipe'
+              ? {
+                  on() {},
+                  end(chunk) {
+                    bodyText = chunk ? String(chunk) : ''
+                  },
+                }
+              : null
+            queueMicrotask(async () => {
+              const res = await origFetch(target, {
+                method: isHandshake ? 'POST' : 'GET',
+                headers: {
+                  authorization: `Bearer ${TOKEN}`,
+                  ...(isHandshake ? { 'content-type': 'application/json' } : {}),
+                },
+                ...(isHandshake ? { body: bodyText } : {}),
+              })
+              const text = await res.text()
+              stdoutBuf.push(`${text}\n__IMAGEN_HTTP_STATUS__:${res.status}`)
+              doneResolve({ exitCode: 0 })
+            })
+            return {
+              stdin,
+              done,
+              collected: {
+                stdout: { readFrom: () => ({ text: stdoutBuf.join('') }) },
+                stderr: { readFrom: () => ({ text: '' }) },
+              },
+            }
+          },
+        },
+      }
+      globalThis.fetch = async () => {
+        throw new TypeError('simulated proxy fetch failure')
+      }
+      try {
+        const session = await E2eeSession.handshake({ endpoint, token: TOKEN, ctx: fakeCtx })
+        assert.ok(session?.kid)
+        assert.equal(curlCalls.length, 2, 'GET /health 与 POST /e2ee/handshake 均应走 curl 兜底')
+      } finally {
+        globalThis.fetch = origFetch
+      }
+    })
+
+    await check('causal-scorer：验签失败跳过归因不泄漏明文；遇到 409 自动重握手恢复', async () => {
+      const attrImg = join(root, '01.png')
+      await writeFile(attrImg, PNG)
+      await writeFile(
+        join(root, 'meta.json'),
+        JSON.stringify({
+          version: 1,
+          jobId: 'job-attr',
+          provider: 'worker',
+          params: { prompt: 'SECRET_PROMPT, second clause', negativePrompt: '', cfg: 4.5 },
+          images: [{ file: '01.png', prompt: 'SECRET_PROMPT, second clause' }],
+        }),
+        'utf8',
+      )
+      const scorerClient = createE2eeClient({ getConnection: () => ({ endpoint, token: TOKEN }) })
+      const scorer = createCausalScorer({
+        getWorkerConnection: () => ({ endpoint, token: TOKEN }),
+        getE2ee: () => scorerClient,
+        logger: { info() {}, warn() {}, debug() {}, error() {} },
+      })
+      const clauses = [{ index: 0, text: 'SECRET_PROMPT' }]
+      const allClauses = [{ index: 0, text: 'SECRET_PROMPT' }, { index: 1, text: 'second clause' }]
+
+      const attrBefore = worker.state.attributionCalls.length
+      worker.state.tamperHealthSig = true
+      try {
+        const blocked = await scorer({ imagePath: attrImg, clauses, allClauses })
+        assert.equal(blocked, null)
+        assert.equal(worker.state.attributionCalls.length, attrBefore, '验签失败不得发出明文 /attribution_delta')
+      } finally {
+        worker.state.tamperHealthSig = false
+      }
+
+      scorerClient.invalidate()
+      const established = await scorerClient.session()
+      worker.sessions.delete(established.kid)
+      const recovered = await scorer({ imagePath: attrImg, clauses, allClauses })
+      assert.equal(recovered?.length, 1)
+      assert.equal(recovered[0].causalScore, 0.7)
+      const lastWire = JSON.stringify(worker.state.attributionCalls.at(-1))
+      assert.ok(!lastWire.includes('second clause'), '归因请求体应为密文')
+    })
+
+    await check('JobQueue.cancel：远端开启 E2EE 时取消本机 local-gpu 任务不发错密文', async () => {
+      const localCancelPayloads = []
+      let localJobStatus = 'running'
+      let localJobPolls = 0
+      const localMock = createServer(async (req, res) => {
+        if (req.method === 'GET' && req.url === '/health') {
+          json(res, 200, { phase: 'ready', protocol_version: '2.0.0', capabilities: { result_modes: ['inline'], cancel: true } })
+          return
+        }
+        if (req.method === 'POST' && req.url === '/generate') {
+          json(res, 202, { status: 'ok', job_id: 'local-1', model_id: 'mock' })
+          return
+        }
+        if (req.method === 'GET' && req.url.startsWith('/job')) {
+          localJobPolls += 1
+          json(res, 200, { status: localJobStatus, job_id: 'local-1', progress: { step: 1, steps: 4 } })
+          return
+        }
+        if (req.method === 'POST' && req.url === '/cancel') {
+          const body = JSON.parse((await readBody(req)).toString('utf8'))
+          localCancelPayloads.push(body)
+          localJobStatus = 'cancelled'
+          json(res, 200, { ok: true, cancelled: true })
+          return
+        }
+        json(res, 404, { error: { code: 'not_found', message: 'unknown' } })
+      })
+      const localEndpoint = await new Promise((resolve) =>
+        localMock.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${localMock.address().port}`)),
+      )
+      const remoteSession = {
+        isReady: true,
+        snapshot: () => ({ state: 'ready', provider: 'private-worker', device: 'L4' }),
+        capabilities: () => ({ result_modes: ['binary'], events: false, e2ee: 'v1' }),
+        connection: () => ({ endpoint, token: TOKEN }),
+      }
+      const localSession = {
+        isReady: true,
+        snapshot: () => ({ state: 'ready', provider: 'local-gpu', device: 'RTX' }),
+        capabilities: () => ({ result_modes: ['inline'], cancel: true }),
+        connection: () => ({ endpoint: localEndpoint, token: 'local-tok' }),
+      }
+      const queue = new JobQueue({
+        ctx: { dir: root },
+        session: remoteSession,
+        defaultPreset: 'z-image-turbo',
+        options: {
+          persistence: false,
+          pollMs: 15,
+          getSessionForLane: (lane) => (lane === 'local-gpu' ? localSession : remoteSession),
+        },
+      })
+      try {
+        // 先让 primarySession（remote）建立 E2EE 会话
+        assert.ok(await queue.e2ee.session())
+        const submitted = queue.submit({
+          provider: 'local-gpu',
+          presetId: 'z-image-turbo',
+          prompt: 'local test',
+          width: 512,
+          height: 512,
+          steps: 4,
+          count: 1,
+        })
+        assert.equal(submitted.ok, true)
+        const deadline = Date.now() + 3000
+        while (localJobPolls === 0 && Date.now() < deadline) await sleep(10)
+        assert.ok(localJobPolls > 0, 'local-gpu 任务应已进入 /job 轮询')
+        queue.cancel(submitted.job.id)
+        const done = await queue.waitFor(submitted.job.id, 5)
+        assert.equal(done.status, 'cancelled')
+        assert.equal(localCancelPayloads.length, 1)
+        assert.equal(
+          localCancelPayloads[0]?.id,
+          'local-1',
+          `local-gpu /cancel 必须收到明文 { id }，实际收到：${JSON.stringify(localCancelPayloads[0])}`,
+        )
+      } finally {
+        queue.dispose()
+        localMock.closeAllConnections?.()
+        await new Promise((resolve) => localMock.close(resolve))
+      }
     })
   } finally {
     await worker.close()

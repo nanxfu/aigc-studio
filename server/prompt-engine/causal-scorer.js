@@ -12,6 +12,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 
 import { createLogger } from '../log.js'
+import { httpText } from '../net.js'
 import { getActiveLocalGpuEndpoint } from '../providers/local-gpu.js'
 
 const defaultLog = createLogger({ scope: 'prompt-causal-scorer' })
@@ -273,12 +274,41 @@ async function postJsonSafe(
     body,
     headers = {},
     timeoutMs = DEFAULT_TIMEOUT_MS,
+    ctx = null,
     fetchImpl = globalThis.fetch,
     signal = null,
   } = {},
 ) {
   if (typeof fetchImpl !== 'function') return { ok: false, status: 0, data: null }
   if (signal?.aborted) return { ok: false, status: 0, data: null, aborted: true }
+  const reqHeaders = {
+    'content-type': 'application/json',
+    accept: 'application/json',
+    ...headers,
+  }
+  const encodedBody = JSON.stringify(body)
+
+  if (fetchImpl === globalThis.fetch && ctx != null) {
+    try {
+      const result = await httpText(ctx, url, {
+        method: 'POST',
+        headers: reqHeaders,
+        body: encodedBody,
+        timeoutMs,
+        signal,
+      })
+      let data = null
+      try {
+        data = result.text ? JSON.parse(result.text) : null
+      } catch {
+        data = null
+      }
+      return { ok: result.ok, status: result.status ?? 0, data }
+    } catch {
+      return { ok: false, status: 0, data: null, aborted: Boolean(signal?.aborted) }
+    }
+  }
+
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(new Error('causal_delta_timeout')), timeoutMs)
   const forwardAbort = () => controller.abort(signal.reason ?? new Error('causal_delta_aborted'))
@@ -286,12 +316,8 @@ async function postJsonSafe(
   try {
     const response = await fetchImpl(url, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        accept: 'application/json',
-        ...headers,
-      },
-      body: JSON.stringify(body),
+      headers: reqHeaders,
+      body: encodedBody,
       signal: controller.signal,
     })
     const text = await response.text().catch(() => '')
@@ -326,6 +352,7 @@ async function postJsonSafe(
  * }} options
  */
 export function createCausalScorer({
+  ctx = null,
   remoteSession = null,
   getWorkerConnection = null,
   getE2ee = null,
@@ -362,57 +389,75 @@ export function createCausalScorer({
         break
       }
 
-      const headers = {}
-      if (typeof conn?.token === 'string' && conn.token.trim()) {
-        headers.authorization = `Bearer ${conn.token.trim()}`
+      const e2eeClient = getE2ee?.() ?? null
+      const plainBody = {
+        jobId,
+        taskIndex,
+        prompt,
+        negativePrompt,
+        ablatedPrompts: batch.map((item) => item.ablatedPrompt),
+        cfgScale,
       }
-
-      let e2eeSession = null
-      let envelope = null
-      try {
-        e2eeSession = await getE2ee?.()?.session?.()
-        if (e2eeSession) {
-          envelope = e2eeSession.sealJson('POST', '/attribution_delta', {
-            jobId,
-            taskIndex,
-            prompt,
-            negativePrompt,
-            ablatedPrompts: batch.map((item) => item.ablatedPrompt),
-            cfgScale,
-          })
+      const sendBatch = async (rehandshaked = false) => {
+        const headers = {}
+        if (typeof conn?.token === 'string' && conn.token.trim()) {
+          headers.authorization = `Bearer ${conn.token.trim()}`
         }
-      } catch (error) {
-        logger?.debug?.(`E2EE 会话不可用，归因请求降级为明文：${error?.message ?? error}`)
-        e2eeSession = null
-        envelope = null
-      }
-      if (e2eeSession) {
-        headers['x-aigc-e2ee'] = 'v1'
-        headers['x-aigc-e2ee-kid'] = e2eeSession.kid
+        let e2eeSession = null
+        let envelope = null
+        if (e2eeClient && typeof e2eeClient.session === 'function') {
+          try {
+            e2eeSession = await e2eeClient.session(conn)
+            if (e2eeSession) {
+              envelope = e2eeSession.sealJson('POST', '/attribution_delta', plainBody)
+              headers['x-aigc-e2ee'] = 'v1'
+              headers['x-aigc-e2ee-kid'] = e2eeSession.kid
+            }
+          } catch (error) {
+            logger?.warn?.(`E2EE 会话不可用，跳过归因差分（绝不明文降级）：${error?.message ?? error}`)
+            return { skip: true }
+          }
+        }
+        const res = await postJsonSafe(`${endpoint}/attribution_delta`, {
+          body: envelope ?? plainBody,
+          headers,
+          timeoutMs,
+          ctx,
+          fetchImpl,
+          signal,
+        })
+        if (res.aborted || signal?.aborted) return { aborted: true }
+        const code = res.data?.error?.code
+        if (
+          !rehandshaked
+          && e2eeClient
+          && (res.status === 409 || res.status === 426 || code === 'e2ee_rehandshake' || code === 'e2ee_required')
+        ) {
+          e2eeClient.invalidate?.(conn)
+          return sendBatch(true)
+        }
+        return { res, e2eeSession }
       }
 
-      const res = await postJsonSafe(`${endpoint}/attribution_delta`, {
-        body: envelope ?? {
-          jobId,
-          taskIndex,
-          prompt,
-          negativePrompt,
-          ablatedPrompts: batch.map((item) => item.ablatedPrompt),
-          cfgScale,
-        },
-        headers,
-        timeoutMs,
-        fetchImpl,
-        signal,
-      })
-      if (res.aborted || signal?.aborted) return null
-
+      const outcome = await sendBatch(false)
+      if (outcome.aborted) return null
+      if (outcome.skip) {
+        if (mapped.length === 0) return null
+        break
+      }
+      const { res, e2eeSession } = outcome
       let data = res.data
-      if (e2eeSession && data?.e2ee === 'v1') {
-        try {
-          data = e2eeSession.openJson(data, 'POST', '/attribution_delta')
-        } catch (error) {
-          logger?.debug?.(`归因响应解密失败，跳过因果差分：${error?.message ?? error}`)
+      if (e2eeSession) {
+        if (data?.e2ee === 'v1') {
+          try {
+            data = e2eeSession.openJson(data, 'POST', '/attribution_delta')
+          } catch (error) {
+            logger?.debug?.(`归因响应解密失败，跳过因果差分：${error?.message ?? error}`)
+            if (mapped.length === 0) return null
+            break
+          }
+        } else if (res.ok) {
+          logger?.warn?.('归因响应未加密（与 E2EE 会话状态不一致），跳过因果差分')
           if (mapped.length === 0) return null
           break
         }
