@@ -21,7 +21,6 @@
  */
 
 import React from 'react'
-import { LIMITS } from '../../shared/contract.js'
 import { localGpuAssetOf } from '../../shared/local-gpu-ui.js'
 import { promptMaxCharsOf } from '../../shared/models-guide.js'
 
@@ -31,7 +30,6 @@ import { formSectionChangesOf, styleLoraChangedOf } from '../logic/form.js'
 import { formatText } from '../logic/format.js'
 import { presetLabelOf } from '../logic/generate.js'
 import { referenceListOf } from '../logic/reference.js'
-import { imageToolParametersOf, imageToolRangesOf, toolPromptPlaceholderOf } from '../logic/imageTool.js'
 import { controlFeatureEnabled, controlFingerprintOf, controlModesOf } from '../logic/control.js'
 import { Icon } from './icons.jsx'
 import { PanelModeTabs } from './PanelModeTabs.jsx'
@@ -45,16 +43,10 @@ import { PoseSection } from './rail/PoseSection.jsx'
 import { StyleSection } from './rail/StyleSection.jsx'
 import { useOptionalStudioContext } from './StudioContext.tsx'
 import { generateOriginRef } from './studioDomRefs.js'
-import { ToolAdvancedParameters } from './stage/ToolAdvancedParameters.tsx'
 
 export function Rail(props) {
   const ctx = useOptionalStudioContext()
-  const { t, isEn, ui, form, actions, library, embedded, compute, imageTool } = { ...(ctx || {}), ...props }
-  const imageToolEditing = Boolean(imageTool?.editorOpen && imageTool?.activeTool?.id === 'inpaint')
-  const [inpaintAdvancedOpen, setInpaintAdvancedOpen] = React.useState(false)
-  React.useEffect(() => {
-    if (!imageToolEditing) setInpaintAdvancedOpen(false)
-  }, [imageToolEditing])
+  const { t, isEn, ui, form, actions, library, embedded, compute } = { ...(ctx || {}), ...props }
   const mesh3dMode = ui?.panelMode === 'mesh3d'
   // 线稿/草图参考（Phase 2.4）：放开 SDXL ControlNet 的 lineart / scribble / canny 模式，
   // 与姿势库（depth）在左栏并列展示，各自独立响应状态与未提交变更圆点。
@@ -90,157 +82,6 @@ export function Rail(props) {
         {mesh3dContent}
       </aside>
     )
-  }
-  if (imageToolEditing) {
-    const toolPresets = Array.isArray(imageTool.toolPresets) ? imageTool.toolPresets : []
-    const toolPreset = imageTool.effectivePreset || toolPresets.find((item) => item.id === imageTool.presetId)
-    const defaults = imageToolParametersOf(toolPreset)
-    const { stepsRange, cfgRange } = imageToolRangesOf(toolPreset)
-    const changedCount = [
-      String(imageTool.seed ?? '').trim() !== '',
-      imageTool.negativeActive && imageTool.negativePromptEdited,
-      stepsRange && imageTool.steps != null && imageTool.steps !== defaults.steps,
-      cfgRange && imageTool.cfg != null && imageTool.cfg !== defaults.cfg,
-      Boolean(imageTool.styleLora),
-    ].filter(Boolean).length
-    const targetPrompt = typeof imageTool.target?.prompt === 'string' ? imageTool.target.prompt : ''
-    const promptPlaceholder = toolPromptPlaceholderOf({
-      t,
-      toolId: 'inpaint',
-      targetPrompt,
-    })
-    function resetAdvancedParameters() {
-      imageTool.setSeed('')
-      if (imageTool.negativeActive && imageTool.negativePromptEdited) imageTool.resetNegativePrompt()
-      if (stepsRange) imageTool.setSteps(String(defaults.steps))
-      if (cfgRange) imageTool.setCfg(String(defaults.cfg))
-      if (imageTool.styleLora) imageTool.setToolLora(null)
-    }
-    const toolContent = (
-      <>
-        <div className="ofs-inpaint-head">
-          <button type="button" className="ofs-text-action" onClick={imageTool.closeTool}>
-            <Icon name="chevronLeft" size={14} />
-            {t('studio.imageTool.backToCreation')}
-          </button>
-          <button
-            type="button"
-            className="ofs-icon-btn"
-            aria-label={t('studio.imageTool.exit')}
-            title={t('studio.imageTool.exit')}
-            disabled={imageTool.submitting}
-            onClick={imageTool.discardTool}
-          >
-            <Icon name="close" size={14} />
-          </button>
-        </div>
-        <div className="ofs-inpaint-scroll">
-          <div className="ofs-inpaint-model-row">
-            <span className="ofs-tool-preset-label">{t('studio.imageTool.presetLabel')}</span>
-            {toolPresets.length > 1 ? (
-              <select
-                className="ofs-tool-select"
-                value={imageTool.presetId || ''}
-                aria-label={t('studio.imageTool.presetLabel')}
-                onChange={(event) => imageTool.selectPreset(event.target.value)}
-              >
-                {toolPresets.map((item) => (
-                  <option key={item.id} value={item.id}>{presetLabelOf(item)}</option>
-                ))}
-              </select>
-            ) : toolPreset ? <span className="ofs-tool-preset-name">{presetLabelOf(toolPreset)}</span> : null}
-          </div>
-          <label className="ofs-inpaint-prompt">
-            <span className="ofs-tool-label">{t('studio.imageTool.promptLabel')}</span>
-            <textarea
-              rows={3}
-              value={imageTool.prompt || ''}
-              placeholder={promptPlaceholder}
-              aria-label={t('studio.imageTool.promptLabel')}
-              onChange={(event) => imageTool.setPrompt(event.target.value)}
-            />
-          </label>
-          <label className="ofs-inpaint-strength">
-            <span className="ofs-inpaint-strength-label">
-              <span className="ofs-tool-label">{t('studio.imageTool.strengthLabel')}</span>
-              <b className="ofs-tool-readout">{Number(imageTool.strength || 0).toFixed(2)}</b>
-            </span>
-            <input
-              type="range"
-              min={LIMITS.strength.min}
-              max={imageTool.strengthMax || LIMITS.strength.max}
-              step={LIMITS.strength.step}
-              value={imageTool.strength || LIMITS.strength.default}
-              aria-label={t('studio.imageTool.strengthLabel')}
-              onChange={(event) => imageTool.setStrength(event.target.value)}
-            />
-          </label>
-          <button
-            type="button"
-            className="ofs-tool-advanced-toggle ofs-inpaint-advanced-toggle"
-            aria-expanded={inpaintAdvancedOpen}
-            aria-controls="ofs-inpaint-advanced"
-            onClick={() => setInpaintAdvancedOpen((open) => !open)}
-          >
-            {t('studio.imageTool.advanced')}
-            <span className={changedCount ? 'ofs-tool-advanced-state is-changed' : 'ofs-tool-advanced-state'}>
-              {changedCount
-                ? formatText(t('studio.imageTool.advancedChanged'), { count: changedCount })
-                : t('studio.imageTool.advancedRecommended')}
-            </span>
-            <Icon name="chevronDown" size={12} />
-          </button>
-          {inpaintAdvancedOpen ? (
-            <ToolAdvancedParameters
-              {...imageTool}
-              t={t}
-              effectivePreset={toolPreset}
-              id="ofs-inpaint-advanced"
-              changedCount={changedCount}
-              advancedHasOverrides={changedCount > 0}
-              onCountChange={imageTool.setCount}
-              onNegativePromptChange={imageTool.setNegativePrompt}
-              onResetAdvanced={resetAdvancedParameters}
-              onSeedChange={imageTool.setSeed}
-              onStepsChange={imageTool.setSteps}
-              onCfgChange={imageTool.setCfg}
-              onToolLoraChange={imageTool.setToolLora}
-              onResetNegativePrompt={imageTool.resetNegativePrompt}
-            />
-          ) : null}
-        </div>
-        <div className="ofs-inpaint-foot">
-          <div className="ofs-qty-row">
-            <span className="ofs-qty-label">{t('studio.imageTool.countLabel')}</span>
-            <div className="ofs-qty" role="group" aria-label={t('studio.imageTool.countLabel')}>
-              {Array.from({ length: 4 }, (_, index) => index + 1).map((count) => (
-                <button
-                  key={count}
-                  type="button"
-                  className={imageTool.count === count ? 'ofs-qty-option is-on' : 'ofs-qty-option'}
-                  aria-pressed={imageTool.count === count}
-                  onClick={() => imageTool.setCount(count)}
-                >{count}</button>
-              ))}
-            </div>
-          </div>
-          <button
-            type="button"
-            className="ofs-btn is-primary ofs-generate"
-            disabled={!imageTool.canSubmit || imageTool.submitting}
-            aria-busy={imageTool.submitting ? 'true' : undefined}
-            onClick={imageTool.submit}
-          >
-            <Icon name="sparkles" size={16} />
-            {t('studio.imageTool.submit')}
-          </button>
-          {imageTool.submitBlockedKey ? (
-            <p className="ofs-hint ofs-tool-blocked" role="status">{t(imageTool.submitBlockedKey)}</p>
-          ) : null}
-        </div>
-      </>
-    )
-    return embedded ? toolContent : <aside className="ofs-panel ofs-panel--form ofs-panel--inpaint">{toolContent}</aside>
   }
   // 3D 表单不消费扩散字段（prompt / steps / cfg…），先于 2D 表单的派生计算返回，
   // 避免在只有 3D 参数的最小 props 下读取未定义的提示词。

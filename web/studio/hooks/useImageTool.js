@@ -128,7 +128,7 @@ function defaultOutpaint() {
 function emptyDraft() {
   return {
     toolId: '',
-    target: null,
+    target: /** @type {ReturnType<typeof targetOf>} */ (null),
     prompt: '',
     strength: LIMITS.strength.default,
     strengthAuto: true,
@@ -138,7 +138,7 @@ function emptyDraft() {
     seed: '',
     negativePrompt: '',
     negativePromptEdited: false,
-    mask: null,
+    mask: /** @type {{ data: string, coverage: number, digest?: string } | null} */ (null),
     // 扩图草稿：只存小对象（比例 + 锚点）；运行时导出的画布 base64 另存 `canvas`，
     // 不进 workDrafts（避免几 MB 的快照进入 LRU 表），重开时由编辑器重新导出。
     outpaint: defaultOutpaint(),
@@ -282,6 +282,8 @@ export function useImageTool({
   const localUpscaleSeqRef = React.useRef(0)
   // 成功提交过的任务信息：失败重试恢复 / 阶段十三的幽灵节点从这里取底图与请求体。
   const [pendingTool, setPendingTool] = React.useState(null)
+  // 最近提交的蒙版只留在当前工作区的内存中；每张作品最多一份，沿用草稿的 LRU 上限。
+  const [submittedMasks, setSubmittedMasks] = React.useState({})
   // 事件回调里要读最新草稿（不依赖渲染闭包），风格与 useStudioForm 的 formRef 一致。
   const draftRef = React.useRef(draft)
   draftRef.current = draft
@@ -964,6 +966,7 @@ export function useImageTool({
    * 切换后继续保留会渲染裂图，或让工具提交带出已不存在的底图。
    */
   function resetWorkspace() {
+    setSubmittedMasks({})
     baselinesRef.current = {}
     setWorkDrafts({})
     setDraft(emptyDraft())
@@ -1060,7 +1063,7 @@ export function useImageTool({
     return { ok: true }
   }
 
-  /** 清空蒙版：底图与提示词保留，本次按整图请求（inpaintOnly 预设会被前置校验拦下）。 */
+  /** 清空蒙版：底图与参数保留，局部重绘需重新涂抹后提交。 */
   function clearMask() {
     setDraft((prev) => (prev.mask ? { ...prev, mask: null } : prev))
     return true
@@ -1164,6 +1167,21 @@ export function useImageTool({
     if (inFlightRef.current) return false
     const instant = imageToolOf(draftRef.current.toolId)
     if (instant?.form === 'instant') return sendInstant(instant, draftRef.current.target)
+    // 在准备算力之前就给出可操作的画布提示，避免空蒙版触发远端会话。
+    const currentDraft = draftRef.current
+    const blocked = imageToolBlockedKeyOf({
+      tool: currentDraft.toolId,
+      target: currentDraft.target,
+      preset: rawList.find((item) => item.id === currentDraft.presetId),
+      prompt: currentDraft.prompt,
+      targetPrompt: currentDraft.target?.prompt,
+      mask: currentDraft.mask,
+      canvas: currentDraft.canvas,
+    })
+    if (blocked) {
+      ui.showToast(t(blocked))
+      return false
+    }
     inFlightRef.current = true
     setSubmitting(true)
     try {
@@ -1281,6 +1299,17 @@ export function useImageTool({
           sourceMode: tool.id,
         })
         // 提交成功 = 草稿已经变成任务，清掉该作品的未提交草稿（失败分支保留）。
+        if (tool.id === 'inpaint' && current.mask) {
+          setSubmittedMasks((prev) =>
+            lruDrafts(
+              {
+                ...prev,
+                [current.target.path]: { mask: current.mask, lastTouchedAt: Date.now() },
+              },
+              DRAFT_LRU_LIMIT,
+            ),
+          )
+        }
         removeWorkDraft(current.target.path)
         setDraft(emptyDraft())
         setEditorOpen(false)
@@ -1334,6 +1363,17 @@ export function useImageTool({
     provider,
     // 蒙版：{ data, coverage, digest } | null。
     mask: draft.mask,
+    lastSubmittedMask: (() => {
+      const target = draft.target
+      if (!target || draft.toolId !== 'inpaint' || draft.mask) return null
+      const paths = [
+        target.path,
+        target.item?.sourceImage,
+        target.item?.params?.reference?.path,
+        target.item?.params?.reference?.sourcePath,
+      ]
+      return paths.map((path) => submittedMasks[path]?.mask).find(Boolean) || null
+    })(),
     coverage,
     applyMask,
     clearMask,

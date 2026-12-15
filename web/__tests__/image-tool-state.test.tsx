@@ -91,6 +91,7 @@ describe('image tool draft isolation', () => {
     })
     expect(result.current.workDrafts).toEqual({})
     act(() => {
+      result.current.applyMask({ data: btoa('mask'), coverage: 0.2 })
       result.current.setCount(3)
       result.current.setSeed('42')
       result.current.setSteps(35)
@@ -183,6 +184,7 @@ describe('image tool draft isolation', () => {
       result.current.openTool('inpaint', entry())
     })
     act(() => {
+      result.current.applyMask({ data: btoa('mask'), coverage: 0.2 })
       result.current.setCount(3)
       result.current.setSeed('42')
       result.current.setNegativePrompt('bad hands')
@@ -231,6 +233,7 @@ describe('image tool draft isolation', () => {
       result.current.openTool('inpaint', entry())
     })
     act(() => {
+      result.current.applyMask({ data: btoa('mask'), coverage: 0.2 })
       result.current.setToolLora({ id: 'pixel-art' })
     })
     expect(result.current.loraConflict).toBe(true)
@@ -241,13 +244,96 @@ describe('image tool draft isolation', () => {
     expect(result.current.canSubmit).toBe(true)
   })
 
+  it('blocks empty masks, stashes painted drafts and discards only on explicit request', async () => {
+    const { result, ui } = setup()
+    act(() => {
+      result.current.openTool('inpaint', entry())
+    })
+    expect(result.current.canSubmit).toBe(false)
+    expect(result.current.submitBlockedKey).toBe('studio.imageTool.maskEmpty')
+    await act(async () => {
+      expect(await result.current.submit()).toBe(false)
+    })
+    expect(api.submit).not.toHaveBeenCalled()
+    expect(ui.showToast).toHaveBeenCalledWith('studio.imageTool.maskEmpty')
+    act(() => {
+      result.current.applyMask({ data: btoa('mask'), coverage: 0.2 })
+    })
+    act(() => {
+      result.current.closeTool()
+    })
+    expect(result.current.mask?.coverage).toBe(0.2)
+    act(() => {
+      result.current.openTool('inpaint', entry())
+    })
+    expect(result.current.canSubmit).toBe(true)
+    act(() => {
+      result.current.clearMask()
+    })
+    expect(result.current.canSubmit).toBe(false)
+    act(() => {
+      result.current.discardTool()
+    })
+    expect(result.current.workDrafts).toEqual({})
+    expect(result.current.mask).toBeNull()
+  })
+
+  it('remembers submitted masks for the source and derived works without overriding drafts, and clears on workspace switch', async () => {
+    const { result } = setup()
+    const mask = { data: btoa('last mask'), coverage: 0.3 }
+    act(() => {
+      result.current.openTool('inpaint', entry())
+    })
+    act(() => {
+      result.current.applyMask(mask)
+    })
+    api.submit.mockResolvedValueOnce({ ok: true, data: { id: 'job-mask' } })
+    await act(async () => {
+      expect(await result.current.submit()).toBe(true)
+    })
+    act(() => {
+      result.current.openTool('inpaint', entry())
+    })
+    expect(result.current.mask).toBeNull()
+    expect(result.current.lastSubmittedMask).toMatchObject(mask)
+    act(() => {
+      result.current.openTool(
+        'inpaint',
+        entry('derived.png', { reference: { path: 'outputs/source.png' } }),
+      )
+    })
+    expect(result.current.lastSubmittedMask).toMatchObject(mask)
+    act(() => {
+      result.current.openTool('inpaint', {
+        ...entry('history-derived.png'),
+        item: { ...entry().item, sourceImage: 'outputs/source.png' },
+      })
+    })
+    expect(result.current.lastSubmittedMask).toMatchObject(mask)
+    act(() => {
+      result.current.applyMask({ data: btoa('draft mask'), coverage: 0.1 })
+    })
+    expect(result.current.lastSubmittedMask).toBeNull()
+    act(() => {
+      result.current.resetWorkspace()
+    })
+    act(() => {
+      result.current.openTool('inpaint', entry())
+    })
+    expect(result.current.lastSubmittedMask).toBeNull()
+  })
+
   it('keeps negativePromptEdited false for default or cross-model empty negatives so SDXL keeps its hint', () => {
     const { result } = setup()
     // 1. 跨模型（如 FLUX 空负向词）进入 SDXL img2img：不视为手写，沿用 SDXL 推荐负向词
     act(() => {
       result.current.openTool('inpaint', {
         image: { path: 'outputs/flux.png', width: 1024, height: 1024 },
-        item: { presetId: 'flux2-klein-4b', prompt: 'flux portrait', params: { negativePrompt: '' } },
+        item: {
+          presetId: 'flux2-klein-4b',
+          prompt: 'flux portrait',
+          params: { negativePrompt: '' },
+        },
       })
     })
     expect(result.current).toMatchObject({
@@ -257,7 +343,10 @@ describe('image tool draft isolation', () => {
 
     // 2. 同底座但原作品负向词等于模型默认推荐词：不误标为手写
     act(() => {
-      result.current.openTool('inpaint', entry('outputs/default-neg.png', { negativePrompt: 'blurry' }))
+      result.current.openTool(
+        'inpaint',
+        entry('outputs/default-neg.png', { negativePrompt: 'blurry' }),
+      )
     })
     expect(result.current).toMatchObject({
       negativePrompt: 'blurry',
@@ -266,7 +355,10 @@ describe('image tool draft isolation', () => {
 
     // 3. 同底座且原作品为自定义负向词：正常继承并标记已编辑
     act(() => {
-      result.current.openTool('inpaint', entry('outputs/custom-neg.png', { negativePrompt: 'extra fingers' }))
+      result.current.openTool(
+        'inpaint',
+        entry('outputs/custom-neg.png', { negativePrompt: 'extra fingers' }),
+      )
     })
     expect(result.current).toMatchObject({
       negativePrompt: 'extra fingers',

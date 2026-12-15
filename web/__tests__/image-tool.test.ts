@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { LIMITS } from '../../shared/contract.js'
 import { LORA_SCALE_BOUNDS } from '../../shared/game-styles.js'
-import { buildImageToolBody, imageToolRangesOf } from '../logic/imageTool.js'
+import { buildImageToolBody, imageToolBlockedKeyOf, imageToolRangesOf } from '../logic/imageTool.js'
 import { IMAGE_TOOLS, IMAGE_TOOL_FORMS } from '../logic/imageTool.js'
 
 const preset = {
@@ -22,11 +22,29 @@ function body(patch: Record<string, unknown> = {}) {
     targetPrompt: 'studio portrait',
     preset,
     negativeActive: true,
+    mask: { data: btoa('mask'), coverage: 0.2 },
     ...patch,
   })
 }
 
 describe('image tool request parameters', () => {
+  it.each([
+    null,
+    { data: btoa('mask'), coverage: 0 },
+    { data: btoa('mask'), coverage: 0.0001 },
+    { data: 'invalid' },
+  ])('blocks missing or empty masks without falling back to whole-image redraw: %s', (mask) => {
+    expect(body({ mask })).toBeNull()
+    expect(
+      imageToolBlockedKeyOf({
+        tool: 'inpaint',
+        preset,
+        targetPath: 'image.png',
+        prompt: 'portrait',
+        mask,
+      }),
+    ).toBe('studio.imageTool.maskEmpty')
+  })
   it('keeps only canvas and instant tools in the stage action registry', () => {
     expect(IMAGE_TOOL_FORMS).toEqual(['instant', 'canvas'])
     expect(IMAGE_TOOLS.map((tool) => tool.id)).toEqual(['inpaint', 'upscale', 'outpaint'])

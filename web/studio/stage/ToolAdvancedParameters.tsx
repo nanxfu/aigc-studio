@@ -73,6 +73,7 @@ function loraKey(lora: ToolLora): string {
 export function ToolAdvancedParameters(
   props: ToolAdvancedProps & {
     id: string
+    layout?: 'inline' | 'popover'
     changedCount?: number
     onResetAdvanced?: () => void
     advancedHasOverrides?: boolean
@@ -128,7 +129,7 @@ export function ToolAdvancedParameters(
   return (
     <div
       id={props.id}
-      className="ofs-tool-advanced"
+      className={`ofs-tool-advanced ofs-tool-advanced--${props.layout || 'popover'}`}
       role="group"
       aria-label={t('studio.imageTool.advanced')}
     >

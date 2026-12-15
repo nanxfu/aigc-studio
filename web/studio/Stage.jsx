@@ -48,7 +48,7 @@ import { useEvaluatePromptAttributionMutation } from '../query/useStageQueries.t
 import { pickDefaultTokenIndex, useAttributionStore } from './editor/attributionStore.ts'
 import { AttributionOverlay, decodeAttributionTokens, topTokensAtPoint } from './stage/AttributionOverlay.jsx'
 import { ShotStrip } from './stage/ShotStrip.tsx'
-import { ToolSubmitBar } from './stage/ToolSubmitBar.jsx'
+import { ToolSubmitBar } from './stage/ToolSubmitBar.tsx'
 import { VideoDraftStage } from './stage/VideoDraftStage.jsx'
 import { VideoWaitingMonitor } from './stage/VideoWaitingMonitor.jsx'
 import { useOptionalStudioContext } from './StudioContext.tsx'
@@ -1069,27 +1069,7 @@ export function Stage(props) {
     canSubmit: Boolean(imageTool && imageTool.canSubmit),
     blockedKey: imageTool ? imageTool.submitBlockedKey : '',
     onSubmit: imageTool ? imageTool.submit : () => {},
-    loraConflict: imageTool?.loraConflict,
-    onClearToolLora: imageTool?.clearToolLora,
-    effectivePreset: imageTool?.effectivePreset,
-    variantId: imageTool?.variantId,
-    provider: imageTool?.provider,
-    count: imageTool?.count,
-    onCountChange: imageTool?.setCount,
-    seed: imageTool?.seed,
-    onSeedChange: imageTool?.setSeed,
-    negativePrompt: imageTool?.negativePrompt,
-    negativePromptEdited: imageTool?.negativePromptEdited,
-    negativeActive: imageTool?.negativeActive,
-    onNegativePromptChange: imageTool?.setNegativePrompt,
-    onResetNegativePrompt: imageTool?.resetNegativePrompt,
-    steps: imageTool?.steps,
-    cfg: imageTool?.cfg,
-    onStepsChange: imageTool?.setSteps,
-    onCfgChange: imageTool?.setCfg,
-    styleLora: imageTool?.styleLora,
-    onToolLoraChange: imageTool?.setToolLora,
-    // 「暂存涂抹」与 Esc 保留蒙版草稿并收起；底部红色「取消」按钮丢弃草稿并退出。
+    // Esc 保留蒙版草稿并收起；扩图底部「取消」丢弃扩图草稿。
     onStash: imageTool ? imageTool.closeTool : () => {},
     onExit: imageTool ? (imageTool.discardTool || imageTool.closeTool) : () => {},
   }
@@ -1108,24 +1088,32 @@ export function Stage(props) {
   const outpaintReferenceMaxEdge = imageTool?.preset?.cloud?.outpaint?.maxEdge
     || OUTPAINT_ENGINE.referenceMaxEdge
 
-  const editorNode = editorOpen
-    ? (activeTool.form === 'canvas'
-      ? (activeTool.id === 'outpaint'
-        ? (
-          <OutpaintEditor
-            key={editorKey}
-            {...submitProps}
-            outpaint={imageTool.outpaint}
-            referenceMaxEdge={outpaintReferenceMaxEdge}
-            coverage={imageTool.coverage}
-            onRatioChange={imageTool.setOutpaintRatio}
-            onAnchorChange={imageTool.setOutpaintAnchor}
-            onCanvasApply={imageTool.applyOutpaintCanvas}
-          />
-        )
-        : <MaskEditor key={editorKey} {...submitProps} mask={imageTool.mask} coverage={imageTool.coverage} onMaskApply={imageTool.applyMask} onMaskClear={imageTool.clearMask} />)
-      : null)
-    : null
+  const editorNode = editorOpen ? (
+    activeTool.form === 'canvas' ? (
+      activeTool.id === 'outpaint' ? (
+        <OutpaintEditor
+          key={editorKey}
+          {...submitProps}
+          outpaint={imageTool.outpaint}
+          referenceMaxEdge={outpaintReferenceMaxEdge}
+          coverage={imageTool.coverage}
+          onRatioChange={imageTool.setOutpaintRatio}
+          onAnchorChange={imageTool.setOutpaintAnchor}
+          onCanvasApply={imageTool.applyOutpaintCanvas}
+        />
+      ) : (
+        <MaskEditor
+          key={editorKey}
+          {...submitProps}
+          mask={imageTool.mask}
+          coverage={imageTool.coverage}
+          lastSubmittedMask={imageTool.lastSubmittedMask}
+          onMaskApply={imageTool.applyMask}
+          onMaskClear={imageTool.clearMask}
+        />
+      )
+    ) : null
+  ) : null
 
   const localUpscale = imageTool && imageTool.localUpscale ? imageTool.localUpscale : null
   const localUpscaleStage = localUpscale ? String(localUpscale.stage || 'preparing') : ''

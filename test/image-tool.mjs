@@ -330,11 +330,10 @@ async function main() {
       mask: null,
       negativeActive: false,
     })
-    assert.equal(withoutMask.reference.mask, undefined)
-    assert.equal(withoutMask.reference.strength, LIMITS.strength.max)
+    assert.equal(withoutMask, null, '空蒙版不能退回整图重绘')
   })
 
-  await check('buildImageToolBody：非法 / 超限蒙版退回整图处理', () => {
+  await check('buildImageToolBody：非法 / 超限蒙版阻止提交', () => {
     const base = {
       tool: 'inpaint',
       targetPath: 'imagen-output/job-1/07.png',
@@ -344,9 +343,18 @@ async function main() {
       strength: 0.8,
       negativeActive: false,
     }
-    assert.equal(buildImageToolBody({ ...base, mask: { data: 'not base64!!', coverage: 0.2 } }).reference.mask, undefined)
-    assert.equal(buildImageToolBody({ ...base, mask: { data: OVERSIZED_MASK, coverage: 0.2 } }).reference.mask, undefined)
-    assert.equal(buildImageToolBody({ ...base, mask: { data: MASK_DATA } }).reference.mask, MASK_DATA)
+    assert.equal(
+      buildImageToolBody({ ...base, mask: { data: 'not base64!!', coverage: 0.2 } }),
+      null,
+    )
+    assert.equal(
+      buildImageToolBody({ ...base, mask: { data: OVERSIZED_MASK, coverage: 0.2 } }),
+      null,
+    )
+    assert.equal(
+      buildImageToolBody({ ...base, mask: { data: MASK_DATA } }).reference.mask,
+      MASK_DATA,
+    )
   })
 
   await check('buildImageToolBody：缺少底图 / 预设 / 提示词或工具未开放时返回 null', () => {
@@ -358,6 +366,7 @@ async function main() {
       prompt: '',
       strength: 0.8,
       negativeActive: false,
+      mask: { data: MASK_DATA, coverage: 0.2 },
     }
     assert.equal(buildImageToolBody({ ...base, targetPath: '' }), null)
     assert.equal(buildImageToolBody({ ...base, targetPath: null }), null)
@@ -562,33 +571,47 @@ async function main() {
     assert.equal(imageToolBlockedKeyOf({ tool: 'upscale' }), 'studio.imageTool.blockedTarget')
     assert.equal(imageToolBlockedKeyOf({ tool: 'nope', targetPath: 'a.png' }), 'studio.imageTool.blockedTarget')
     assert.equal(imageToolBlockedKeyOf({ tool: 'inpaint' }), 'studio.imageTool.blockedTarget')
-    assert.equal(imageToolBlockedKeyOf({
-      tool: 'inpaint',
-      targetPath: 'a.png',
-      preset: null,
-      prompt: 'hi',
-    }), 'studio.imageTool.blockedNoPreset')
-    assert.equal(imageToolBlockedKeyOf({
-      tool: 'inpaint',
-      targetPath: 'a.png',
-      preset: zimage,
-      prompt: '',
-      targetPrompt: '',
-    }), 'studio.imageTool.blockedNoPrompt')
-    assert.equal(imageToolBlockedKeyOf({
-      tool: 'inpaint',
-      targetPath: 'a.png',
-      preset: zimage,
-      prompt: '加一顶帽子',
-    }), '')
+    assert.equal(
+      imageToolBlockedKeyOf({
+        tool: 'inpaint',
+        targetPath: 'a.png',
+        preset: null,
+        prompt: 'hi',
+      }),
+      'studio.imageTool.blockedNoPreset',
+    )
+    assert.equal(
+      imageToolBlockedKeyOf({
+        tool: 'inpaint',
+        targetPath: 'a.png',
+        preset: zimage,
+        prompt: '',
+        targetPrompt: '',
+      }),
+      'studio.imageTool.blockedNoPrompt',
+    )
+    assert.equal(
+      imageToolBlockedKeyOf({
+        tool: 'inpaint',
+        targetPath: 'a.png',
+        preset: zimage,
+        prompt: '加一顶帽子',
+        mask: { data: MASK_DATA, coverage: 0.2 },
+      }),
+      '',
+    )
     // 目标作品有原提示词时，工具输入为空也算可提交（提交时回退）。
-    assert.equal(imageToolBlockedKeyOf({
-      tool: 'inpaint',
-      targetPath: 'a.png',
-      preset: zimage,
-      prompt: '',
-      targetPrompt: '一只荷花',
-    }), '')
+    assert.equal(
+      imageToolBlockedKeyOf({
+        tool: 'inpaint',
+        targetPath: 'a.png',
+        preset: zimage,
+        prompt: '',
+        targetPrompt: '一只荷花',
+        mask: { data: MASK_DATA, coverage: 0.2 },
+      }),
+      '',
+    )
   })
 
   await check('imageToolBlockedKeyOf：专用局部重绘权重必须带蒙版', () => {
@@ -598,8 +621,8 @@ async function main() {
       preset: inpaintPreset,
       prompt: '把帽子换成红色贝雷帽',
     }
-    assert.equal(imageToolBlockedKeyOf({ ...base }), 'studio.mask.onlyHint')
-    assert.equal(imageToolBlockedKeyOf({ ...base, mask: null }), 'studio.mask.onlyHint')
+    assert.equal(imageToolBlockedKeyOf({ ...base }), 'studio.imageTool.maskEmpty')
+    assert.equal(imageToolBlockedKeyOf({ ...base, mask: null }), 'studio.imageTool.maskEmpty')
     assert.equal(imageToolBlockedKeyOf({ ...base, mask: { data: MASK_DATA, coverage: 0.2 } }), '')
     // 整图垫图重绘由左栏表单生成能力负责，不属于舞台画布工具。
     assert.equal(imageToolBlockedKeyOf({ ...base, tool: 'img2img' }), 'studio.imageTool.blockedTarget')

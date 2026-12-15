@@ -30,6 +30,7 @@ import {
   MASK_STRENGTH_NATIVE,
   base64BytesOf,
   clampMaskStrength,
+  maskHasInk,
   maskStateOf,
   normalizeMaskData,
 } from './mask.js'
@@ -303,13 +304,15 @@ export function imageToolParametersOf(preset, input = {}) {
   }
 }
 
-/** 工具请求体里的蒙版：canvas 形态 + 合法蒙版数据才提交，否则整图处理。 */
+/** 工具请求体里的蒙版：只接受有效涂抹与契约体积内的数据。 */
 function maskForSubmit(tool, mask) {
   if (!tool || tool.form !== 'canvas') return ''
+  if (mask && typeof mask === 'object' && Object.hasOwn(mask, 'coverage') && !maskHasInk(mask))
+    return ''
   const raw = mask && typeof mask === 'object' ? mask.data : mask
   const data = normalizeMaskData(raw)
   if (!data) return ''
-  // 超出契约体积的蒙版宁可退回整图处理，也不发一个必被 Host 拒绝的字段。
+  // 超限返回空值，由校验与请求构造阻止提交。
   if (base64BytesOf(data) > Number(LIMITS.mask.maxBytes)) return ''
   return data
 }
@@ -362,6 +365,7 @@ export function buildImageToolBody(input) {
     ?? positiveSize(preset.size)
 
   const data = maskForSubmit(tool, source.mask)
+  if (!data) return null
   const hasMask = Boolean(data)
   const rawStrength = finiteNumber(source.strength)
   const strength = clampMaskStrength(rawStrength === null ? toolStrengthDefaultOf(tool.id, preset) : rawStrength, hasMask)
@@ -578,9 +582,8 @@ export function normalizeOutpaintCanvas(input) {
  *
  * 检查顺序与界面提示一致：工具可提交 → 有底图。之后按工具分支：
  *  - upscale：源图长边超过 `UPSCALE.maxInputEdge` → `upscaleTooLarge`；宽高未知时放行（远端兜底）；
- *  - outpaint：有可用预设 → 有画布 → 有提示词（含回退）；
- *  - inpaint：有可用预设 → 有提示词 → 专用局部重绘权重必须有蒙版。
- * 最后一条复用既有 `studio.mask.onlyHint` 文案，不再新增键。
+ *  - outpaint：有可用预设 → 有画布；
+ *  - inpaint：有可用预设 → 有提示词 → 有有效蒙版。
  */
 export function imageToolBlockedKeyOf(input) {
   const source = input && typeof input === 'object' ? input : {}
@@ -610,9 +613,8 @@ export function imageToolBlockedKeyOf(input) {
   }
   const typed = typeof source.prompt === 'string' ? source.prompt.trim() : ''
   if (!typed && !toolPromptFallback(source.targetPrompt)) return 'studio.imageTool.blockedNoPrompt'
-  // 专用局部重绘权重必须带蒙版。
-  if (tool.form === 'canvas' && inpaintOnlyOf(source.preset) && !maskForSubmit(tool, source.mask)) {
-    return 'studio.mask.onlyHint'
+  if (!maskForSubmit(tool, source.mask)) {
+    return 'studio.imageTool.maskEmpty'
   }
   return ''
 }

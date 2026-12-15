@@ -392,10 +392,10 @@ export function useStudio(props?: Record<string, any>) {
   openImageToolRef.current = imageTool.openTool
   React.useEffect(() => {
     if (initialImageToolRef.current) return
-    if (!initialImageTool || !library.selected || !library.selected.image) return
+    if (!initialImageTool || !library.selected || !library.selected.image || presets.length === 0) return
     initialImageToolRef.current = true
     openImageToolRef.current(initialImageTool, library.selected)
-  }, [initialImageTool, library.selected])
+  }, [initialImageTool, library.selected, presets.length])
 
   const initialRefsDoneRef = React.useRef(false)
   const initialReferences = props && Array.isArray(props.initialReferences) ? props.initialReferences : null

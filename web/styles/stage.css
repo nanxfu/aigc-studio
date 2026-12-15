@@ -1823,8 +1823,8 @@
 /*
  * 极简光桌布局：
  *  - 光桌内绝大部分空间留给画布本身（与正常预览 .ofs-print 近乎等大），不因表单挤压缩小；
- *  - 左上角轻胶囊显示「局部重绘 · 已涂抹 X%」，右上角 `?` 胶囊悬停展开操作提示；
- *  - 画布正下方紧贴一条紧凑毛玻璃画笔胶囊；提交控件统一落在光桌外下方的 .ofs-tool-bar。
+ *  - 左上角显示覆盖率与缩放入口，右上角按需展开画布操作提示；
+ *  - 画布下方只保留画笔操作；局部重绘的参数和提交位于左侧 InpaintPanel。
  */
 .ofs-mask-editor {
   position: relative;
@@ -1857,12 +1857,6 @@
   pointer-events: none;
 }
 
-.ofs-mask-title {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--ofs-ink);
-}
-
 .ofs-mask-coverage {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -1870,11 +1864,13 @@
 
 .ofs-mask-zoom {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
   pointer-events: auto;
   padding: 1px 7px;
-  border: 1px solid var(--ofs-accent-soft-border);
-  border-radius: var(--ofs-r-pill);
-  background: var(--ofs-accent-soft);
+  border: 0;
+  border-radius: var(--ofs-r-inner-sm);
+  background: transparent;
   color: var(--ofs-accent);
   font-size: 10.5px;
   font-weight: 600;
@@ -1884,10 +1880,28 @@
 }
 
 .ofs-mask-zoom:hover {
-  border-color: var(--ofs-accent);
+  background: var(--ofs-accent-soft);
 }
 
-/* 右上角提示胶囊：平时只占一个圆按钮，hover / 键盘聚焦时向下展开说明浮层。 */
+.ofs-mask-zoom {
+  min-width: 30px;
+  min-height: 32px;
+}
+
+.ofs-mask-zoom-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ofs-mask-large-hint {
+  max-width: 260px;
+  color: var(--ofs-warn-ink);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+/* 右上角说明按需展开，支持触控、键盘与 Esc 收起。 */
 .ofs-mask-help {
   position: absolute;
   top: 12px;
@@ -1897,19 +1911,13 @@
 
 .ofs-mask-help-btn {
   position: relative;
-  font-size: 13px;
-  font-weight: 650;
+  list-style: none;
+  cursor: pointer;
 }
 
-.ofs-mask-help.is-warn .ofs-mask-help-btn::after {
-  content: "";
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ofs-warn, #b45309);
+.ofs-mask-help summary::-webkit-details-marker,
+.ofs-mask-more summary::-webkit-details-marker {
+  display: none;
 }
 
 .ofs-mask-tips {
@@ -1925,19 +1933,6 @@
   border-radius: var(--ofs-r-md);
   background: color-mix(in oklab, var(--ofs-card-solid) 96%, transparent);
   box-shadow: var(--ofs-shadow-lift);
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-4px);
-  transition:
-    opacity 150ms ease,
-    transform 150ms ease;
-}
-
-.ofs-mask-help:hover .ofs-mask-tips,
-.ofs-mask-help:focus-within .ofs-mask-tips {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0);
 }
 
 .ofs-mask-shortcuts {
@@ -2022,7 +2017,7 @@
   user-select: none;
 }
 
-/* 蒙版层是透明底白色笔迹，叠在参考图上用 screen 混色只提亮涂过的地方。 */
+/* 着色仅用于显示，PNG 导出由编辑器独立转换为黑底白字。 */
 .ofs-mask-canvas {
   position: absolute;
   inset: 0;
@@ -2030,8 +2025,11 @@
   height: 100%;
   touch-action: none;
   cursor: crosshair;
-  mix-blend-mode: screen;
-  opacity: 0.85;
+  opacity: 0.58;
+}
+
+.ofs-mask-canvas.is-hidden {
+  opacity: 0;
 }
 
 .ofs-mask-empty-cue {
@@ -2066,20 +2064,39 @@
     height 110ms var(--ofs-ease-out);
 }
 
-/* 画笔工具条：紧贴画布下方的圆角毛玻璃胶囊，不抢画面；在常见窗口宽度下尽量保持单行。 */
+/* 画笔工具条紧贴画布下方；常用操作常驻，低频操作收进原生 disclosure。 */
 .ofs-mask-tools {
   flex: 0 0 auto;
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
-  gap: 2px;
+  gap: 4px;
   max-width: 100%;
-  padding: 2px 6px;
+  padding: 4px 6px;
   border: 1px solid var(--ofs-card-border);
-  border-radius: var(--ofs-r-pill);
-  background: color-mix(in oklab, var(--ofs-card) 92%, transparent);
+  border-radius: var(--ofs-r-md);
+  background: var(--ofs-card-solid);
   box-shadow: var(--ofs-shadow-card);
+}
+
+.ofs-mask-cursor {
+  box-shadow:
+    0 0 0 1px #fff,
+    inset 0 0 0 1px #fff;
+}
+
+.ofs-mask-cursor.is-eraser {
+  border: 2px dashed #fff;
+  background: rgb(0 0 0 / 12%);
+  box-shadow: 0 0 0 1px #222;
+}
+
+.ofs-mask-modes {
+  display: inline-flex;
+  gap: 2px;
+  padding-right: 4px;
+  border-right: 1px solid var(--ofs-hairline);
 }
 
 .ofs-mask-tools .ofs-dock-button {
@@ -2087,23 +2104,77 @@
   border-color: transparent;
   background: transparent;
   box-shadow: none;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
-.ofs-mask-tools .ofs-dock-button:hover {
+.ofs-mask-tools .ofs-dock-button:hover:not(:disabled) {
   background: var(--ofs-accent-soft);
 }
 
 .ofs-mask-tools .ofs-dock-button.is-on {
   border-color: var(--ofs-accent-soft-border);
-  background: var(--ofs-accent);
-  color: var(--ofs-accent-ink);
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-ink);
+}
+
+.ofs-mask-tools .ofs-dock-button:disabled,
+.ofs-mask-zoom:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ofs-mask-tools :focus-visible,
+.ofs-mask-help summary:focus-visible,
+.ofs-mask-zoom:focus-visible {
+  outline: 2px solid var(--ofs-accent);
+  outline-offset: 2px;
+}
+
+.ofs-mask-redo-icon {
+  transform: scaleX(-1);
+}
+
+.ofs-mask-more {
+  position: relative;
+}
+
+.ofs-mask-more summary {
+  min-width: 44px;
+  min-height: 44px;
+  list-style: none;
+  cursor: pointer;
+}
+
+.ofs-mask-more[open] > summary {
+  background: var(--ofs-accent-soft);
+}
+
+.ofs-mask-menu {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  padding: 6px;
+  border-radius: var(--ofs-r-md);
+  background: var(--ofs-card-solid);
+  box-shadow: var(--ofs-shadow-lift);
+}
+
+.ofs-mask-menu .ofs-dock-button {
+  justify-content: flex-start;
+  min-height: 40px;
+  width: 100%;
 }
 
 /* 画笔大小：滑块与工具栏同高、宽度紧凑，拖动时不带着整行抖动。 */
 .ofs-mask-brush {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 8px;
   height: 44px;
   padding: 0 6px 0 6px;
   font-size: 11.5px;
@@ -2111,15 +2182,75 @@
 }
 
 .ofs-mask-brush b {
-  min-width: 18px;
+  min-width: 24px;
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
 
 .ofs-mask-range {
-  width: 64px;
+  width: clamp(48px, 7vw, 88px);
   height: 44px;
   accent-color: var(--ofs-accent);
+}
+
+@media (max-width: 1060px) {
+  .ofs-mask-tools {
+    flex-wrap: wrap;
+    column-gap: 2px;
+  }
+
+  .ofs-mask-brush > span {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .ofs-mask-tools {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(44px, 1fr));
+    width: 100%;
+    padding: 6px;
+    gap: 2px;
+  }
+
+  .ofs-mask-modes,
+  .ofs-mask-brush {
+    grid-column: span 2;
+    justify-content: center;
+  }
+
+  .ofs-mask-modes {
+    padding: 0;
+    border: 0;
+  }
+
+  .ofs-mask-more summary {
+    width: 100%;
+  }
+
+  .ofs-mask-tools > button:last-child:not([aria-label]) {
+    grid-column: 1 / -1;
+  }
+
+  .ofs-mask-tips {
+    width: min(330px, calc(100vw - 48px));
+  }
+
+  .ofs-mask-shortcuts-list {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (pointer: coarse) {
+  .ofs-mask-zoom,
+  .ofs-mask-help-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .ofs-inpaint-foot .ofs-qty-option {
+    min-height: 44px;
+  }
 }
 
 .ofs-mask-hint,
@@ -2128,15 +2259,10 @@
   text-align: left;
 }
 
-.ofs-mask-guide,
-.ofs-mask-fast {
+.ofs-mask-guide {
   margin: 0;
   line-height: 1.5;
   text-align: left;
-}
-
-.ofs-mask-fast {
-  color: var(--ofs-warn-ink);
 }
 
 /* ── 图片工具：动作坞分组 ─────────────────────────────────────── */
@@ -2168,7 +2294,7 @@
 
 /* ── 图片工具：舞台下方单行紧凑提交条 ──────────────────────────── */
 /*
- * 局部涂抹画布与扩图共用这一条，直接落在光桌下方替代动作坞，
+ * 扩图提交栏直接落在光桌下方替代动作坞，
  * 不占光桌内部高度。主行单行横排，窄屏温和换行；覆盖率 / 拦截状态收在下方细注。
  */
 .ofs-tool-bar {
@@ -2199,10 +2325,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.ofs-tool-name {
-  display: none;
 }
 
 .ofs-tool-preset {
@@ -2285,26 +2407,6 @@
   border-color: transparent;
   outline: 2px solid var(--ofs-accent);
   outline-offset: 1px;
-}
-
-.ofs-tool-strength {
-  flex: 0 0 auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 7px;
-  height: 34px;
-  border: 1px solid var(--ofs-sunken-border);
-  border-radius: var(--ofs-r-sm);
-  background: var(--ofs-sunken);
-  font-size: 11px;
-  color: var(--ofs-ink-3);
-}
-
-.ofs-tool-range {
-  width: 60px;
-  height: 24px;
-  accent-color: var(--ofs-accent);
 }
 
 .ofs-tool-readout {
@@ -2400,22 +2502,19 @@
   transform: rotate(180deg);
 }
 
-.ofs-tool-advanced-count {
-  min-width: 16px;
-  padding: 1px 4px;
-  border-radius: var(--ofs-r-pill);
-  background: var(--ofs-sunken);
-  color: var(--ofs-ink);
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-
-.ofs-tool-advanced-anchor {
-  position: relative;
-  flex: 0 0 auto;
-}
-
 .ofs-tool-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.ofs-tool-advanced--inline {
+  width: 100%;
+  margin-top: -8px;
+}
+
+.ofs-tool-advanced--popover {
   position: absolute;
   right: 0;
   bottom: calc(100% + 10px);
@@ -2545,46 +2644,12 @@
   outline-offset: 2px;
 }
 
-.ofs-tool-count,
 .ofs-tool-sampling-row,
 .ofs-tool-negative-head {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-}
-
-.ofs-tool-count-inline {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--ofs-card-border);
-  border-radius: var(--ofs-r-sm);
-}
-
-.ofs-tool-count-inline .ofs-chip {
-  min-width: 30px;
-  min-height: 30px;
-  justify-content: center;
-}
-
-.ofs-tool-count-inline .ofs-chip[aria-pressed="true"] {
-  border-color: var(--ofs-ink-3);
-  background: var(--ofs-sunken);
-  color: var(--ofs-ink);
-}
-
-.ofs-tool-count .ofs-chip {
-  min-width: 32px;
-  min-height: 32px;
-  justify-content: center;
-}
-
-.ofs-tool-count .ofs-chip[aria-pressed="true"] {
-  border-color: var(--ofs-ink-3);
-  background: var(--ofs-sunken);
-  color: var(--ofs-ink);
 }
 
 .ofs-tool-sampling-row input[type="range"] {
@@ -2604,13 +2669,13 @@
 }
 
 @container stage-tool (max-width: 760px) {
-  .ofs-tool-advanced {
+  .ofs-tool-advanced--popover {
     max-height: min(68vh, 440px);
   }
 }
 
 @container stage-tool (max-width: 520px) {
-  .ofs-tool-advanced {
+  .ofs-tool-advanced--popover {
     grid-template-columns: 1fr;
     width: min(440px, calc(100vw - 28px));
     max-height: min(68vh, 440px);

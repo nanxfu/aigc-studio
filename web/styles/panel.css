@@ -145,14 +145,53 @@
   gap: 4px;
 }
 
+.ofs-inpaint-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ofs-inpaint-heading h2 {
+  margin: 0;
+  color: var(--ofs-ink);
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.ofs-inpaint-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ofs-r-inner-sm);
+  background: transparent;
+  color: var(--ofs-ink-2);
+  cursor: pointer;
+}
+
+.ofs-inpaint-back:hover:not(:disabled) {
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink);
+}
+
+.ofs-inpaint-head :focus-visible,
+.ofs-inpaint-model-hint summary:focus-visible {
+  outline: 2px solid var(--ofs-accent);
+  outline-offset: 2px;
+}
+
 .ofs-inpaint-scroll {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 22px;
   overflow: auto;
-  padding: 16px 15px;
+  padding: 20px 15px;
   scrollbar-color: color-mix(in oklab, var(--ofs-ink-4) 72%, transparent) transparent;
   scrollbar-gutter: stable;
 }
@@ -164,6 +203,28 @@
   gap: 10px;
 }
 
+.ofs-inpaint-model-row .ofs-tool-select {
+  flex: 1;
+  min-width: 0;
+  max-width: 240px;
+}
+
+.ofs-inpaint-model-row .ofs-tool-preset-name {
+  max-width: 240px;
+  height: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  line-height: 1.5;
+}
+
+.ofs-inpaint-prompt-head > .ofs-tool-label,
+.ofs-inpaint-strength-label > .ofs-tool-label {
+  color: var(--ofs-ink-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .ofs-inpaint-prompt {
   display: flex;
   flex-direction: column;
@@ -172,7 +233,7 @@
 
 .ofs-inpaint-prompt textarea {
   width: 100%;
-  min-height: 84px;
+  min-height: 128px;
   max-height: 180px;
   padding: 9px 10px;
   border: 1px solid var(--ofs-sunken-border);
@@ -207,49 +268,87 @@
   accent-color: var(--ofs-accent);
 }
 
-.ofs-inpaint-advanced-toggle {
+.ofs-inpaint-scroll > .ofs-inpaint-advanced-toggle {
   justify-content: flex-start;
   width: 100%;
-  min-height: 38px;
+  min-height: 44px;
   padding: 0 2px;
   border-top: 1px solid var(--ofs-hairline);
   border-radius: 0;
 }
 
-.ofs-inpaint-advanced-toggle .ofs-icon {
+.ofs-inpaint-advanced-toggle .ofs-tool-advanced-state {
   margin-left: auto;
 }
 
-.ofs-inpaint-scroll .ofs-tool-advanced {
-  position: static;
+.ofs-inpaint-advanced-toggle .ofs-icon {
+  margin-left: 4px;
+}
+
+.ofs-inpaint-confirm {
   display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  max-height: none;
-  margin: -8px 0 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  overflow: visible;
-  animation: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  color: var(--ofs-warn-ink);
+  font-size: 11px;
+  border-bottom: 1px solid var(--ofs-hairline);
 }
 
-.ofs-inpaint-scroll .ofs-tool-advanced-group {
-  gap: 10px;
-  padding: 0;
-  border: 0;
+.ofs-inpaint-model-hint {
+  margin: 8px 0 0;
+  color: var(--ofs-ink-3);
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: left;
 }
 
-.ofs-inpaint-scroll .ofs-tool-advanced-group h3 {
+.ofs-inpaint-model-hint summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  width: fit-content;
+  list-style: none;
+  cursor: pointer;
+}
+
+.ofs-inpaint-model-hint summary::-webkit-details-marker {
   display: none;
 }
 
-.ofs-inpaint-scroll .ofs-tool-advanced-group.is-negative {
-  padding-top: 12px;
-  border-top: 1px solid var(--ofs-hairline);
+.ofs-inpaint-model-hint[open] summary .ofs-icon {
+  transform: rotate(180deg);
+}
+
+.ofs-inpaint-model-hint p {
+  margin: 6px 0 0;
+  text-align: left;
+}
+
+.ofs-inpaint-prompt-head,
+.ofs-inpaint-strength-readout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.ofs-inpaint-prompt-head .ofs-text-action {
+  font-size: 11px;
+}
+
+.ofs-inpaint-strength-readout {
+  color: var(--ofs-ink-3);
+  font-size: 11px;
+}
+
+.ofs-inpaint-prompt .ofs-hint {
+  margin: 0;
+  line-height: 1.5;
+  text-align: left;
 }
 
 .ofs-inpaint-foot {
@@ -268,6 +367,27 @@
 
 .ofs-inpaint-foot .ofs-generate {
   min-height: 42px;
+}
+
+.ofs-inpaint-foot .ofs-tool-blocked.is-guidance {
+  color: var(--ofs-ink-3);
+}
+
+@media (max-height: 760px) and (min-width: 821px) {
+  .ofs-inpaint-scroll {
+    gap: 10px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+  }
+
+  .ofs-inpaint-prompt textarea {
+    height: 88px;
+    min-height: 88px;
+  }
+
+  .ofs-inpaint-model-hint {
+    margin-top: 4px;
+  }
 }
 
 .ofs-panel-body.is-enter-right {

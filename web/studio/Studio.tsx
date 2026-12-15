@@ -20,6 +20,7 @@ import { LogsDrawer } from './LogsDrawer.jsx'
 import { Onboarding } from './onboarding/Onboarding.jsx'
 import { PanelModeTabs } from './PanelModeTabs.jsx'
 import { Rail } from './Rail.jsx'
+import { InpaintPanel } from './rail/InpaintPanel.tsx'
 import { PromptCompareModal } from './rail/PromptCompareModal.jsx'
 import { ReferenceFlyOverlay } from './ReferenceFlyOverlay.jsx'
 import { SettingsDrawer } from './SettingsDrawer.jsx'
@@ -152,7 +153,13 @@ function StudioView(props: StudioProps) {
         />
       )}
       <div key={inpaintMode ? 'inpaint' : ui.panelMode} className={`ofs-panel-body${panelEnterClass}`}>
-        {chatMode ? <ChatPanel embedded /> : <Rail embedded />}
+        {inpaintMode ? (
+          <InpaintPanel key={studio.imageTool.target?.path} t={t} imageTool={studio.imageTool} />
+        ) : chatMode ? (
+          <ChatPanel embedded />
+        ) : (
+          <Rail embedded />
+        )}
       </div>
     </aside>
   )
