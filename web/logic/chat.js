@@ -301,7 +301,18 @@ export function agentThreadMessages(list, nextUserText) {
         ...(Array.isArray(item.decision.options) ? item.decision.options : [])
           .map(option => `${option.label}: ${option.description || option.value || option.label}`)].filter(Boolean).join('\n')
       : ''
-    const text = decisionText || (item.kind === 'intent'
+    const pipelineText = item.kind === 'pipeline' && item.pipeline && typeof item.pipeline === 'object'
+      ? [
+          `[流水线提案${item.pipeline.confirmed ? ' · 已确认' : ''}] ${typeof item.pipeline.summaryZh === 'string' ? item.pipeline.summaryZh.trim() : ''}`.trim(),
+          ...(Array.isArray(item.pipeline.steps) ? item.pipeline.steps : []).map((step, index) => {
+            const hasParams = step?.params && typeof step.params === 'object' && !Array.isArray(step.params) && Object.keys(step.params).length > 0
+            const paramsText = hasParams ? ` (${JSON.stringify(step.params)})` : ''
+            const enabledTag = step?.enabled === false ? ' [未勾选]' : ''
+            return `${index + 1}. [${step?.kind || 'step'}] ${step?.label || step?.id || ''}${enabledTag}${paramsText}`
+          }),
+        ].filter(Boolean).join('\n')
+      : ''
+    const text = decisionText || pipelineText || (item.kind === 'intent'
       ? (exploreText || (typeof item.summary === 'string' && item.summary.trim()
         ? item.summary.trim()
         : (typeof item.prompt === 'string' && item.prompt.trim()) || (question ? `[Clarify] ${question}` : '')))
@@ -363,12 +374,20 @@ const TOOL_LABEL_KEYS = Object.freeze({
   imagen_generate: 'studio.chat.toolName.generate',
   imagen_batch: 'studio.chat.toolName.batch',
   imagen_upscale: 'studio.chat.toolName.upscale',
+  imagen_workshop: 'studio.chat.toolName.workshop',
+  imagen_loras: 'studio.chat.toolName.loras',
+  imagen_poses: 'studio.chat.toolName.poses',
+  imagen_mesh3d: 'studio.chat.toolName.mesh3d',
+  imagen_pipeline: 'studio.chat.toolName.pipeline',
   imagen_stage_context: 'studio.chat.toolName.stageContext',
   imagen_inspect: 'studio.chat.toolName.inspect',
   imagen_history: 'studio.chat.toolName.history',
+  imagen_job_status: 'studio.chat.toolName.jobStatus',
   imagen_session: 'studio.chat.toolName.session',
   imagen_cancel: 'studio.chat.toolName.cancel',
+  agent_load_skill: 'studio.chat.toolName.loadSkill',
   ui_propose_generation: 'studio.chat.toolName.propose',
+  ui_propose_pipeline: 'studio.chat.toolName.proposePipeline',
   ui_ask_clarify: 'studio.chat.toolName.clarify',
   ui_offer_choices: 'studio.chat.toolName.choices',
   ui_propose_explore: 'studio.chat.toolName.explore',

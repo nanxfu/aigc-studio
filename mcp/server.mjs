@@ -32,6 +32,7 @@ import {
 
 import { APP_VERSION, LIMITS, MCP_TASKS, WORKSHOP_PIPELINE } from '../shared/contract.js'
 import { GAME_STYLE_LORAS } from '../shared/game-styles.js'
+import { expandLoraRecipeRequest } from '../shared/lora-recipes.js'
 import { presetById } from '../shared/models.js'
 import { isCloudPresetId } from '../shared/image-providers.js'
 import { categoryLabelOf, searchRecipes, templateFor } from '../shared/recipes.js'
@@ -39,12 +40,16 @@ import { searchPhotoRetouchRecipes } from '../shared/photo-recipes.js'
 import { TOOL_SPECS, toolSpecOf } from '../shared/tool-specs.js'
 import { defaultDataDir } from '../server/app-config.js'
 import { parseImageHeader } from '../server/image-meta.js'
+import { normalizeControl, normalizeReference, normalizeReferences } from '../server/jobs/validator.js'
+import { normalizePoseDepthBase64 } from '../server/poses.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SERVER_NAME = 'aigc-studio'
 const RUNTIME_SCHEMA = 1
 const DEFAULT_WAIT_SECONDS = 60
 const MAX_WAIT_SECONDS = 300
+const ASYNC_TASK_SEGMENT_SECONDS = 120
+const ASYNC_TASK_MAX_WAIT_SECONDS = Math.min(Math.floor(MCP_TASKS.ttlMs / 1000), 1800)
 const POLL_INTERVAL_MS = 1000
 const MAX_INLINE_IMAGES = 4
 const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024
@@ -198,6 +203,38 @@ async function apiFetch(runtime, pathname, { method = 'GET', body = null, query 
   return payload
 }
 
+async function apiFetchBinary(runtime, pathname, { query = null, timeoutMs = 30000 } = {}) {
+  const headers = {
+    authorization: `Bearer ${runtime.token}`,
+    'x-aigc-client': 'mcp',
+  }
+  let res
+  try {
+    res = await fetch(apiUrl(runtime, pathname, query), {
+      method: 'GET',
+      headers,
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  } catch (error) {
+    if (error?.name === 'TimeoutError') throw new ToolError('timeout', `请求超时：${pathname}`)
+    throw new ToolError('unreachable', `无法连接本地服务（${runtime.origin}）：${error?.message ?? error}`)
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    let payload = null
+    try {
+      payload = text ? JSON.parse(text) : null
+    } catch {
+      payload = null
+    }
+    if (res.status === 401) throw new ToolError('unauthorized', '本地服务鉴权失败', 401)
+    if (res.status === 404) throw new ToolError('not_found', payload?.message ?? '接口不存在', 404)
+    const message = payload?.message ?? payload?.error?.message ?? `HTTP ${res.status}`
+    throw new ToolError(payload?.code ?? payload?.error?.code ?? 'http_error', String(message), res.status)
+  }
+  return Buffer.from(await res.arrayBuffer())
+}
+
 // ---- 格式化 -------------------------------------------------------------
 
 function formatJob(job) {
@@ -221,11 +258,15 @@ function formatJob(job) {
   } else if (job.status === 'cancelled') {
     lines.push('任务已取消，没有可展示的图片。')
   } else if (job.status !== 'done') {
-    lines.push('任务仍在进行中，可用 imagen_history 查看结果，或再次调用查询 jobId。')
+    lines.push('任务仍在进行中，可用 imagen_job_status 查询实时状态与产物。')
   }
   if (job.progress && Number.isFinite(Number(job.progress.step))) {
-    lines.push(`进度：${job.progress.step}/${job.progress.steps} 步`)
+    const totalSteps = Number(job.progress.steps) || job.params?.steps || '?'
+    lines.push(`进度：${job.progress.step}/${totalSteps} 步`)
+  } else if (job.progress && Number.isFinite(Number(job.progress.done)) && Number.isFinite(Number(job.progress.total))) {
+    lines.push(`进度：${job.progress.done}/${job.progress.total} 张`)
   }
+  if (job.stageCode) lines.push(`阶段：${job.stageCode}`)
   return lines.join('\n')
 }
 
@@ -299,10 +340,60 @@ function formatRecipes(args) {
 
 // ---- 工具执行 -----------------------------------------------------------
 
-function clampWaitSeconds(value) {
+function clampWaitSeconds(value, taskContext = null) {
+  const isAsync = taskContext?.isAsyncTask === true
+  const maxSeconds = isAsync ? ASYNC_TASK_MAX_WAIT_SECONDS : MAX_WAIT_SECONDS
+  if (value === undefined || value === null || value === '') {
+    return isAsync ? ASYNC_TASK_MAX_WAIT_SECONDS : DEFAULT_WAIT_SECONDS
+  }
   const number = Number(value)
-  if (!Number.isFinite(number)) return DEFAULT_WAIT_SECONDS
-  return Math.min(MAX_WAIT_SECONDS, Math.max(1, Math.round(number)))
+  if (!Number.isFinite(number)) {
+    return isAsync ? ASYNC_TASK_MAX_WAIT_SECONDS : DEFAULT_WAIT_SECONDS
+  }
+  if (isAsync && number >= MAX_WAIT_SECONDS) {
+    return ASYNC_TASK_MAX_WAIT_SECONDS
+  }
+  return Math.min(maxSeconds, Math.max(1, Math.round(number)))
+}
+
+async function cancelHostJob(runtime, jobId) {
+  if (!runtime || !jobId) return null
+  try {
+    return await apiFetch(runtime, '/api/job/cancel', {
+      method: 'POST',
+      body: { id: jobId },
+      timeoutMs: 10000,
+    })
+  } catch (error) {
+    log(`cancelHostJob failed jobId=${jobId}: ${error?.code ?? ''} ${error?.message ?? error}`)
+    return null
+  }
+}
+
+async function trackTaskJob(taskContext, runtime, jobId) {
+  const id = typeof jobId === 'string' ? jobId.trim() : ''
+  if (!taskContext || !id) return
+  taskContext.runtime = runtime
+  taskContext.jobIds.add(id)
+  if (taskContext.cancelled) {
+    await cancelHostJob(runtime, id)
+  }
+}
+
+function sleepAbortable(ms, signal) {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, ms))
+  if (signal.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 function stripMcpArgs(args) {
@@ -317,26 +408,136 @@ function withPresetProvider(args) {
   return isCloudPresetId(args.presetId) ? { ...args, provider: 'cloud-api' } : args
 }
 
-async function waitJob(runtime, jobId, waitSeconds) {
-  const deadline = Date.now() + waitSeconds * 1000
+async function prepareMcpGenerationArgs(runtime, rawArgs, { allowReference = false } = {}) {
+  let working = { ...(rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) }
+
+  if (allowReference && working.reference !== undefined && working.reference !== null && working.reference !== '') {
+    if (Array.isArray(working.references) && working.references.length > 0) {
+      throw new ToolError('invalid_request', 'reference（单图垫图）与 references（多图原生参考）互斥，不能同时使用')
+    }
+    const refCheck = normalizeReference(working.reference)
+    if (!refCheck.ok) throw new ToolError(refCheck.code || 'invalid_request', refCheck.message)
+  }
+  if (working.references !== undefined && working.references !== null && working.references !== '') {
+    const refsCheck = normalizeReferences(working.references)
+    if (!refsCheck.ok) throw new ToolError(refsCheck.code || 'invalid_request', refsCheck.message)
+  }
+
+  const recipeId = typeof working.loraRecipeId === 'string' ? working.loraRecipeId.trim() : ''
+  const hasLora = working.lora !== undefined && working.lora !== null && working.lora !== ''
+  const hasLoras = Array.isArray(working.loras) ? working.loras.length > 0 : Boolean(working.loras)
+  if ([hasLora, Boolean(recipeId), hasLoras].filter(Boolean).length > 1) {
+    throw new ToolError('invalid_request', 'lora、loraRecipeId 与 loras 互斥，每次只能传入其中一种')
+  }
+  delete working.loraRecipeId
+  if (recipeId) {
+    const payload = await apiFetch(runtime, '/api/lora-recipes')
+    const recipes = Array.isArray(payload?.recipes) ? payload.recipes : []
+    const recipe = recipes.find((item) => item && item.id === recipeId)
+    if (!recipe) {
+      throw new ToolError('not_found', `未找到 LoRA 配方 ${recipeId}`)
+    }
+    const expanded = expandLoraRecipeRequest(working, recipe)
+    if (!expanded.ok) throw new ToolError('invalid_request', expanded.message)
+    working = expanded.args
+  }
+
+  if (Array.isArray(working.loras)) {
+    const list = working.loras.filter((item) => item && typeof item === 'object')
+    if (list.length === 1 && !working.lora) {
+      working.lora = list[0]
+      delete working.loras
+    } else if (list.length > 1) {
+      const targetPreset = presetById(working.presetId)
+      if (targetPreset?.mediaType !== 'video') {
+        throw new ToolError('invalid_request', '当前生图队列单次仅支持挂载 1 个 LoRA，请改用 lora 参数或单 LoRA 配方')
+      }
+    } else if (list.length === 0) {
+      delete working.loras
+    }
+  }
+
+  if (working.controlnet !== undefined && working.controlnet !== null && working.controlnet !== '') {
+    const cn = working.controlnet
+    delete working.controlnet
+    if (!cn || typeof cn !== 'object' || Array.isArray(cn)) {
+      throw new ToolError('invalid_request', 'controlnet 必须是对象')
+    }
+    if (Array.isArray(working.references) && working.references.length > 0) {
+      throw new ToolError('invalid_request', 'controlnet（ControlNet 结构控制）不能与 references 原生多图参考同时使用')
+    }
+    const poseId = typeof cn.poseId === 'string' ? cn.poseId.trim() : ''
+    const imagePath = typeof cn.imagePath === 'string' ? cn.imagePath.trim() : ''
+    if (poseId && imagePath) {
+      throw new ToolError('invalid_request', 'controlnet 的 poseId 与 imagePath 只能二选一')
+    }
+    if (!poseId && !imagePath) {
+      throw new ToolError('invalid_request', 'controlnet 需要 poseId 或 imagePath')
+    }
+    const mode = typeof cn.mode === 'string' && cn.mode.trim() ? cn.mode.trim() : (poseId ? 'depth' : '')
+    const control = {
+      mode,
+      ...(cn.strength !== undefined ? { strength: cn.strength } : {}),
+      ...(cn.end !== undefined ? { end: cn.end } : {}),
+      ...(cn.invert !== undefined ? { invert: cn.invert } : {}),
+    }
+    if (poseId) {
+      const buffer = await apiFetchBinary(runtime, '/api/poses/asset', { query: { id: poseId, kind: 'depth' } })
+      const encoded = await normalizePoseDepthBase64(buffer)
+      if (!encoded.ok) throw new ToolError('invalid_request', encoded.message)
+      control.image = encoded.base64
+      control.poseId = poseId
+    } else {
+      control.imagePath = imagePath
+    }
+    const checked = normalizeControl(control)
+    if (!checked.ok) throw new ToolError(checked.code || 'invalid_request', checked.message)
+    working.control = control
+  }
+
+  return working
+}
+
+async function waitJob(runtime, jobId, waitSeconds, taskContext = null) {
+  const totalDeadline = Date.now() + waitSeconds * 1000
+  const isAsync = taskContext?.isAsyncTask === true
+  let segmentDeadline = isAsync
+    ? Math.min(totalDeadline, Date.now() + ASYNC_TASK_SEGMENT_SECONDS * 1000)
+    : totalDeadline
   let last = null
   let transientFailures = 0
-  while (Date.now() < deadline) {
+  while (Date.now() < totalDeadline) {
+    if (taskContext?.cancelled) return last
+    if (Date.now() >= segmentDeadline) {
+      if (isAsync && (!last || ['queued', 'waiting-session', 'running'].includes(last.status))) {
+        segmentDeadline = Math.min(totalDeadline, Date.now() + ASYNC_TASK_SEGMENT_SECONDS * 1000)
+      } else {
+        break
+      }
+    }
     try {
       last = await apiFetch(runtime, '/api/job', { query: { id: jobId } })
       transientFailures = 0
     } catch (error) {
+      if (taskContext?.cancelled) return last
       // 长轮询期间本地服务可能重启 / 瞬时报 5xx：保留 jobId 做有限退避重试，
       // 不能直接把整次调用判死（用户会以为提交丢了）。
       const status = Number(error?.status)
       const retryable = (status >= 500 && status < 600) || error?.code === 'unreachable' || error?.code === 'timeout'
       if (!retryable || transientFailures >= 3) throw error
       transientFailures += 1
-      await new Promise((resolve) => setTimeout(resolve, Math.min(2_000, 250 * 2 ** transientFailures)))
+      await sleepAbortable(Math.min(2_000, 250 * 2 ** transientFailures), taskContext?.abortController?.signal)
       continue
     }
+    if (taskContext?.task && !taskContext.cancelled && last?.status) {
+      const progressText = last.progress && Number.isFinite(Number(last.progress.step))
+        ? `（${last.progress.step}/${last.progress.steps} 步）`
+        : ''
+      taskContext.task.statusMessage = `Host 任务 ${jobId}：${last.status}${progressText}`
+      taskContext.task.lastUpdatedAt = new Date().toISOString()
+    }
     if (['done', 'failed', 'cancelled'].includes(last?.status)) return last
-    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS))
+    await sleepAbortable(POLL_INTERVAL_MS, taskContext?.abortController?.signal)
   }
   return last
 }
@@ -397,7 +598,7 @@ async function readImageSize(absolutePath) {
   return null
 }
 
-async function callTool(name, args, options) {
+async function callTool(name, args, options, taskContext = null) {
   const spec = toolSpecOf(name)
   if (!spec) throw new ToolError('unknown_tool', `未知工具：${name}`)
   // 配方检索是纯本地数据，不依赖应用是否启动；必须在 loadRuntime() 之前返回。
@@ -406,31 +607,38 @@ async function callTool(name, args, options) {
   }
   // 流水线纯路由本地 HTTP：仍需要 runtime（不做脱离应用的本地计算）。
   const runtime = await loadRuntime(options)
+  if (taskContext) taskContext.runtime = runtime
 
   if (name === 'imagen_mesh3d') {
-    return await callMesh3d(runtime, args ?? {}, args?.includeImage === true)
+    return await callMesh3d(runtime, args ?? {}, args?.includeImage === true, taskContext)
   }
 
   if (name === 'imagen_pipeline') {
-    return await callPipeline(runtime, args ?? {})
+    return await callPipeline(runtime, args ?? {}, taskContext)
   }
 
   if (name === 'imagen_generate') {
-    const { rest, includeImage } = stripMcpArgs(withPresetProvider(args))
+    const { rest, includeImage } = stripMcpArgs(args)
+    const prepared = withPresetProvider(await prepareMcpGenerationArgs(runtime, rest, { allowReference: true }))
     const job = await apiFetch(runtime, '/api/generate', {
       method: 'POST',
-      body: { ...rest, waitSeconds: 0 },
+      body: { ...prepared, waitSeconds: 0 },
       timeoutMs: 60000,
     })
-    const final = await waitJob(runtime, job.id, clampWaitSeconds(rest.waitSeconds))
+    await trackTaskJob(taskContext, runtime, job?.id)
+    if (taskContext?.cancelled) {
+      return { content: [{ type: 'text', text: `任务 ${job?.id ?? ''} 已取消` }] }
+    }
+    const final = await waitJob(runtime, job.id, clampWaitSeconds(prepared.waitSeconds, taskContext), taskContext)
     const content = [{ type: 'text', text: formatJob(final ?? job) }]
     if (includeImage && final?.status === 'done') content.push(...(await inlineImages(runtime, final)))
     return { content }
   }
 
   if (name === 'imagen_batch') {
-    const { rest, includeImage } = stripMcpArgs(withPresetProvider(args))
-    const items = Array.isArray(rest.items) ? rest.items : []
+    const { rest, includeImage } = stripMcpArgs(args)
+    const preparedBatch = withPresetProvider(await prepareMcpGenerationArgs(runtime, rest, { allowReference: false }))
+    const items = Array.isArray(preparedBatch.items) ? preparedBatch.items : []
     if (items.length === 0) throw new ToolError('invalid_request', 'items 必须是非空数组')
     if (items.length > LIMITS.batch.maxItems) {
       throw new ToolError(
@@ -438,23 +646,22 @@ async function callTool(name, args, options) {
         `items 共 ${items.length} 条，超过单次上限 ${LIMITS.batch.maxItems} 条；本次未提交任何任务`,
       )
     }
-    const budget = clampWaitSeconds(rest.waitSeconds)
+    const budget = clampWaitSeconds(preparedBatch.waitSeconds, taskContext)
     const shared = {}
-    for (const key of ['presetId', 'variantId', 'generationTier', 'runtimePlan', 'provider', 'width', 'height', 'steps', 'cfg', 'lora']) {
-      if (rest[key] !== undefined && rest[key] !== null) shared[key] = rest[key]
+    for (const key of ['presetId', 'variantId', 'generationTier', 'runtimePlan', 'provider', 'width', 'height', 'steps', 'cfg', 'lora', 'loras', 'control']) {
+      if (preparedBatch[key] !== undefined && preparedBatch[key] !== null) shared[key] = preparedBatch[key]
     }
     const prepared = items.map((item) => {
       const request = { ...shared, prompt: item?.prompt }
       if (item?.negativePrompt !== undefined) request.negativePrompt = item.negativePrompt
       if (item?.seed !== undefined) request.seed = item.seed
       if (item?.saveTo !== undefined) request.saveTo = item.saveTo
-      if (item?.dependsOnIndex !== undefined) request.dependsOnIndex = item.dependsOnIndex
-      if (Array.isArray(rest.references)) request.references = rest.references
+      if (Array.isArray(preparedBatch.references)) request.references = preparedBatch.references
       return request
     })
     const batch = await apiFetch(runtime, '/api/jobs/batch', {
       method: 'POST',
-      body: { items: prepared, groupLabel: rest.groupLabel || 'MCP batch' },
+      body: { items: prepared, groupLabel: preparedBatch.groupLabel || 'MCP batch' },
       timeoutMs: 60000,
     })
     const submitted = (Array.isArray(batch?.jobs) ? batch.jobs : []).map((job, index) => ({
@@ -464,12 +671,15 @@ async function callTool(name, args, options) {
       error: null,
     }))
     if (submitted.length === 0) throw new ToolError('invalid_request', '批量提交未返回任何任务')
+    for (const record of submitted) {
+      if (record.jobId) await trackTaskJob(taskContext, runtime, record.jobId)
+    }
     const deadline = Date.now() + budget * 1000
     for (const record of submitted) {
-      if (!record.jobId) continue
+      if (!record.jobId || taskContext?.cancelled) continue
       const remaining = Math.max(0, deadline - Date.now())
       if (remaining <= 0) break
-      record.job = await waitJob(runtime, record.jobId, Math.ceil(remaining / 1000))
+      record.job = await waitJob(runtime, record.jobId, Math.ceil(remaining / 1000), taskContext)
     }
     const lines = [`批量任务 ${submitted.length} 条（预算 ${budget}s）：`]
     submitted.forEach((record, index) => {
@@ -519,7 +729,11 @@ async function callTool(name, args, options) {
     if (height) body.height = height
     if (rest.saveTo) body.saveTo = rest.saveTo
     const job = await apiFetch(runtime, '/api/generate', { method: 'POST', body, timeoutMs: 60000 })
-    const final = await waitJob(runtime, job.id, clampWaitSeconds(rest.waitSeconds))
+    await trackTaskJob(taskContext, runtime, job?.id)
+    if (taskContext?.cancelled) {
+      return { content: [{ type: 'text', text: `任务 ${job?.id ?? ''} 已取消` }] }
+    }
+    const final = await waitJob(runtime, job.id, clampWaitSeconds(rest.waitSeconds, taskContext), taskContext)
     const content = [{ type: 'text', text: formatJob(final ?? job) }]
     if (includeImage && final?.status === 'done') content.push(...(await inlineImages(runtime, final)))
     return { content }
@@ -614,16 +828,18 @@ async function callTool(name, args, options) {
       return { content: [{ type: 'text', text: lines.join('\n') }] }
     }
 
-    const waitBudgetMs = clampWaitSeconds(rest.waitSeconds) * 1000
+    const waitBudgetMs = clampWaitSeconds(rest.waitSeconds, taskContext) * 1000
     const deadline = Date.now() + waitBudgetMs
     const submitted = []
     const lines = []
     for (const imgPath of targetPaths) {
+      if (taskContext?.cancelled) break
       const body = { op, path: imgPath }
       if (typeof rest.model === 'string' && rest.model.trim()) body.model = rest.model.trim()
       if (rest.execution === 'local' || rest.execution === 'cloud') body.execution = rest.execution
       try {
         const res = await apiFetch(runtime, '/api/workshop/op', { method: 'POST', body, timeoutMs: 60000 })
+        await trackTaskJob(taskContext, runtime, res?.jobId)
         submitted.push({ path: imgPath, jobId: res.jobId })
       } catch (error) {
         lines.push(`提交失败（${imgPath}）：${error?.message || String(error)}`)
@@ -631,8 +847,9 @@ async function callTool(name, args, options) {
     }
     const content = []
     for (const item of submitted) {
+      if (taskContext?.cancelled) break
       const remainSec = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
-      const job = remainSec > 0 ? await waitJob(runtime, item.jobId, remainSec) : { id: item.jobId, status: 'queued' }
+      const job = remainSec > 0 ? await waitJob(runtime, item.jobId, remainSec, taskContext) : { id: item.jobId, status: 'queued' }
       lines.push(`${item.path} → ${formatJob(job)}`)
       if (includeImage && job?.status === 'done') content.push(...(await inlineImages(runtime, job)))
     }
@@ -722,6 +939,13 @@ async function callTool(name, args, options) {
     return { content: [{ type: 'text', text: lines.join('\n') }] }
   }
 
+  if (name === 'imagen_job_status') {
+    const jobId = String(args?.jobId ?? '').trim()
+    if (!jobId) throw new ToolError('invalid_request', 'jobId 不能为空')
+    const job = await apiFetch(runtime, '/api/job', { query: { id: jobId } })
+    return { content: [{ type: 'text', text: formatJob(job) }] }
+  }
+
   throw new ToolError('unknown_tool', `未知工具：${name}`)
 }
 
@@ -736,7 +960,7 @@ const STEP_OP_OF_TOOL = WORKSHOP_PIPELINE.stepOpOfTool
  * 提交走 `POST /api/generate` 的 `tool: 'mesh3d'`；可选的 `optimizePreset` 在生成成功后
  * 再调一次 `POST /api/mesh3d/optimize`，把那一步的分数与后端一并回报。
  */
-async function callMesh3d(runtime, args, includeImage) {
+async function callMesh3d(runtime, args, includeImage, taskContext = null) {
   const sourcePath = typeof args?.path === 'string' ? args.path.trim() : ''
   if (!sourcePath) throw new ToolError('invalid_request', 'path 不能为空')
 
@@ -749,7 +973,11 @@ async function callMesh3d(runtime, args, includeImage) {
   if (typeof args.saveTo === 'string' && args.saveTo.trim()) body.saveTo = args.saveTo.trim()
 
   const job = await apiFetch(runtime, '/api/generate', { method: 'POST', body, timeoutMs: 60000 })
-  const final = await waitJob(runtime, job.id, clampWaitSeconds(args?.waitSeconds))
+  await trackTaskJob(taskContext, runtime, job?.id)
+  if (taskContext?.cancelled) {
+    return { content: [{ type: 'text', text: `任务 ${job?.id ?? ''} 已取消` }] }
+  }
+  const final = await waitJob(runtime, job.id, clampWaitSeconds(args?.waitSeconds, taskContext), taskContext)
   const lines = [formatJob(final ?? job)]
   const content = []
 
@@ -788,7 +1016,7 @@ async function callMesh3d(runtime, args, includeImage) {
  * 两个执行入口，这里只负责按 `WORKSHOP_PIPELINE` 的步骤顺序把它们串起来，
  * 并在需要接下一步时等任务产出真实路径。
  */
-async function callPipeline(runtime, args) {
+async function callPipeline(runtime, args, taskContext = null) {
   const presetId = String(args?.presetId ?? '').trim()
   const preset = WORKSHOP_PIPELINE.presets.find((item) => item.id === presetId)
   if (!preset) {
@@ -805,7 +1033,7 @@ async function callPipeline(runtime, args) {
     throw new ToolError('invalid_request', `单次流水线最多 ${WORKSHOP_PIPELINE.maxImages} 张作品`)
   }
 
-  const budget = clampWaitSeconds(args?.waitSeconds)
+  const budget = clampWaitSeconds(args?.waitSeconds, taskContext)
   const deadline = Date.now() + budget * 1000
   const lines = [`流水线「${preset.label?.zh || preset.id}」：${paths.length} 张`]
   let succeeded = 0
@@ -814,6 +1042,7 @@ async function callPipeline(runtime, args) {
   let deadlineHit = false
 
   for (const imagePath of paths) {
+    if (taskContext?.cancelled) break
     if (deadlineHit) {
       failed += 1
       lines.push(`- ${imagePath}：等待预算用尽，未开始处理`)
@@ -822,6 +1051,7 @@ async function callPipeline(runtime, args) {
     let currentPath = imagePath
     let record = null
     for (const step of preset.steps) {
+      if (taskContext?.cancelled) break
       try {
         if (step.op === 'vectorize') {
           const vectorized = await apiFetch(runtime, '/api/workshop/vectorize', {
@@ -835,13 +1065,18 @@ async function callPipeline(runtime, args) {
         const body = { op: STEP_OP_OF_TOOL[step.op], path: currentPath }
         if (args?.execution === 'local' || args?.execution === 'cloud') body.execution = args.execution
         const submitted = await apiFetch(runtime, '/api/workshop/op', { method: 'POST', body, timeoutMs: 60000 })
+        await trackTaskJob(taskContext, runtime, submitted?.jobId)
+        if (taskContext?.cancelled) {
+          record = { ok: false, text: `已取消于 ${step.op}` }
+          break
+        }
         const remainSec = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
         if (remainSec <= 0) {
           deadlineHit = true
           record = { ok: false, pending: true, text: `任务 ${submitted.jobId} 已提交（预算用尽，未等待完成）` }
           break
         }
-        const job = await waitJob(runtime, submitted.jobId, remainSec)
+        const job = await waitJob(runtime, submitted.jobId, remainSec, taskContext)
         if (job?.status === 'failed' || job?.status === 'cancelled') {
           record = { ok: false, text: `失败于 ${step.op}（${job?.error?.message || job.status}）` }
           break
@@ -919,6 +1154,16 @@ function startTask(name, args, options, { precompleted = null } = {}) {
     : new Promise((resolve) => {
         resolveDone = resolve
       })
+  const taskContext = precompleted
+    ? null
+    : {
+        isAsyncTask: true,
+        cancelled: false,
+        runtime: null,
+        jobIds: new Set(),
+        abortController: new AbortController(),
+        task: null,
+      }
   const task = {
     taskId,
     name,
@@ -929,15 +1174,17 @@ function startTask(name, args, options, { precompleted = null } = {}) {
     result: precompleted,
     error: null,
     statusMessage: '',
+    taskContext,
     donePromise,
     resolveDone,
   }
+  if (taskContext) taskContext.task = task
   taskStore.set(taskId, task)
   if (precompleted) return taskView(task)
   log(`task ${taskId} started for ${name}`)
   void (async () => {
     try {
-      const result = await callTool(name, args, options)
+      const result = await callTool(name, args, options, taskContext)
       // 取消后不覆写终态：防止后台回调把已 cancelled 的任务改写回 completed。
       if (task.status === 'cancelled') return
       task.result = result
@@ -995,14 +1242,25 @@ async function getTaskResult(taskId) {
   return task.result
 }
 
-/** `tasks/cancel`：只标记取消；已完成的保留结果，未完成的置为 cancelled。 */
-function cancelTask(taskId) {
+/** `tasks/cancel`：标记取消并联动调用 Host `POST /api/job/cancel` 中止底层 GPU 任务。 */
+async function cancelTask(taskId) {
   pruneTasks()
   const task = taskStore.get(String(taskId ?? ''))
   if (!task) return null
   if (MCP_TASKS.terminalStatuses.includes(task.status)) return taskView(task)
   task.status = 'cancelled'
-  task.statusMessage = '已由客户端取消（Host 侧任务不会因此中断，需要时请用 imagen_cancel）'
+  if (task.taskContext) {
+    task.taskContext.cancelled = true
+    task.taskContext.abortController?.abort()
+  }
+  const jobIds = task.taskContext ? [...task.taskContext.jobIds] : []
+  const runtime = task.taskContext?.runtime ?? null
+  if (runtime && jobIds.length > 0) {
+    await Promise.allSettled(jobIds.map((jobId) => cancelHostJob(runtime, jobId)))
+  }
+  task.statusMessage = jobIds.length > 0
+    ? `已由客户端取消，并已向 Host 发送取消请求（${jobIds.join(', ')}）`
+    : '已由客户端取消（等待提交返回后自动中止 Host 任务）'
   task.lastUpdatedAt = new Date().toISOString()
   task.finishedAtMs = Date.now()
   task.resolveDone?.()
@@ -1101,7 +1359,7 @@ async function runStdio(options) {
   })
 
   server.setRequestHandler(CancelTaskRequestSchema, async (request) => {
-    const view = cancelTask(request.params?.taskId)
+    const view = await cancelTask(request.params?.taskId)
     if (!view) throw new Error(`未知任务：${request.params?.taskId}`)
     return view
   })

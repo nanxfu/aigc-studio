@@ -44,7 +44,7 @@ function json(res, code, payload) {
 
 /** mock 本地 API：只实现 MCP 用到的 6 条路由。 */
 function createMockApi() {
-  const state = { calls: [], authFailures: 0, jobs: new Map(), generateBodies: [], batchBodies: [], sessionBodies: [], workshopOps: [], meshOptimizeBodies: [] }
+  const state = { calls: [], authFailures: 0, jobs: new Map(), generateBodies: [], batchBodies: [], sessionBodies: [], workshopOps: [], meshOptimizeBodies: [], cancelBodies: [] }
   let sequence = 0
   const server = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
@@ -80,7 +80,8 @@ function createMockApi() {
       const file = isMesh ? '01.glb' : '01.png'
       state.jobs.set(id, {
         id,
-        status: 'done',
+        status: body.prompt === 'running-cancel-test' ? 'running' : body.prompt === 'multi-poll-async-test' ? 'running' : 'done',
+        _pollsRemaining: body.prompt === 'multi-poll-async-test' ? 2 : 0,
         seconds: 1.2,
         tool: body.tool ?? 'generate',
         presetId: body.presetId ?? (isMesh ? body.mesh3d?.model ?? 'hunyuan3d-2mini' : 'sdxl-lightning'),
@@ -143,12 +144,19 @@ function createMockApi() {
         json(res, 404, { message: '任务不存在' })
         return
       }
+      if (job._pollsRemaining > 0) {
+        job._pollsRemaining -= 1
+        if (job._pollsRemaining === 0) job.status = 'done'
+      }
       json(res, 200, job)
       return
     }
     if (req.method === 'POST' && url.pathname === '/api/job/cancel') {
       const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
-      json(res, 200, { ok: true, disposition: 'dequeued', job: state.jobs.get(body.id) ?? null })
+      state.cancelBodies.push(body)
+      const job = state.jobs.get(body.id) ?? null
+      if (job && job.status === 'running') job.status = 'cancelled'
+      json(res, 200, { ok: true, disposition: 'dequeued', job })
       return
     }
     if (req.method === 'GET' && url.pathname === '/api/state') {
@@ -221,7 +229,29 @@ function createMockApi() {
       return
     }
     if (req.method === 'GET' && url.pathname === '/api/lora-recipes') {
-      json(res, 200, { ok: true, recipes: [{ id: 'rec_1', name: '游戏像素配方', basePresetId: 'flux2-klein-4b', family: 'flux2', loras: [] }] })
+      json(res, 200, {
+        ok: true,
+        recipes: [{
+          id: 'rec_1',
+          name: '游戏像素配方',
+          basePresetId: 'flux2-klein-4b',
+          family: 'flux2',
+          loras: [{ mode: 'single', id: 'pixel-art', source: 'hf', scale: 0.9, trigger: 'PXART4' }],
+          params: { steps: 6, cfg: 1 },
+          promptPrefix: 'pixel game icon',
+        }],
+      })
+      return
+    }
+    if (req.method === 'GET' && url.pathname === '/api/poses/asset') {
+      const buf = Buffer.alloc(24)
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(buf, 0)
+      buf.writeUInt32BE(13, 8)
+      buf.write('IHDR', 12, 'latin1')
+      buf.writeUInt32BE(512, 16)
+      buf.writeUInt32BE(512, 20)
+      res.writeHead(200, { 'content-type': 'image/png', 'content-length': buf.length })
+      res.end(buf)
       return
     }
     if (req.method === 'GET' && url.pathname === '/api/poses/catalog') {
@@ -340,9 +370,9 @@ async function main() {
       assert.equal(session.initialized.serverInfo?.name, 'aigc-studio')
     })
 
-    await check('tools/list 返回 12 个工具且含 JSON Schema', async () => {
+    await check('tools/list 返回 13 个工具且含 JSON Schema', async () => {
       const result = await session.client.request('tools/list', {})
-      assert.equal(result.tools.length, 12)
+      assert.equal(result.tools.length, 13)
       assert.deepEqual(
         result.tools.map((tool) => tool.name),
         [
@@ -358,6 +388,7 @@ async function main() {
           'imagen_poses',
           'imagen_mesh3d',
           'imagen_pipeline',
+          'imagen_job_status',
         ],
       )
       for (const tool of result.tools) {
@@ -611,7 +642,8 @@ async function main() {
       assert.match(payload.content[0].text, /outputs\//)
     })
 
-    await check('tasks/cancel 后后台回调不会把 cancelled 覆写回 completed', async () => {
+    await check('tasks/cancel 后后台回调不会把 cancelled 覆写回 completed，且联动取消 Host 任务', async () => {
+      const cancelCallsBefore = api.state.calls.filter((c) => c === 'POST /api/job/cancel').length
       const created = await session.client.request('tools/call', {
         name: 'imagen_generate',
         arguments: { prompt: 'slow-cancel-test', count: 1, waitSeconds: 2 },
@@ -621,14 +653,115 @@ async function main() {
       assert.equal(created.task.status, 'working')
       const cancelled = await session.client.request('tasks/cancel', { taskId })
       assert.equal(cancelled.status, 'cancelled')
-      // 等慢请求的后台回调执行完毕，确认状态仍停留在 cancelled。
+      // 等慢请求的后台回调执行完毕，确认状态仍停留在 cancelled 且联动调用了 POST /api/job/cancel。
       await new Promise((resolve) => setTimeout(resolve, 350))
       const after = await session.client.request('tasks/get', { taskId })
       assert.equal(after.status, 'cancelled')
+      const cancelCallsAfter = api.state.calls.filter((c) => c === 'POST /api/job/cancel').length
+      assert.ok(cancelCallsAfter > cancelCallsBefore, 'tasks/cancel 应联动调用 Host POST /api/job/cancel')
       await assert.rejects(
         () => session.client.request('tasks/result', { taskId }),
         /任务已取消/,
       )
+    })
+
+    await check('tasks/cancel 对运行中 Host 任务立即联动 POST /api/job/cancel，且异步 Task 支持多轮轮询', async () => {
+      const cancelCountBefore = api.state.cancelBodies.length
+      const created = await session.client.request('tools/call', {
+        name: 'imagen_generate',
+        arguments: { prompt: 'running-cancel-test', count: 1 },
+        task: { ttl: 60000 },
+      })
+      const taskId = created.task.taskId
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      const cancelled = await session.client.request('tasks/cancel', { taskId })
+      assert.equal(cancelled.status, 'cancelled')
+      assert.ok(api.state.cancelBodies.length > cancelCountBefore, '应对运行中的 Host jobId 调用 /api/job/cancel')
+
+      const asyncDone = await session.client.request('tools/call', {
+        name: 'imagen_generate',
+        arguments: { prompt: 'multi-poll-async-test', count: 1 },
+        task: { ttl: 60000 },
+      })
+      const result = await session.client.request('tasks/result', { taskId: asyncDone.task.taskId })
+      assert.match(result.content[0].text, /done/)
+    })
+
+    await check('imagen_batch 不透传 Schema 未声明的 dependsOnIndex 字段', async () => {
+      const result = await session.client.request('tools/call', {
+        name: 'imagen_batch',
+        arguments: {
+          items: [{ prompt: 'first' }, { prompt: 'second', dependsOnIndex: [0] }],
+          waitSeconds: 2,
+        },
+      })
+      assert.equal(result.isError, undefined)
+      const submittedItems = api.state.batchBodies.at(-1)?.items ?? []
+      assert.equal(submittedItems.length, 2)
+      assert.equal(submittedItems[1].dependsOnIndex, undefined, '未在 batchItemParameters 声明的 dependsOnIndex 不应死透传')
+    })
+
+    await check('Phase 2：MCP imagen_job_status、loraRecipeId 展开、controlnet(poseId) 与 reference 互斥', async () => {
+      // 1) imagen_job_status
+      const statusRes = await session.client.request('tools/call', {
+        name: 'imagen_job_status',
+        arguments: { jobId: 'j_mcp_1' },
+      })
+      assert.equal(statusRes.isError, undefined)
+      assert.match(statusRes.content[0].text, /任务 j_mcp_1/)
+
+      // 2) loraRecipeId 展开
+      const recipeGen = await session.client.request('tools/call', {
+        name: 'imagen_generate',
+        arguments: { prompt: 'potion', loraRecipeId: 'rec_1', waitSeconds: 1 },
+      })
+      assert.equal(recipeGen.isError, undefined)
+      const recipeBody = api.state.generateBodies.at(-1)
+      assert.equal(recipeBody.presetId, 'flux2-klein-4b')
+      assert.equal(recipeBody.steps, 6)
+      assert.equal(recipeBody.cfg, 1)
+      assert.equal(recipeBody.lora.id, 'pixel-art')
+      assert.match(recipeBody.prompt, /^pixel game icon, potion/)
+
+      // 3) controlnet(poseId)
+      const poseGen = await session.client.request('tools/call', {
+        name: 'imagen_generate',
+        arguments: {
+          prompt: 'hero',
+          presetId: 'biglust-v16',
+          controlnet: { poseId: 'pose_sword_front', mode: 'depth', strength: 0.75, end: 0.85 },
+          waitSeconds: 1,
+        },
+      })
+      assert.equal(poseGen.isError, undefined)
+      const poseBody = api.state.generateBodies.at(-1)
+      assert.equal(poseBody.control.mode, 'depth')
+      assert.equal(poseBody.control.poseId, 'pose_sword_front')
+      assert.ok(poseBody.control.image)
+
+      // 4) reference 与 references 互斥拒绝
+      const mixedRef = await session.client.request('tools/call', {
+        name: 'imagen_generate',
+        arguments: {
+          prompt: 'bad',
+          reference: { path: 'outputs/a/01.png', strength: 0.6 },
+          references: ['outputs/b/01.png'],
+        },
+      })
+      assert.equal(mixedRef.isError, true)
+      assert.match(mixedRef.content[0].text, /互斥/)
+
+      // 5) lora / loraRecipeId 与 loras 互斥拒绝
+      const mixedLora = await session.client.request('tools/call', {
+        name: 'imagen_generate',
+        arguments: {
+          prompt: 'bad lora mix',
+          loraRecipeId: 'rec_1',
+          loras: [{ id: 'pixel-art' }],
+        },
+      })
+      assert.equal(mixedLora.isError, true)
+      assert.match(mixedLora.content[0].text, /互斥/)
     })
 
     await check('stdout 只有 JSON-RPC，没有日志噪声', () => {

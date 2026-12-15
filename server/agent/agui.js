@@ -13,10 +13,13 @@
  */
 
 import { INTENT, LIMITS, RATIO_IDS } from '../../shared/contract.js'
+import { LORA_SCALE_BOUNDS, normalizeLoraSpec } from '../../shared/game-styles.js'
+import { LORA_FAMILIES } from '../../shared/lora-card.js'
 import { DEFAULT_PRESET, PRESETS, presetById } from '../../shared/models.js'
 import { CLOUD_PRESET_ID_PATTERN, allCloudPresetsFor, cloudPresetById } from '../../shared/image-providers.js'
 import { promptMaxCharsOf, presetAvailableForProvider, presetProvidersOf } from '../../shared/models-guide.js'
 import { resolveVariant } from '../../shared/variants.js'
+import { normalizeReferences } from '../jobs/validator.js'
 import { buildInspectBlocks } from './inspect.js'
 import { agentSkillById, agentSkillIds } from './skills/index.js'
 import { currentTurnContext } from './turn-context.js'
@@ -220,6 +223,29 @@ export function registerAguiTools(registry, options = {}) {
         width: { type: 'integer', description: `可选宽度 ${LIMITS.width.min}-${LIMITS.width.max}` },
         height: { type: 'integer', description: `可选高度 ${LIMITS.height.min}-${LIMITS.height.max}` },
         count: { type: 'integer', description: `张数 ${LIMITS.count.min}-${LIMITS.count.max}，默认 1` },
+        steps: { type: 'integer', description: `可选：采样步数 ${LIMITS.steps.min}-${LIMITS.steps.max}，省略用模型推荐值` },
+        cfg: { type: 'number', description: `可选：CFG 引导强度 ${LIMITS.cfg.min}-${LIMITS.cfg.max}，省略用模型推荐值` },
+        lora: {
+          type: 'object',
+          additionalProperties: false,
+          description: '可选：挂载风格 LoRA（先调用 imagen_loras 确认可用 id / assetId 与底座兼容）',
+          properties: {
+            id: { type: 'string', description: '内置风格 LoRA id（或 none）' },
+            repo: { type: 'string', description: '自定义 Hugging Face 仓库，格式 owner/repo' },
+            weight: { type: 'string', description: '自定义权重文件名，必须以 .safetensors 结尾' },
+            family: { type: 'string', enum: [...LORA_FAMILIES], description: '自定义 LoRA 底座家族' },
+            basePresetId: { type: 'string', description: '自定义 LoRA 对应的模型预设 id' },
+            source: { type: 'string', enum: ['local'], description: '引用已导入的本地 LoRA 资产，仅 local-gpu' },
+            assetId: { type: 'string', description: '本地 LoRA 导入返回的 SHA-256 资产 ID' },
+            scale: { type: 'number', description: `LoRA 强度 ${LORA_SCALE_BOUNDS.min}-${LORA_SCALE_BOUNDS.max}` },
+            trigger: { type: 'string', description: '可选触发词' },
+          },
+        },
+        references: {
+          type: 'array',
+          items: { type: 'string' },
+          description: `可选：1-${LIMITS.referenceImages.maxCount} 张 outputs/ 内参考图相对路径（仅 supportsReference 模型）`,
+        },
         seed: { type: 'integer', description: '可选：固定种子（仅在用户要求复现构图时填写）' },
         notes: { type: 'string', description: '可选：给用户看的补充说明（中文，最多 200 字）' },
       },
@@ -242,12 +268,43 @@ export function registerAguiTools(registry, options = {}) {
       const height = clampInt(args.height, LIMITS.height.min, LIMITS.height.max, preset?.size || null)
       const seedNumber = intOf(args.seed)
       const seed = seedNumber !== null && seedNumber >= 0 ? seedNumber : null
+      const explicitSteps = args.steps !== undefined && args.steps !== null && args.steps !== '' && Number.isFinite(Number(args.steps))
+        ? clampInt(args.steps, LIMITS.steps.min, LIMITS.steps.max, null)
+        : null
+      const explicitCfg = args.cfg !== undefined && args.cfg !== null && args.cfg !== '' && Number.isFinite(Number(args.cfg))
+        ? Math.round(Math.min(LIMITS.cfg.max, Math.max(LIMITS.cfg.min, Number(args.cfg))) * 100) / 100
+        : null
+      const loraNorm = args.lora ? normalizeLoraSpec(args.lora) : null
+      const lora = loraNorm?.ok && loraNorm.value ? loraNorm.value : null
+      const references = (() => {
+        if (!Array.isArray(args.references) || args.references.length === 0) return []
+        const maxRefs = Number(LIMITS.referenceImages?.maxCount) || 2
+        const valid = []
+        const seen = new Set()
+        for (const rawPath of args.references) {
+          if (typeof rawPath !== 'string') continue
+          const checked = normalizeReferences([rawPath])
+          if (!checked.ok || !checked.value?.[0]) continue
+          const p = checked.value[0]
+          if (seen.has(p)) continue
+          seen.add(p)
+          valid.push(p)
+          if (valid.length >= maxRefs) break
+        }
+        return valid
+      })()
+      const finalSteps = explicitSteps !== null ? explicitSteps : variant?.steps
+      const finalCfg = explicitCfg !== null ? explicitCfg : variant?.cfg
       const proposal = {
         summaryZh: textOf(args.summaryZh, INTENT.summaryMaxChars),
         prompt,
         negativePrompt: textOf(args.negativePrompt, LIMITS.negativePrompt.maxChars),
         presetId,
-        ...(variant ? { variantId: variant.id, steps: variant.steps, cfg: variant.cfg } : {}),
+        ...(variant ? { variantId: variant.id } : {}),
+        ...(typeof finalSteps === 'number' ? { steps: finalSteps } : {}),
+        ...(typeof finalCfg === 'number' ? { cfg: finalCfg } : {}),
+        ...(lora ? { lora } : {}),
+        ...(references.length > 0 ? { references } : {}),
         ratioId,
         width,
         height,

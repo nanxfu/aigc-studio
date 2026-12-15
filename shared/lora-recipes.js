@@ -215,3 +215,49 @@ export function recipeToFormPatch(recipe, currentForm = {}) {
 
   return patch
 }
+
+/**
+ * 将已保存 LoRA 配方展开为提交参数（补全 basePresetId / steps / cfg / promptPrefix / negativePrefix / 主 LoRA）。
+ * 用于 imagen_generate 与 imagen_batch 在队列层尚未直接支持 loraRecipeId 时的提交前展开。
+ */
+export function expandLoraRecipeRequest(args, recipe) {
+  if (!recipe || typeof recipe !== 'object') {
+    return { ok: false, message: '未找到匹配的 LoRA 配方' }
+  }
+  const next = { ...(args && typeof args === 'object' ? args : {}) }
+  const patch = recipeToFormPatch(recipe, {
+    prompt: typeof next.prompt === 'string' ? next.prompt : '',
+    negativePrompt: typeof next.negativePrompt === 'string' ? next.negativePrompt : '',
+  })
+  if (!next.presetId && patch.presetId) next.presetId = patch.presetId
+  if (next.steps === undefined && patch.steps !== undefined) next.steps = patch.steps
+  if (next.cfg === undefined && patch.cfg !== undefined) next.cfg = patch.cfg
+  if (patch.prompt !== undefined && typeof next.prompt === 'string') next.prompt = patch.prompt
+  if (patch.negativePrompt !== undefined && typeof next.negativePrompt === 'string') {
+    next.negativePrompt = patch.negativePrompt
+  }
+  if (Array.isArray(next.items)) {
+    next.items = next.items.map((item) => {
+      if (!item || typeof item !== 'object') return item
+      const itemPatch = recipeToFormPatch(recipe, {
+        prompt: typeof item.prompt === 'string' ? item.prompt : '',
+        negativePrompt: typeof item.negativePrompt === 'string' ? item.negativePrompt : '',
+      })
+      return {
+        ...item,
+        ...(itemPatch.prompt !== undefined ? { prompt: itemPatch.prompt } : {}),
+        ...(itemPatch.negativePrompt !== undefined ? { negativePrompt: itemPatch.negativePrompt } : {}),
+      }
+    })
+  }
+  if (!next.lora && patch.styleLora) {
+    const clean = { ...patch.styleLora }
+    delete clean.dual
+    next.lora = clean
+  }
+  return {
+    ok: true,
+    args: next,
+    extraLoras: Math.max(0, (Array.isArray(recipe.loras) ? recipe.loras.length : 0) - 1),
+  }
+}

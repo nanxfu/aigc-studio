@@ -34,7 +34,7 @@ node mcp/server.mjs --print-config
 ```
 
 把 `mcpServers` 段合并进客户端配置（Claude Desktop：`claude_desktop_config.json`；Cursor：
-`~/.cursor/mcp.json`），重启客户端即可看到 7 个 `imagen_*` 工具。
+`~/.cursor/mcp.json`），重启客户端即可看到 13 个 `imagen_*` 工具。
 
 自定义发现文件位置：
 
@@ -47,16 +47,23 @@ node mcp/server.mjs --runtime D:\somewhere\runtime.json
 
 | 工具 | 本地 API | 说明 |
 | :--- | :--- | :--- |
-| `imagen_generate` | `POST /api/generate` + `GET /api/job` | 文生图；`waitSeconds` 默认 60、上限 300，超时返回 jobId（任务继续） |
-| `imagen_batch` | 逐条 `POST /api/generate` | 共享总预算，单条失败隔离 |
+| `imagen_generate` | `POST /api/generate` + `GET /api/job` | 文生图；同步 `waitSeconds` 默认 60、上限 300，异步 MCP Task 可分段续期至 1800 秒 |
 | `imagen_upscale` | `POST /api/generate`（`tool=upscale`） | 源图必须在工作区 `outputs/` 内 |
+| `imagen_batch` | `POST /api/jobs/batch` + `GET /api/job` | 批量入队、单条失败隔离、共享总等待预算 |
+| `imagen_recipes` | 本地 `shared/recipes.js` | 纯函数，不请求服务 |
+| `imagen_session` | `GET /api/state`、`POST /api/session/start|stop` | `action: start \| stop \| status` |
 | `imagen_history` | `GET /api/history` | 最近产物路径与提示词 |
 | `imagen_cancel` | `POST /api/job/cancel` | 排队/运行中语义与 UI 一致 |
-| `imagen_session` | `GET /api/state`、`POST /api/session/start|stop` | `action: start | stop | status` |
-| `imagen_recipes` | 本地 `shared/recipes.js` | 纯函数，不请求服务 |
+| `imagen_workshop` | `POST /api/workshop/op` / `POST /api/workshop/vectorize` | 工坊抠图 / PBR / 深度 / 重打光 / 本机 SVG 矢量化 |
+| `imagen_loras` | 本地目录 + `GET /api/local-gpu/loras` / `/api/lora-recipes` | 只读检索内置风格 LoRA、本地 LoRA 与配方 |
+| `imagen_poses` | `GET /api/poses/catalog` | 只读检索 5 视角姿势库 |
+| `imagen_mesh3d` | `POST /api/generate`（`tool=mesh3d`）+ `/api/mesh3d/optimize` | 透明底单物体图转 3D `.glb` 及可选减面 |
+| `imagen_pipeline` | `POST /api/workshop/op` + `/api/workshop/vectorize` | 批量顺序执行工坊算子链 |
+| `imagen_job_status` | `GET /api/job` | 只读查询任务实时状态、采样进度、产物路径与错误码 |
 
-默认返回文本（工作区相对路径 + 可读摘要）。`imagen_generate` / `imagen_batch` / `imagen_upscale`
+默认返回文本（工作区相对路径 + 可读摘要）。`imagen_generate` / `imagen_batch` / `imagen_upscale` / `imagen_workshop` / `imagen_mesh3d`
 支持可选参数 `includeImage: true`，追加图片内容块；默认关闭，避免几 MB 的 base64 卡住客户端。
+异步长任务支持 MCP Tasks（`tools/call` 携带 `task` 参数）：客户端通过 `tasks/get` / `tasks/result` 轮询进度与结果，`tasks/cancel` 会联动调用 `POST /api/job/cancel` 中止底层 GPU 任务。
 
 ## 安全边界
 

@@ -50,6 +50,25 @@ const log = createLogger({ scope: 'agent-route' })
 /** 请求体上限：对话历史不需要大到能撑爆内存。 */
 const MAX_BODY_MESSAGES = 40
 
+function workshopPerceptionOf(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const scene = typeof value.scene === 'string' ? value.scene.trim().slice(0, 64) : ''
+  if (!scene) return null
+  const recommendedTools = Array.isArray(value.recommendedTools)
+    ? [...new Set(value.recommendedTools
+      .filter((item) => typeof item === 'string' && item.trim())
+      .map((item) => item.trim().slice(0, 40)))].slice(0, 6)
+    : []
+  const score = Number(value.professionalScore)
+  const source = typeof value.source === 'string' ? value.source.trim().slice(0, 32) : ''
+  return {
+    scene,
+    ...(recommendedTools.length > 0 ? { recommendedTools } : {}),
+    ...(Number.isFinite(score) && score >= 0 && score <= 1 ? { professionalScore: Math.round(score * 1000) / 1000 } : {}),
+    ...(source ? { source } : {}),
+  }
+}
+
 /** 读客户端上报的舞台焦点：只保留白名单字段，其它一律丢弃。 */
 function stageOf(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -58,6 +77,7 @@ function stageOf(value) {
   const width = Number(value.width)
   const height = Number(value.height)
   const seed = Number(value.seed)
+  const workshopPerception = workshopPerceptionOf(value.workshopPerception)
   return {
     imagePath,
     presetId: typeof value.presetId === 'string' ? value.presetId.trim().slice(0, 80) : '',
@@ -65,6 +85,7 @@ function stageOf(value) {
     height: Number.isFinite(height) && height > 0 ? Math.round(height) : null,
     seed: Number.isFinite(seed) && seed >= 0 ? Math.trunc(seed) : null,
     prompt: typeof value.prompt === 'string' ? value.prompt.trim().slice(0, LIMITS.prompt.maxChars) : '',
+    ...(workshopPerception ? { workshopPerception } : {}),
   }
 }
 
@@ -281,6 +302,19 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
             maxRounds: Math.max(1, Math.min(4, Math.trunc(maxRounds))),
           }
         })()
+        const pipelineBudget = (() => {
+          const raw = body?.pipelineBudget
+          if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+            const stepCount = Number(raw.steps)
+            if (Number.isFinite(stepCount) && stepCount > 0) {
+              return { steps: Math.max(1, Math.min(6, Math.trunc(stepCount))) }
+            }
+          }
+          if (lastUserText(messages).startsWith('直接执行已确认的流水线')) {
+            return { steps: 4 }
+          }
+          return undefined
+        })()
         const backends = await (async () => {
           try {
             const value = typeof getBackends === 'function' ? await getBackends() : []
@@ -387,8 +421,17 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
         const agent = await getRuntime()
         if (!wantsStream) {
           try {
-            const result = await agent.run({ messages, system, stage, locale, provider, exploreBudget, requestedModelId,
-              allowedPresetIds: promptPresets.map((item) => item.id) })
+            const result = await agent.run({
+              messages,
+              system,
+              stage,
+              locale,
+              provider,
+              exploreBudget,
+              ...(pipelineBudget ? { pipelineBudget } : {}),
+              requestedModelId,
+              allowedPresetIds: promptPresets.map((item) => item.id),
+            })
             return sendJson(res, 200, result)
           } catch (error) {
             const code = typeof error?.code === 'string' ? error.code : 'agent_failed'
@@ -422,6 +465,7 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
             requestedModelId,
             allowedPresetIds: promptPresets.map((item) => item.id),
             exploreBudget,
+            ...(pipelineBudget ? { pipelineBudget } : {}),
             signal: abortController.signal,
             onEvent(event) {
               if (!closed) writeEvent(res, event)

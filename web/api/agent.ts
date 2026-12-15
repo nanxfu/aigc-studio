@@ -14,6 +14,7 @@ export interface StreamAgentChatInput {
   stage?: { imagePath?: string; [key: string]: unknown } | null
   references?: unknown[]
   exploreBudget?: { maxRounds?: number; maxImages?: number } | null
+  pipelineBudget?: { steps?: number } | null
   signal?: AbortSignal
   onEvent?: (event: Record<string, any>) => void
 }
@@ -27,6 +28,7 @@ export async function streamAgentChat({
   stage,
   references,
   exploreBudget,
+  pipelineBudget,
   signal,
   onEvent,
 }: StreamAgentChatInput = {}) {
@@ -67,6 +69,9 @@ export async function streamAgentChat({
                 maxImages: Number(exploreBudget.maxImages),
               },
             }
+          : {}),
+        ...(pipelineBudget && typeof pipelineBudget === 'object' && Number.isFinite(Number(pipelineBudget.steps))
+          ? { pipelineBudget: { steps: Number(pipelineBudget.steps) } }
           : {}),
         stream: true,
       }),

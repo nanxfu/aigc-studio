@@ -6,8 +6,10 @@
  */
 
 import { LIMITS, RATIO_IDS } from '../../shared/contract.js'
+import { normalizeLoraSpec } from '../../shared/game-styles.js'
 import { promptMaxCharsOf } from '../../shared/models-guide.js'
 import { historyMessages, normalizeClarify, normalizeModelHint } from '../../shared/validation.js'
+import { referenceItemOf, referencePathsOf } from './reference.js'
 
 /**
  * 意图确认卡上可直接编辑的字段：提示词、排除项、生成张数。
@@ -123,8 +125,16 @@ export function intentFormPatch(intent, ratios, options = {}) {
   }
   patch.count = intentCount(intent.count)
   if (typeof intent.variantId === 'string') patch.variantId = intent.variantId
-  if (typeof intent.steps === 'number') patch.steps = intent.steps
-  if (typeof intent.cfg === 'number') patch.cfg = intent.cfg
+  if (typeof intent.steps === 'number' && Number.isFinite(intent.steps)) patch.steps = intent.steps
+  if (typeof intent.cfg === 'number' && Number.isFinite(intent.cfg)) patch.cfg = intent.cfg
+  if (intent.lora && typeof intent.lora === 'object') {
+    const loraNorm = normalizeLoraSpec(intent.lora)
+    if (loraNorm.ok && loraNorm.value) patch.styleLora = loraNorm.value
+  }
+  if (Array.isArray(intent.references) && intent.references.length > 0) {
+    const refItems = intent.references.map(referenceItemOf).filter(Boolean)
+    if (refItems.length > 0) patch.references = refItems
+  }
   if (options && options.negativeActive === true) patch.negative = intentNegative(intent.negative)
   return patch
 }
@@ -161,11 +171,20 @@ export function intentOverrides(intent, options = {}) {
   const prompt = intent && typeof intent.prompt === 'string' ? intent.prompt.trim() : ''
   if (!prompt) return null
   const negativeActive = Boolean(options && options.negativeActive === true)
-  return {
+  const overrides = {
     prompt,
     count: intentCount(intent.count),
     negativePrompt: negativeActive ? intentNegative(intent.negative) : '',
   }
+  if (typeof intent.steps === 'number' && Number.isFinite(intent.steps)) overrides.steps = intent.steps
+  if (typeof intent.cfg === 'number' && Number.isFinite(intent.cfg)) overrides.cfg = intent.cfg
+  if (intent.lora && typeof intent.lora === 'object') {
+    const loraNorm = normalizeLoraSpec(intent.lora)
+    if (loraNorm.ok && loraNorm.value) overrides.lora = loraNorm.value
+  }
+  const refs = referencePathsOf(intent.references)
+  if (refs.length > 0) overrides.references = refs
+  return overrides
 }
 
 /** 上一张图可复用的种子；缺失或非法返回 null。 */

@@ -37,7 +37,7 @@ import { negativePromptActive, promptMaxCharsOf, stepModeOf } from '../../../sha
 import { localGpuAssetOf } from '../../../shared/local-gpu-ui.js'
 import { normalizeHiresFix } from '../../../shared/hires-fix.js'
 import { providerVariantPatch } from '../../../shared/variants.js'
-import { supportsStyleLora } from '../../../shared/game-styles.js'
+import { normalizeLoraSpec, supportsStyleLora } from '../../../shared/game-styles.js'
 
 import { useRuntimePlanQuery } from '../../query/useCatalogQueries.ts'
 import { useControlNetEditQuery } from '../../query/useControlNetQueries.ts'
@@ -1291,8 +1291,16 @@ export function useStudioForm({
     }
     if (intent.presetId === formRef.current.presetId) {
       if (typeof intent.variantId === 'string') patch.variantId = intent.variantId
-      if (typeof intent.steps === 'number') patch.steps = intent.steps
-      if (typeof intent.cfg === 'number') patch.cfg = intent.cfg
+      if (typeof intent.steps === 'number' && Number.isFinite(intent.steps)) patch.steps = intent.steps
+      if (typeof intent.cfg === 'number' && Number.isFinite(intent.cfg)) patch.cfg = intent.cfg
+      if (intent.lora && typeof intent.lora === 'object') {
+        const loraNorm = normalizeLoraSpec(intent.lora)
+        if (loraNorm.ok && loraNorm.value) patch.styleLora = loraNorm.value
+      }
+    }
+    if (Array.isArray(intent.references) && intent.references.length > 0) {
+      const refItems = intent.references.map(referenceItemOf).filter(Boolean)
+      if (refItems.length > 0) patch.references = refItems
     }
     const ratio = DEFAULT_RATIOS.find((item) => item.id === intent.ratioId)
     if (ratio) {

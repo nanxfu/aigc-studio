@@ -47,6 +47,7 @@ const TOOL_NAMES = [
   'imagen_cancel',
   'imagen_generate',
   'imagen_history',
+  'imagen_job_status',
   'imagen_loras',
   'imagen_mesh3d',
   'imagen_pipeline',
@@ -154,7 +155,7 @@ function createFakeQueue({ submitFailures = {}, jobStates = {} } = {}) {
 }
 
 /** 创建注册好工具的环境。 */
-function createTools(workspace, queueOptions = {}) {
+function createTools(workspace, queueOptions = {}, extraDeps = {}) {
   const registered = []
   const ctx = {
     tools: { register: (tool) => registered.push(tool) },
@@ -165,6 +166,7 @@ function createTools(workspace, queueOptions = {}) {
     queue,
     session: { snapshot: () => ({ state: 'ready' }) },
     defaultPreset: 'sdxl-lightning',
+    ...extraDeps,
   })
   return {
     registered,
@@ -184,7 +186,7 @@ async function main() {
   // 夹具用旧目录名 imagen-output/：预建目录固定为 legacy 探测结果（兼容路径）。
   await mkdir(join(workspace, 'imagen-output'), { recursive: true })
 
-  await check('工具注册：12 个工具均带参数 schema 与文本输出', () => {
+  await check('工具注册：13 个工具均带参数 schema 与文本输出', () => {
     const { registered } = createTools(workspace)
     assert.deepEqual(
       registered.map((tool) => tool.name).sort(),
@@ -440,7 +442,7 @@ async function main() {
     assert.match(text, /\[1\] 未完成 · 任务 j_batch_1（queued）/)
     assert.match(text, /\[3\] 未完成 · 任务 j_batch_3（running）/)
     assert.match(text, /总等待预算（2 秒）/)
-    assert.match(text, /imagen_history 轮询产物/)
+    assert.match(text, /imagen_job_status 按 jobId 查询进度与产物/)
     assert.match(text, /imagen_cancel 按 jobId 取消/)
 
     // 每次 waitFor 只领「剩余预算」这一段：单次不会超过总预算，且随预算消耗单调不增。
@@ -713,6 +715,121 @@ async function main() {
     })
     assert.equal(queue.submits.length, 6)
     assert.equal(queue.submits[5].provider, 'cloud-api', '批量漏传 provider 时也应自动补 cloud-api')
+  })
+
+  await check('imagen_workshop GPU 算子从 job.output.images 读取结构化产物', async () => {
+    const { tool, queue } = createTools(workspace)
+    await mkdir(join(workspace, 'imagen-output', '20261208-000000-j_src'), { recursive: true })
+    await writeFile(join(workspace, 'imagen-output', '20261208-000000-j_src', '01.png'), headerOnlyPng(128, 128))
+    const res = await tool('imagen_workshop').execute({
+      op: 'remove-bg',
+      path: 'imagen-output/20261208-000000-j_src/01.png',
+      waitSeconds: 1,
+    })
+    assert.equal(queue.submits.length, 1)
+    assert.equal(res.data?.op, 'remove-bg')
+    assert.equal(res.data?.images?.length, 1, '应从 job.output.images 读出产物列表')
+    assert.match(res.data.images[0].path, /fake-j_batch_1\/01\.png/)
+  })
+
+  await check('Phase 2：imagen_generate / imagen_batch 支持 controlnet(poseId)、reference+strength 互斥、loraRecipeId 展开与 imagen_job_status', async () => {
+    const fakePosePng = headerOnlyPng(512, 512)
+    const { tool, queue } = createTools(workspace, {}, {
+      poses: {
+        getCatalog: async () => ({ groups: [], categories: [] }),
+        getAsset: async ({ id, kind }) => {
+          assert.equal(id, 'pose_sword_front')
+          assert.equal(kind, 'depth')
+          return { buffer: fakePosePng, contentType: 'image/png', cached: false }
+        },
+      },
+      loraRecipes: {
+        list: () => [{
+          id: 'rcp_pixel',
+          name: '像素风配方',
+          basePresetId: 'flux2-klein-4b',
+          family: 'flux2',
+          loras: [{ mode: 'single', id: 'pixel-art', source: 'hf', scale: 0.85, trigger: 'PXART4' }],
+          params: { steps: 8, cfg: 1.5 },
+          promptPrefix: 'isometric game sprite',
+          negativePrefix: 'blurry',
+        }],
+      },
+    })
+
+    // 1) reference + strength 单图垫图 & 与 references 互斥校验
+    const badMixed = await tool('imagen_generate').execute({
+      prompt: 'test',
+      reference: { path: 'imagen-output/a/01.png', strength: 0.6 },
+      references: ['imagen-output/b/01.png'],
+    })
+    assert.match(badMixed.text, /^提交失败：.*互斥/)
+    assert.equal(queue.submits.length, 0)
+
+    await tool('imagen_generate').execute({
+      prompt: 'sdxl img2img',
+      presetId: 'sdxl-lightning',
+      reference: { path: 'imagen-output/a/01.png', strength: 0.7 },
+      waitSeconds: 0,
+    })
+    assert.equal(queue.submits.length, 1)
+    assert.deepEqual(queue.submits[0].reference, { path: 'imagen-output/a/01.png', strength: 0.7 })
+
+    // 2) controlnet(poseId) 自动取深度图并对齐 validator 口径
+    await tool('imagen_generate').execute({
+      prompt: 'knight holding sword',
+      presetId: 'biglust-v16',
+      controlnet: { poseId: 'pose_sword_front', mode: 'depth', strength: 0.8, end: 0.9 },
+      waitSeconds: 0,
+    })
+    assert.equal(queue.submits.length, 2)
+    assert.equal(queue.submits[1].control.mode, 'depth')
+    assert.equal(queue.submits[1].control.poseId, 'pose_sword_front')
+    assert.equal(queue.submits[1].control.strength, 0.8)
+    assert.equal(queue.submits[1].control.end, 0.9)
+    assert.equal(queue.submits[1].control.image, fakePosePng.toString('base64'))
+
+    // 3) loraRecipeId 在提交层展开配方（底座/步数/CFG/前缀/LoRA）
+    await tool('imagen_batch').execute({
+      loraRecipeId: 'rcp_pixel',
+      items: [{ prompt: 'health potion' }],
+      waitSeconds: 0,
+    })
+    assert.equal(queue.submits.length, 3)
+    assert.equal(queue.submits[2].presetId, 'flux2-klein-4b')
+    assert.equal(queue.submits[2].steps, 8)
+    assert.equal(queue.submits[2].cfg, 1.5)
+    assert.match(queue.submits[2].prompt, /^isometric game sprite, health potion/)
+    assert.equal(queue.submits[2].lora.id, 'pixel-art')
+    assert.equal(queue.submits[2].lora.scale, 0.85)
+
+    // 3b) lora / loraRecipeId 与 loras 互斥
+    const badLoraMix1 = await tool('imagen_generate').execute({
+      prompt: 'test',
+      lora: { id: 'pixel-art' },
+      loras: [{ id: 'old-gods' }],
+    })
+    assert.match(badLoraMix1.text, /^提交失败：.*互斥/)
+    const badLoraMix2 = await tool('imagen_batch').execute({
+      loraRecipeId: 'rcp_pixel',
+      loras: [{ id: 'old-gods' }],
+      items: [{ prompt: 'test' }],
+    })
+    assert.match(badLoraMix2.text, /^提交失败：.*互斥/)
+
+    // 4) imagen_job_status 查询任务实时状态、进度与产物
+    const runningJob = createFakeJob('j_live_1', { prompt: 'running job' }, 'running')
+    runningJob.progress = { step: 3, steps: 8 }
+    runningJob.stageCode = 'sampling'
+    queue.jobs.set('j_live_1', runningJob)
+    const statusRes = await tool('imagen_job_status').execute({ jobId: 'j_live_1' })
+    assert.match(statusRes.text, /任务 j_live_1：running/)
+    assert.match(statusRes.text, /采样进度：3\/8 步/)
+    assert.equal(statusRes.data?.status, 'running')
+    assert.equal(statusRes.data?.progress?.step, 3)
+
+    const missingRes = await tool('imagen_job_status').execute({ jobId: 'j_missing' })
+    assert.match(missingRes.text, /未找到任务 j_missing/)
   })
 
   await rm(workspace, { recursive: true, force: true })

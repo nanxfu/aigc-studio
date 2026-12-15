@@ -192,7 +192,16 @@ export function createAgentRuntime({ llm, tools, log, maxSteps = DEFAULT_MAX_STE
       ? Math.max(1, Math.min(4, Math.trunc(Number(budgetRaw.maxRounds))))
       : 0
     const exploreMode = maxImagesBudget > 0 && maxRoundsBudget > 0
-    const stepLimit = exploreMode ? Math.min(40, Math.max(maxSteps, maxRoundsBudget * 8)) : maxSteps
+    const pipelineRaw = input.pipelineBudget && typeof input.pipelineBudget === 'object' ? input.pipelineBudget : null
+    const pipelineStepsBudget = pipelineRaw && Number.isFinite(Number(pipelineRaw.steps)) && Number(pipelineRaw.steps) > 0
+      ? Math.max(1, Math.min(6, Math.trunc(Number(pipelineRaw.steps))))
+      : 0
+    const pipelineMode = pipelineStepsBudget > 0
+    const stepLimit = exploreMode
+      ? Math.min(40, Math.max(maxSteps, maxRoundsBudget * 8))
+      : pipelineMode
+        ? Math.min(24, Math.max(maxSteps, pipelineStepsBudget * 3 + 2))
+        : maxSteps
 
     let steps = 0
     let producedImages = 0
@@ -226,13 +235,23 @@ export function createAgentRuntime({ llm, tools, log, maxSteps = DEFAULT_MAX_STE
         const selectsModel = ['imagen_generate', 'imagen_batch', 'ui_propose_generation', 'ui_propose_explore', 'ui_ask_clarify'].includes(toolCall?.name)
           && (toolCall.name !== 'ui_ask_clarify' || args?.draft)
         const requestedPreset = selectsModel ? args?.presetId || args?.draft?.presetId || DEFAULT_PRESET : ''
-        const selectedIds = toolCall?.name === 'imagen_batch'
-          ? (args?.items || []).map(item => item.presetId || DEFAULT_PRESET)
+        const pipelineSteps = toolCall?.name === 'ui_propose_pipeline' && Array.isArray(args?.steps) ? args.steps : []
+        const pipelineSelectedIds = pipelineSteps
+          .filter((step) => step && (step.kind === 'generate' || step.kind === 'batch' || (typeof step?.params?.presetId === 'string' && step.params.presetId.trim())))
+          .map((step) => step?.params?.presetId || DEFAULT_PRESET)
+        const pipelineExplicitIds = pipelineSteps
+          .map((step) => (typeof step?.params?.presetId === 'string' ? step.params.presetId.trim() : ''))
+          .filter(Boolean)
+        const selectedIds = toolCall?.name === 'ui_propose_pipeline'
+          ? pipelineSelectedIds
           : selectsModel ? [requestedPreset] : []
-        if (input.requestedModelId && selectedIds.some(id => id !== input.requestedModelId)) {
+        const allowedCheckIds = toolCall?.name === 'ui_propose_pipeline'
+          ? pipelineExplicitIds
+          : requestedPreset ? [requestedPreset] : []
+        if (input.requestedModelId && selectedIds.some((id) => id !== input.requestedModelId)) {
           return { block: true, reason: `用户明确指定 ${input.requestedModelId}，必须保留该模型。未下载会由任务自动准备；若无法执行，请解释障碍并让用户明确选择替代模型，不能擅自换模。` }
         }
-        if (allowedPresetIds && requestedPreset && !allowedPresetIds.has(requestedPreset)) {
+        if (allowedPresetIds && allowedCheckIds.some((id) => !allowedPresetIds.has(id))) {
           return { block: true, reason: '该模型不在本轮账号可用目录中，请从当前目录选择；无法核验时请先刷新模型卡，不要重复请求不可用模型。' }
         }
         // 若同一步中前一个工具已产出确认卡 / 澄清卡 / 探索卡，阻止后续工具执行（防止既弹卡又顺手直调生图）。

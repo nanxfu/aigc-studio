@@ -8,10 +8,14 @@
  *  - 严格白名单校验姿势 ID，杜绝路径穿越；双源回退（Cloudflare Pages → GitHub Raw）。
  */
 
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { createSerialQueue, writeFileAtomic } from './fs-atomic.js'
+import { parseImageHeader } from './image-meta.js'
 
 export const POSE_UPSTREAM_BASES = Object.freeze([
   'https://ai-pose-gallery.anhao.app',
@@ -336,4 +340,95 @@ export function createPoseLibrary({
       catalogCache = null
     },
   }
+}
+
+const ROOT_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
+
+function isWebpBuffer(buffer) {
+  return (
+    Buffer.isBuffer(buffer) &&
+    buffer.length >= 12 &&
+    buffer.toString('ascii', 0, 4) === 'RIFF' &&
+    buffer.toString('ascii', 8, 12) === 'WEBP'
+  )
+}
+
+function convertWebpWithPython(pythonBin, webpBuffer) {
+  return new Promise((resolve) => {
+    const child = execFile(
+      pythonBin,
+      [
+        '-c',
+        'import io,sys; from PIL import Image; im=Image.open(io.BytesIO(sys.stdin.buffer.read())); buf=io.BytesIO(); im.save(buf,"PNG"); sys.stdout.buffer.write(buf.getvalue())',
+      ],
+      { encoding: 'buffer', maxBuffer: 24 * 1024 * 1024, timeout: 15000, windowsHide: true },
+      (error, stdout) => {
+        if (error || !Buffer.isBuffer(stdout) || parseImageHeader(stdout)?.format !== 'png') {
+          resolve(null)
+          return
+        }
+        resolve(stdout)
+      },
+    )
+    child.stdin?.end(webpBuffer)
+  })
+}
+
+async function convertWebpWithElectron(webpBuffer, injectedNativeImage = null) {
+  let nativeImage = injectedNativeImage
+  if (!nativeImage && process.versions?.electron) {
+    try {
+      const mod = await import('electron')
+      nativeImage = mod?.nativeImage ?? mod?.default?.nativeImage ?? null
+    } catch {
+      nativeImage = null
+    }
+  }
+  if (!nativeImage || typeof nativeImage.createFromBuffer !== 'function') return null
+  try {
+    const img = nativeImage.createFromBuffer(webpBuffer)
+    if (!img || img.isEmpty?.()) return null
+    const pngBuffer = img.toPNG()
+    return Buffer.isBuffer(pngBuffer) && parseImageHeader(pngBuffer)?.format === 'png' ? pngBuffer : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * 将姿势库深度图字节归一化为 ControlNet validator 接受的 PNG/JPEG base64。
+ * 若上游返回 PNG/JPEG 直接编码；若返回 WebP，则优先通过 Electron nativeImage 转 PNG，
+ * 不可用时再回退本机 Python Pillow 转码。
+ */
+export async function normalizePoseDepthBase64(buffer, options = {}) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    return { ok: false, message: '姿势深度图为空' }
+  }
+  const header = parseImageHeader(buffer)
+  if (header?.format === 'png' || header?.format === 'jpeg') {
+    return { ok: true, base64: buffer.toString('base64') }
+  }
+  if (!isWebpBuffer(buffer)) {
+    return { ok: false, message: '姿势深度图格式不受支持（需 PNG / JPEG / WebP）' }
+  }
+  const electronPng = await convertWebpWithElectron(buffer, options?.nativeImage ?? null)
+  if (electronPng) {
+    return { ok: true, base64: electronPng.toString('base64') }
+  }
+  const candidates = []
+  if (typeof process.env.AIGC_PYTHON_BIN === 'string' && process.env.AIGC_PYTHON_BIN.trim()) {
+    candidates.push(process.env.AIGC_PYTHON_BIN.trim())
+  }
+  const venvWin = join(ROOT_DIR, '.venv', 'Scripts', 'python.exe')
+  if (existsSync(venvWin)) candidates.push(venvWin)
+  const venvUnix = join(ROOT_DIR, '.venv', 'bin', 'python')
+  if (existsSync(venvUnix)) candidates.push(venvUnix)
+  candidates.push('python')
+  for (const bin of candidates) {
+    const pngBuffer = await convertWebpWithPython(bin, buffer)
+    if (pngBuffer) {
+      return { ok: true, base64: pngBuffer.toString('base64') }
+    }
+  }
+  return { ok: false, message: '姿势深度图是 WebP 格式，本机缺少 Python Pillow 转码能力，无法转为 PNG' }
 }

@@ -75,6 +75,70 @@ const CLOUD_PROVIDER_PARAMETER = Object.freeze({
     '显式传 cloud-api 等价（按张计费、无需 GPU 会话）；本地 / Worker 模型省略该字段。',
 })
 
+const loraParameters = {
+  type: 'object',
+  additionalProperties: false,
+  description:
+    '可选：风格 LoRA（FLUX.2 / SDXL / Z-Image，非 cloud-api）。' +
+    '传 { id, scale? } 选内置 LoRA，或传 { repo, weight, scale?, trigger? } 挂载自定义 HF LoRA',
+  properties: {
+    id: { type: 'string', description: '内置风格 LoRA id（见工具说明中的 LoRA 列表，或 none）' },
+    repo: { type: 'string', description: '自定义 Hugging Face 仓库，格式 owner/repo' },
+    weight: { type: 'string', description: '自定义权重文件名，必须以 .safetensors 结尾' },
+    family: { type: 'string', enum: [...LORA_FAMILIES], description: '自定义 LoRA 的底座家族；旧格式缺省 flux2' },
+    basePresetId: { type: 'string', description: '自定义 LoRA 对应的具体模型预设 id' },
+    source: { type: 'string', enum: ['local'], description: '引用已导入的本地资产，仅 local-gpu' },
+    assetId: { type: 'string', description: '界面导入返回的 SHA-256 资产 ID；不能传磁盘路径' },
+    scale: {
+      type: 'number',
+      description: `LoRA 强度 ${LORA_SCALE_BOUNDS.min}-${LORA_SCALE_BOUNDS.max}，默认 ${LORA_SCALE_BOUNDS.default}`,
+    },
+    trigger: { type: 'string', description: '可选触发词，提交时自动前置到提示词开头' },
+  },
+}
+
+const controlnetParameters = {
+  type: 'object',
+  additionalProperties: false,
+  description:
+    '可选：SDXL ControlNet 结构控制（可传 imagen_poses 返回的 poseId 自动拉取深度图，或传 outputs/ 内控制图路径 imagePath）。' +
+    '仅支持 supportsControlNet 模型（如 BigLust / RealVisXL / WAI）；不可与 references 多图参考或蒙版同时使用',
+  properties: {
+    poseId: { type: 'string', description: '来自 imagen_poses 的姿势 ID（自动取深度图，默认 mode="depth"）' },
+    imagePath: { type: 'string', description: `可选：工作区 ${OUTPUT_DIR}/ 内控制图相对路径（与 poseId 二选一）` },
+    mode: {
+      type: 'string',
+      enum: [...LIMITS.control.modes],
+      description: `控制模式：${LIMITS.control.modes.join(' / ')}（传入 poseId 时默认 depth）`,
+    },
+    strength: {
+      type: 'number',
+      description: `控制权重 ${LIMITS.control.strength.min}-${LIMITS.control.strength.max}（默认 ${LIMITS.control.strength.default}）`,
+    },
+    end: {
+      type: 'number',
+      description: `控制结束比例 ${LIMITS.control.end.min}-${LIMITS.control.end.max}（默认 ${LIMITS.control.end.default}）`,
+    },
+    invert: { type: 'boolean', description: '可选：是否反相控制图（白底黑线转黑底白线时传 true，depth 保持 false）' },
+  },
+}
+
+const referenceParameters = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['path'],
+  description:
+    `可选：单张 ${OUTPUT_DIR}/ 内作品作为 SDXL 整图垫图（img2img；可调 strength 重绘强度，可与 controlnet 组合）。` +
+    '与 references（多图原生参考）互斥，不可同时传入',
+  properties: {
+    path: { type: 'string', description: `源图相对路径，必须是 ${OUTPUT_DIR}/ 内的作品` },
+    strength: {
+      type: 'number',
+      description: `重绘强度 ${LIMITS.strength.min}-${LIMITS.strength.max}（默认 ${LIMITS.strength.default}）；越小越贴近原图，越大越放飞`,
+    },
+  },
+}
+
 const generateParameters = {
   type: 'object',
   additionalProperties: false,
@@ -135,27 +199,20 @@ const generateParameters = {
         planDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' }, providerId: { type: 'string' },
       },
     },
-    lora: {
-      type: 'object',
-      additionalProperties: false,
-      description:
-        '可选：风格 LoRA（FLUX.2 / SDXL / Z-Image，非 cloud-api）。' +
-        '传 { id, scale? } 选内置 LoRA，或传 { repo, weight, scale?, trigger? } 挂载自定义 HF LoRA',
-      properties: {
-        id: { type: 'string', description: '内置风格 LoRA id（见工具说明中的 LoRA 列表，或 none）' },
-        repo: { type: 'string', description: '自定义 Hugging Face 仓库，格式 owner/repo' },
-        weight: { type: 'string', description: '自定义权重文件名，必须以 .safetensors 结尾' },
-        family: { type: 'string', enum: ['flux2', 'sdxl', 'zimage'], description: '自定义 LoRA 的底座家族；旧格式缺省 flux2' },
-        basePresetId: { type: 'string', description: '自定义 LoRA 对应的具体模型预设 id' },
-        source: { type: 'string', enum: ['local'], description: '引用已导入的本地资产，仅 local-gpu' },
-        assetId: { type: 'string', description: '界面导入返回的 SHA-256 资产 ID；不能传磁盘路径' },
-        scale: {
-          type: 'number',
-          description: `LoRA 强度 ${LORA_SCALE_BOUNDS.min}-${LORA_SCALE_BOUNDS.max}，默认 ${LORA_SCALE_BOUNDS.default}`,
-        },
-        trigger: { type: 'string', description: '可选触发词，提交时自动前置到提示词开头' },
-      },
+    lora: loraParameters,
+    loras: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 6,
+      items: loraParameters,
+      description: '可选：LoRA 列表（优先使用 loraRecipeId 复用已保存配方；当前单图生成仅支持挂载 1 个 LoRA，视频双专家模型支持多槽）',
     },
+    loraRecipeId: {
+      type: 'string',
+      description: '可选：已保存的自定义 LoRA 配方 id（来自 imagen_loras 的 source="recipes"），提交时自动展开底座、LoRA、默认步数/CFG 与前缀词',
+    },
+    controlnet: controlnetParameters,
+    reference: referenceParameters,
     references: {
       type: 'array',
       items: { type: 'string' },
@@ -281,8 +338,11 @@ const batchParameters = {
       type: 'integer',
       description:
         `本次调用的总等待预算（${LIMITS.waitSeconds.min}-${LIMITS.waitSeconds.max} 秒，默认 ${LIMITS.waitSeconds.default}），不是每条任务的单独预算：` +
-        '预算用尽后返回已完成与未完成情况，未完成任务仍在后台继续，可用返回的 jobId 配合 imagen_history 轮询',
+        '预算用尽后返回已完成与未完成情况，未完成任务仍在后台继续，可用返回的 jobId 配合 imagen_job_status 查询',
     },
+    loras: generateParameters.properties.loras,
+    loraRecipeId: generateParameters.properties.loraRecipeId,
+    controlnet: controlnetParameters,
     references: {
       type: 'array',
       items: { type: 'string' },
@@ -387,7 +447,7 @@ const workshopParameters = {
       type: 'integer',
       description:
         `可选：GPU 算子总等待秒数（${LIMITS.waitSeconds.min}-${LIMITS.waitSeconds.max}，默认 ${LIMITS.waitSeconds.default}）；` +
-        'vectorize 本机直算会立即返回。超时不影响后台任务继续执行，可用返回的 jobId 配合 imagen_history 轮询',
+        'vectorize 本机直算会立即返回。超时不影响后台任务继续执行，可用返回的 jobId 配合 imagen_job_status 查询',
     },
   },
 }
@@ -509,7 +569,7 @@ const mesh3dParameters = {
       type: 'integer',
       description:
         `最多等待多少秒（${LIMITS.waitSeconds.min}-${LIMITS.waitSeconds.max}，默认 ${LIMITS.waitSeconds.default}）。` +
-        '首次生成需下载权重，容易超时；超时后任务仍在后台继续，可用返回的 jobId 配合 imagen_history 轮询',
+        '首次生成需下载权重，容易超时；超时后任务仍在后台继续，可用返回的 jobId 配合 imagen_job_status 查询',
     },
   },
 }
@@ -551,15 +611,24 @@ const pipelineParameters = {
   },
 }
 
-/** 10 个工具的规格（顺序与 server/tools.js 的注册顺序一致）。 */
+const jobStatusParameters = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['jobId'],
+  properties: {
+    jobId: { type: 'string', description: '要查询的任务 ID（形如 j_1a2b3c4d，来自生成/放大/工坊/3D 工具的返回结果）' },
+  },
+}
+
+/** 13 个工具的规格（顺序与 server/tools.js 的注册顺序一致）。 */
 export const TOOL_SPECS = Object.freeze([
   Object.freeze({
     name: 'imagen_generate',
     description:
       `在当前算力来源上运行开源文生图模型并出图，图片会保存到工作区 ${OUTPUT_DIR}/ 目录。` +
-      '首次调用若远端会话未启动，会自动拉起会话（notebook 型来源可能需要排队 10 分钟以上；长驻 Worker 通常几秒内连上），此时建议 waitSeconds 保持较小并稍后用 imagen_history 查看结果。' +
-      '等待超时不影响任务继续执行：返回里的 jobId（形如 j_1a2b3c4d）可配合 imagen_cancel 取消，或用 imagen_history 轮询结果；传入 saveTo 可把图片直接交付到工作区路径。' +
-      `需要参考图生成新场景时，把 ${OUTPUT_DIR}/ 内已有作品的路径放进 references（仅支持原生参考的模型）；` +
+      '首次调用若远端会话未启动，会自动拉起会话（notebook 型来源可能需要排队 10 分钟以上；长驻 Worker 通常几秒内连上），此时建议 waitSeconds 保持较小并稍后用 imagen_job_status 查询结果。' +
+      '等待超时不影响任务继续执行：返回里的 jobId（形如 j_1a2b3c4d）可配合 imagen_cancel 取消，或用 imagen_job_status 查询实时进度与产物；传入 saveTo 可把图片直接交付到工作区路径。' +
+      `需要参考图生成新场景时，把 ${OUTPUT_DIR}/ 内已有作品的路径放进 references（仅支持原生参考的模型），或用 reference + strength 做 SDXL 整图垫图，也可通过 controlnet 挂载姿势库 poseId 或控制图；` +
       '需要风格参考时，先用 imagen_recipes 检索公开的提示词模板，再把模板显式改写进 prompt；工具不会自动追加任何风格后缀。' +
       `\n可用模型（presetId，按专长与提示词写法选择；默认 ${DEFAULT_PRESET}）：\n${modelCatalog}` +
       (cloudCatalog
@@ -574,7 +643,7 @@ export const TOOL_SPECS = Object.freeze([
       `把工作区 ${OUTPUT_DIR}/ 里已有的一张作品高清放大 ${UPSCALE.factor} 倍（Real-ESRGAN 轻量超分，不加载扩散模型）。` +
       `只支持 PNG / JPEG 且源图长边不超过 ${UPSCALE.maxInputEdge}px；输出作为该作品的派生版本归档到 ${OUTPUT_DIR}/，` +
       '可在 imagen_history 或版本树里看到。' +
-      '首次调用若远端会话未启动会自动拉起会话，等待超时不影响任务继续执行：返回里的 jobId 可配合 imagen_history 轮询，或用 imagen_cancel 取消。',
+      '首次调用若远端会话未启动会自动拉起会话，等待超时不影响任务继续执行：返回里的 jobId 可配合 imagen_job_status 查询进度与结果，或用 imagen_cancel 取消。',
     parameters: upscaleParameters,
   }),
   Object.freeze({
@@ -583,7 +652,7 @@ export const TOOL_SPECS = Object.freeze([
       `按一组提示词批量出图（单次 1-${LIMITS.batch.maxItems} 条，适合文章配图、分镜与系列插画）：` +
       '全部条目共享 presetId/width/height/steps/cfg，逐条提交到同一串行队列；每条任务只出 1 张图。' +
       '单条校验不通过或生成失败只影响该条，其余任务照常执行；汇总里给出成功产物的路径与 URL、失败原因、未完成任务 jobId。' +
-      'waitSeconds 是本次调用的总等待预算（不是每条任务的预算）：预算用尽后未完成任务仍在后台继续，可用 jobId 配合 imagen_history 轮询，或用 imagen_cancel 取消。' +
+      'waitSeconds 是本次调用的总等待预算（不是每条任务的预算）：预算用尽后未完成任务仍在后台继续，可用 jobId 配合 imagen_job_status 查询进度与产物，或用 imagen_cancel 取消。' +
       '需要风格参考时，先用 imagen_recipes 检索提示词模板，再把模板显式改写进各条 prompt；工具不会自动追加任何风格后缀。',
     parameters: batchParameters,
   }),
@@ -656,6 +725,13 @@ export const TOOL_SPECS = Object.freeze([
       WORKSHOP_PIPELINE.presets.map((preset) => `${preset.id}（${preset.label.zh}）`).join('、') +
       '。适合「先批量抠图、再批量矢量化 / 拆 PBR」这类游戏资产收尾，比逐张反复调用 imagen_workshop 更省往返。',
     parameters: pipelineParameters,
+  }),
+  Object.freeze({
+    name: 'imagen_job_status',
+    description:
+      '只读查询单个任务（生成 / 放大 / 工坊 / 3D）的实时状态（queued / running / done / failed / cancelled）、采样进度、产物路径与错误码。' +
+      '任务提交或等待超时后，优先用本工具按 jobId 查询进度与结果（不要翻 imagen_history 猜测是否完成）。',
+    parameters: jobStatusParameters,
   }),
 ])
 

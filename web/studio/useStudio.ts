@@ -227,6 +227,23 @@ export function useStudio(props?: Record<string, any>) {
       if (!path) return null
       const item = selected.item && typeof selected.item === 'object' ? selected.item : null
       const params = item && item.params && typeof item.params === 'object' ? item.params : {}
+      const wpRaw =
+        (image && typeof image === 'object' ? (image as { workshopPerception?: unknown }).workshopPerception : null) ||
+        (item && typeof item === 'object' ? (item as { workshopPerception?: unknown }).workshopPerception : null)
+      const wpObj = wpRaw && typeof wpRaw === 'object' && !Array.isArray(wpRaw) ? (wpRaw as Record<string, unknown>) : null
+      const workshopPerception =
+        wpObj && typeof wpObj.scene === 'string' && wpObj.scene.trim()
+          ? {
+              scene: wpObj.scene.trim(),
+              ...(Array.isArray(wpObj.recommendedTools)
+                ? {
+                    recommendedTools: wpObj.recommendedTools.filter(
+                      (tool): tool is string => typeof tool === 'string' && tool.trim().length > 0,
+                    ),
+                  }
+                : {}),
+            }
+          : undefined
       return {
         imagePath: path,
         presetId: params.presetId || (item && typeof item.presetId === 'string' ? item.presetId : ''),
@@ -236,6 +253,7 @@ export function useStudio(props?: Record<string, any>) {
         prompt: isBareImportOf(selected)
           ? ''
           : params.prompt || (item && typeof item.prompt === 'string' ? item.prompt : ''),
+        ...(workshopPerception ? { workshopPerception } : {}),
       }
     },
     onAgentDone: ({ images }: { images?: unknown[] } = {}) => {

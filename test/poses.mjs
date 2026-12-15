@@ -11,7 +11,7 @@ import { workspaceContext } from './helpers/fake-context.mjs'
 import { resolveControlPayload } from '../server/jobs/reference-loader.js'
 import { normalizeControl } from '../server/jobs/validator.js'
 import { readHistoryItem, saveJobOutput } from '../server/output.js'
-import { createPoseLibrary, groupPoses, isSfwPose, isValidPoseId } from '../server/poses.js'
+import { createPoseLibrary, groupPoses, isSfwPose, isValidPoseId, normalizePoseDepthBase64 } from '../server/poses.js'
 import {
   controlBodyOf,
   controlStateFromMeta,
@@ -296,6 +296,30 @@ try {
   assert.equal(controlStateFromMeta({ mode: 'depth', strength: 0.75, end: 0.85 }), null)
 } finally {
   await rm(outWorkspace, { recursive: true, force: true })
+}
+
+// 6. WebP 深度图优先使用 nativeImage 转 PNG（打包无 Python 环境可用）
+{
+  const fakePng = Buffer.alloc(24)
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(fakePng, 0)
+  fakePng.writeUInt32BE(13, 8)
+  fakePng.write('IHDR', 12, 'latin1')
+  fakePng.writeUInt32BE(256, 16)
+  fakePng.writeUInt32BE(256, 20)
+  const fakeWebp = Buffer.concat([Buffer.from('RIFF\x00\x00\x00\x00WEBP', 'latin1'), Buffer.from([1, 2, 3, 4])])
+  let nativeCalled = false
+  const converted = await normalizePoseDepthBase64(fakeWebp, {
+    nativeImage: {
+      createFromBuffer(buf) {
+        assert.deepEqual(buf, fakeWebp)
+        nativeCalled = true
+        return { isEmpty: () => false, toPNG: () => fakePng }
+      },
+    },
+  })
+  assert.equal(nativeCalled, true)
+  assert.equal(converted.ok, true)
+  assert.equal(converted.base64, fakePng.toString('base64'))
 }
 
 console.log('✓ test/poses.mjs passed')

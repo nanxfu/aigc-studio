@@ -1500,6 +1500,209 @@ async function main() {
         await rm(home, { recursive: true, force: true }).catch(() => {})
       }
     })
+
+    await check('imagen_batch 与 ui_propose_pipeline 模型护栏校验 requestedModelId 与 allowedPresetIds', async () => {
+      const registry = makeRegistry()
+      registerAguiTools(registry, {})
+      let batchExecCount = 0
+      registry.register({
+        name: 'imagen_batch',
+        description: 'batch generate',
+        parameters: {
+          type: 'object',
+          properties: { presetId: { type: 'string' }, items: { type: 'array' } },
+          required: ['items'],
+        },
+        async execute(args) {
+          batchExecCount += 1
+          return { text: `batch ok: ${args.presetId}`, data: { jobIds: ['j_b1'], presetId: args.presetId } }
+        },
+      })
+
+      // 1) requestedModelId 为非默认模型时，imagen_batch 顶层 presetId 匹配即应放行。
+      const streamBatchOk = () => {
+        let turn = 0
+        return () => {
+          turn += 1
+          const msg = turn === 1
+            ? {
+                role: 'assistant',
+                content: [{
+                  type: 'toolCall',
+                  id: 'tc_b1',
+                  name: 'imagen_batch',
+                  arguments: { presetId: 'flux2-klein-4b', items: [{ prompt: 'cat' }, { prompt: 'dog' }] },
+                }],
+                stopReason: 'toolUse',
+                timestamp: Date.now(),
+              }
+            : { role: 'assistant', content: [{ type: 'text', text: 'batch ok' }], stopReason: 'stop', timestamp: Date.now() }
+          const events = [{ type: 'start', partial: msg }, { type: 'done', reason: msg.stopReason, message: msg }]
+          return { async *[Symbol.asyncIterator]() { for (const ev of events) yield ev }, result: async () => msg }
+        }
+      }
+      const rtOk = createAgentRuntime({
+        llm: {
+          agentTarget: () => ({
+            configured: true,
+            apiKey: 'k',
+            model: { id: 'm', api: 'openai-completions', provider: 'openai', reasoning: false, input: ['text'] },
+            streamFn: streamBatchOk(),
+          }),
+        },
+        tools: registry,
+      })
+      const okRes = await rtOk.run({
+        messages: [{ role: 'user', content: '用 flux2-klein-4b 批量出图' }],
+        requestedModelId: 'flux2-klein-4b',
+        allowedPresetIds: ['flux2-klein-4b', 'sdxl-lightning'],
+      })
+      assert.equal(batchExecCount, 1, 'imagen_batch 顶层 presetId 匹配 requestedModelId 时不应被误拦')
+      assert.equal(okRes.toolResults[0].ok, true)
+
+      // 2) ui_propose_pipeline steps[].params.presetId 违反 requestedModelId 或 allowedPresetIds 时应被拦。
+      const streamPipeBad = () => {
+        let turn = 0
+        return () => {
+          turn += 1
+          const msg = turn === 1
+            ? {
+                role: 'assistant',
+                content: [{
+                  type: 'toolCall',
+                  id: 'tc_p1',
+                  name: 'ui_propose_pipeline',
+                  arguments: {
+                    summaryZh: 'test',
+                    steps: [{ id: 's1', kind: 'generate', label: '生成', params: { presetId: 'sdxl-lightning' } }],
+                  },
+                }],
+                stopReason: 'toolUse',
+                timestamp: Date.now(),
+              }
+            : { role: 'assistant', content: [{ type: 'text', text: 'blocked' }], stopReason: 'stop', timestamp: Date.now() }
+          const events = [{ type: 'start', partial: msg }, { type: 'done', reason: msg.stopReason, message: msg }]
+          return { async *[Symbol.asyncIterator]() { for (const ev of events) yield ev }, result: async () => msg }
+        }
+      }
+      const rtPipe = createAgentRuntime({
+        llm: {
+          agentTarget: () => ({
+            configured: true,
+            apiKey: 'k',
+            model: { id: 'm', api: 'openai-completions', provider: 'openai', reasoning: false, input: ['text'] },
+            streamFn: streamPipeBad(),
+          }),
+        },
+        tools: registry,
+      })
+      const pipeBlocked = await rtPipe.run({
+        messages: [{ role: 'user', content: '用 flux2-klein-4b 建流水线' }],
+        requestedModelId: 'flux2-klein-4b',
+        allowedPresetIds: ['flux2-klein-4b'],
+      })
+      assert.equal(pipeBlocked.toolResults[0].ok, false, 'ui_propose_pipeline 换模必须被拦截')
+      assert.match(pipeBlocked.toolResults[0].text, /必须保留该模型/)
+    })
+
+    await check('stage.workshopPerception 通过 stageOf 白名单进入 System Prompt', async () => {
+      let capturedSystem = ''
+      const fakeRuntime = {
+        async run(input) {
+          capturedSystem = input.system
+          return { text: 'ok', steps: 1, stopReason: 'stop', toolResults: [], images: [], pending: null }
+        },
+      }
+      const llm = { getSelection: () => ({ provider: 'openai', model: 'gpt-4o-mini' }) }
+      const routes = createAgentRoutes({ llm, tools: makeRegistry(), runtime: fakeRuntime })
+      const route = routes.find((r) => r.name === 'agentChat')
+      const apiServer = createServer((req, res) => route.handler(req, res))
+      await new Promise((resolveListen) => apiServer.listen(0, '127.0.0.1', resolveListen))
+      try {
+        const { port } = apiServer.address()
+        const response = await fetch(`http://127.0.0.1:${port}/api/agent/chat`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            stream: false,
+            messages: [{ role: 'user', content: '这张图适合做什么处理' }],
+            stage: {
+              imagePath: 'outputs/20261208-000000-j_1/01.png',
+              presetId: 'flux2-klein-4b',
+              workshopPerception: {
+                scene: 'pixel_art',
+                recommendedTools: ['pixel-snap', 'sprite-slice'],
+                unsafeBlob: 'should-drop',
+              },
+            },
+          }),
+        })
+        assert.equal(response.status, 200)
+        assert.match(capturedSystem, /工坊感知标签：场景 pixel_art，推荐工坊工具：pixel-snap \/ sprite-slice/)
+      } finally {
+        await new Promise((resolveClose) => {
+          apiServer.closeAllConnections?.()
+          apiServer.close(() => resolveClose())
+        })
+      }
+    })
+
+    await check('pipelineBudget 为已确认流水线放宽步数上限（突破 DEFAULT_MAX_STEPS=6）', async () => {
+      const registry = makeRegistry()
+      let turnCount = 0
+      const streamFn = () => {
+        turnCount += 1
+        const msg = turnCount <= 7
+          ? {
+              role: 'assistant',
+              content: [{ type: 'toolCall', id: `tc_step_${turnCount}`, name: 'imagen_history', arguments: { limit: 1 } }],
+              stopReason: 'toolUse',
+              timestamp: Date.now(),
+            }
+          : { role: 'assistant', content: [{ type: 'text', text: '全部 7 步执行完毕' }], stopReason: 'stop', timestamp: Date.now() }
+        const events = [{ type: 'start', partial: msg }, { type: 'done', reason: msg.stopReason, message: msg }]
+        return { async *[Symbol.asyncIterator]() { for (const ev of events) yield ev }, result: async () => msg }
+      }
+      const rt = createAgentRuntime({
+        llm: {
+          agentTarget: () => ({
+            configured: true,
+            apiKey: 'k',
+            model: { id: 'm', api: 'openai-completions', provider: 'openai', reasoning: false, input: ['text'] },
+            streamFn,
+          }),
+        },
+        tools: registry,
+      })
+      const res = await rt.run({
+        messages: [{ role: 'user', content: '直接执行已确认的流水线' }],
+        pipelineBudget: { steps: 3 },
+      })
+      assert.equal(res.stopReason, 'stop', 'pipelineBudget 应允许超过 6 步并正常收口')
+      assert.equal(res.steps, 8)
+      assert.equal(res.text, '全部 7 步执行完毕')
+    })
+
+    await check('ui_propose_generation 支持可选 lora / references / steps / cfg 并写入提案卡', async () => {
+      const registry = makeAguiRegistry()
+      const res = await runWithTurnContext({ provider: 'local-gpu' }, () =>
+        registry.execute('ui_propose_generation', {
+          presetId: 'flux2-klein-4b',
+          prompt: 'PXART4, a glowing potion bottle',
+          summaryZh: '像素药水瓶（挂载 LoRA 与参考图）',
+          steps: 12,
+          cfg: 2.5,
+          lora: { id: 'pixel-art', scale: 0.85 },
+          references: ['outputs/20261208-000000-j_1/01.png'],
+        }),
+      )
+      assert.equal(res.data.ui.type, 'proposal')
+      assert.equal(res.data.ui.steps, 12)
+      assert.equal(res.data.ui.cfg, 2.5)
+      assert.equal(res.data.ui.lora.id, 'pixel-art')
+      assert.equal(res.data.ui.lora.scale, 0.85)
+      assert.deepEqual(res.data.ui.references, ['outputs/20261208-000000-j_1/01.png'])
+    })
   } finally {
     await mock.close().catch(() => {})
   }

@@ -1,7 +1,8 @@
 /**
  * DSH Agent 工具注册：
- * imagen_generate / imagen_batch / imagen_recipes / imagen_session / imagen_history /
- * imagen_cancel / imagen_upscale。
+ * imagen_generate / imagen_upscale / imagen_batch / imagen_recipes / imagen_session /
+ * imagen_history / imagen_cancel / imagen_workshop / imagen_loras / imagen_poses /
+ * imagen_mesh3d / imagen_pipeline / imagen_job_status。
  *
  * 这里只放「给模型看的描述 + 执行 + 文案」；宿主入口 index.js 只负责装配。
  * 工具参数边界取自 `shared/contract.js` 的 LIMITS（唯一来源）；
@@ -19,6 +20,7 @@ import { dirname } from 'node:path'
 
 import { LIMITS, UPSCALE, WORKSHOP_PIPELINE } from '../shared/contract.js'
 import { GAME_STYLE_LORAS } from '../shared/game-styles.js'
+import { expandLoraRecipeRequest } from '../shared/lora-recipes.js'
 import { PRESETS } from '../shared/models.js'
 import { isCloudPresetId } from '../shared/image-providers.js'
 import { promptStyleName } from '../shared/models-guide.js'
@@ -31,8 +33,10 @@ import {
 } from '../shared/recipes.js'
 import { toolSpecOf } from '../shared/tool-specs.js'
 import { parseImageHeader } from './image-meta.js'
+import { normalizeControl, normalizeReference, normalizeReferences } from './jobs/validator.js'
 import { scanHistory } from './output.js'
 import { OUTPUT_DIR, resolveOutputPath, resolveWorkspaceWritePath } from './paths.js'
+import { normalizePoseDepthBase64 } from './poses.js'
 import { DEFAULT_PRESET, presetById } from './presets.js'
 import { searchPhotoRetouchRecipes } from '../shared/photo-recipes.js'
 import { toInt } from './route-kit.js'
@@ -49,6 +53,110 @@ function withPresetProvider(args) {
   if (!args || typeof args !== 'object') return args
   if (args.provider !== undefined && args.provider !== null) return args
   return isCloudPresetId(args.presetId) ? { ...args, provider: 'cloud-api' } : args
+}
+
+/**
+ * 预处理生成/批量工具的扩展参数：
+ *  - `reference` 与 `references` 互斥校验（仅单图生图开放 `reference`）；
+ *  - `loraRecipeId` 在提交层展开配方（底座/步数/CFG/前缀/主 LoRA）；
+ *  - `loras` 列表（单条映射为 `lora`，视频可多槽，普通生图多条给出清晰拒因）；
+ *  - `controlnet`（支持 `poseId` 自动取深度图或 `imagePath`），按 `validator.js` 同口径预检。
+ */
+async function prepareGenerationArgs(rawArgs, { loraRecipes = null, poses = null, allowReference = false } = {}) {
+  let working = { ...(rawArgs && typeof rawArgs === 'object' ? rawArgs : {}) }
+
+  if (allowReference && working.reference !== undefined && working.reference !== null && working.reference !== '') {
+    if (Array.isArray(working.references) && working.references.length > 0) {
+      return { ok: false, message: 'reference（单图垫图）与 references（多图原生参考）互斥，不能同时使用' }
+    }
+    const refCheck = normalizeReference(working.reference)
+    if (!refCheck.ok) return { ok: false, message: refCheck.message }
+  }
+  if (working.references !== undefined && working.references !== null && working.references !== '') {
+    const refsCheck = normalizeReferences(working.references)
+    if (!refsCheck.ok) return { ok: false, message: refsCheck.message }
+  }
+
+  const recipeId = typeof working.loraRecipeId === 'string' ? working.loraRecipeId.trim() : ''
+  const hasLora = working.lora !== undefined && working.lora !== null && working.lora !== ''
+  const hasLoras = Array.isArray(working.loras) ? working.loras.length > 0 : Boolean(working.loras)
+  if ([hasLora, Boolean(recipeId), hasLoras].filter(Boolean).length > 1) {
+    return { ok: false, message: 'lora、loraRecipeId 与 loras 互斥，每次只能传入其中一种' }
+  }
+  delete working.loraRecipeId
+  if (recipeId) {
+    const list = typeof loraRecipes?.list === 'function' ? loraRecipes.list() : []
+    const recipe = (Array.isArray(list) ? list : []).find((item) => item && item.id === recipeId)
+    if (!recipe) {
+      return { ok: false, message: `未找到 LoRA 配方 ${recipeId}，请先调用 imagen_loras(source="recipes") 确认可用配方` }
+    }
+    const expanded = expandLoraRecipeRequest(working, recipe)
+    if (!expanded.ok) return expanded
+    working = expanded.args
+  }
+
+  if (Array.isArray(working.loras)) {
+    const list = working.loras.filter((item) => item && typeof item === 'object')
+    if (list.length === 1 && !working.lora) {
+      working.lora = list[0]
+      delete working.loras
+    } else if (list.length > 1) {
+      const targetPreset = presetById(working.presetId || DEFAULT_PRESET)
+      if (targetPreset?.mediaType !== 'video') {
+        return { ok: false, message: '当前生图队列单次仅支持挂载 1 个 LoRA，请改用 lora 参数或单 LoRA 配方' }
+      }
+    } else if (list.length === 0) {
+      delete working.loras
+    }
+  }
+
+  if (working.controlnet !== undefined && working.controlnet !== null && working.controlnet !== '') {
+    const cn = working.controlnet
+    delete working.controlnet
+    if (!cn || typeof cn !== 'object' || Array.isArray(cn)) {
+      return { ok: false, message: 'controlnet 必须是对象' }
+    }
+    if (Array.isArray(working.references) && working.references.length > 0) {
+      return { ok: false, message: 'controlnet（ControlNet 结构控制）不能与 references 原生多图参考同时使用' }
+    }
+    const poseId = typeof cn.poseId === 'string' ? cn.poseId.trim() : ''
+    const imagePath = typeof cn.imagePath === 'string' ? cn.imagePath.trim() : ''
+    if (poseId && imagePath) {
+      return { ok: false, message: 'controlnet 的 poseId 与 imagePath 只能二选一' }
+    }
+    if (!poseId && !imagePath) {
+      return { ok: false, message: 'controlnet 需要 poseId 或 imagePath' }
+    }
+    const mode = typeof cn.mode === 'string' && cn.mode.trim() ? cn.mode.trim() : (poseId ? 'depth' : '')
+    const control = {
+      mode,
+      ...(cn.strength !== undefined ? { strength: cn.strength } : {}),
+      ...(cn.end !== undefined ? { end: cn.end } : {}),
+      ...(cn.invert !== undefined ? { invert: cn.invert } : {}),
+    }
+    if (poseId) {
+      if (!poses || typeof poses.getAsset !== 'function') {
+        return { ok: false, message: '姿势库服务未启用，无法按 poseId 获取深度图' }
+      }
+      let asset
+      try {
+        asset = await poses.getAsset({ id: poseId, kind: 'depth' })
+      } catch (error) {
+        return { ok: false, message: `获取姿势深度图失败（${poseId}）：${error?.message || String(error)}` }
+      }
+      const encoded = await normalizePoseDepthBase64(asset?.buffer)
+      if (!encoded.ok) return encoded
+      control.image = encoded.base64
+      control.poseId = poseId
+    } else {
+      control.imagePath = imagePath
+    }
+    const checked = normalizeControl(control)
+    if (!checked.ok) return { ok: false, message: checked.message }
+    working.control = control
+  }
+
+  return { ok: true, args: working }
 }
 
 /** 把 job 折叠成一段给模型看的文字。 */
@@ -90,7 +198,7 @@ export function describeJob(job) {
   } else if (job.status === 'failed') {
     lines.push('任务已失败，没有可展示的图片；请根据上述错误处理后再提交。')
   } else if (job.status !== 'done') {
-    lines.push('任务仍在进行中，可用 imagen_history 或再次调用查看结果。')
+    lines.push('任务仍在进行中，可用 imagen_job_status 按 jobId 查询实时进度与产物。')
   }
   return lines.join('\n')
 }
@@ -194,7 +302,7 @@ function describeBatchResult(records, waitBudget) {
   if (pendingCount > 0) {
     lines.push(
       `未完成任务不受本次总等待预算（${waitBudget} 秒）影响，仍在后台继续；` +
-        '稍后可用 imagen_history 轮询产物，确实不需要时用 imagen_cancel 按 jobId 取消。',
+        '稍后可用 imagen_job_status 按 jobId 查询进度与产物，确实不需要时用 imagen_cancel 按 jobId 取消。',
     )
   }
   if (successCount > 0) lines.push('提示：可以直接在回复里用 ![描述](URL) 展示图片。')
@@ -321,7 +429,7 @@ function generateDescriptionParts(description) {
 }
 
 /**
- * 注册 10 个 Agent 工具；宿主没有 tools 服务时静默跳过。
+ * 注册 13 个 Agent 工具；宿主没有 tools 服务时静默跳过。
  *
  * @param {object} ctx 宿主上下文
  * @param {{ queue: object, session: object, defaultPreset: string, loras?: object, loraRecipes?: object, poses?: object }} deps
@@ -340,6 +448,7 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
   const posesSpec = specOf('imagen_poses')
   const mesh3dSpec = specOf('imagen_mesh3d')
   const pipelineSpec = specOf('imagen_pipeline')
+  const jobStatusSpec = specOf('imagen_job_status')
 
   ctx.tools.register({
     name: 'imagen_generate',
@@ -353,9 +462,12 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
         const target = await resolveWorkspaceWritePath(ctx, args.saveTo)
         if (!target.ok) return { text: `提交失败：${target.message}` }
       }
-      const submitted = await (queue.submitPrepared ? queue.submitPrepared(withPresetProvider(args)) : queue.submit(withPresetProvider(args)))
+      const prepared = await prepareGenerationArgs(args, { loraRecipes, poses, allowReference: true })
+      if (!prepared.ok) return { text: `提交失败：${prepared.message}` }
+      const request = withPresetProvider(prepared.args)
+      const submitted = await (queue.submitPrepared ? queue.submitPrepared(request) : queue.submit(request))
       if (!submitted.ok) return { text: `提交失败：${submitted.message}` }
-      const waitSeconds = toInt(args.waitSeconds, LIMITS.waitSeconds.default, LIMITS.waitSeconds.min, LIMITS.waitSeconds.max)
+      const waitSeconds = toInt(request.waitSeconds, LIMITS.waitSeconds.default, LIMITS.waitSeconds.min, LIMITS.waitSeconds.max)
       const job = await queue.waitFor(submitted.job.id, waitSeconds)
       return {
         text: describeJob(job),
@@ -363,9 +475,9 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
         data: {
           jobId: submitted.job.id,
           jobIds: [submitted.job.id],
-          presetId: job?.presetId || args.presetId || DEFAULT_PRESET,
-          count: job?.params?.count ?? args.count ?? LIMITS.count.min,
-          prompt: job?.params?.prompt || args.prompt || '',
+          presetId: job?.presetId || request.presetId || DEFAULT_PRESET,
+          count: job?.params?.count ?? request.count ?? LIMITS.count.min,
+          prompt: job?.params?.prompt || request.prompt || '',
         },
       }
     },
@@ -437,7 +549,10 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
     parameters: batchSpec.parameters,
     output: textOutput,
     async execute(args = {}) {
-      const items = args.items
+      const preparedBatch = await prepareGenerationArgs(args, { loraRecipes, poses, allowReference: false })
+      if (!preparedBatch.ok) return { text: `提交失败：${preparedBatch.message}` }
+      const batchArgs = preparedBatch.args
+      const items = batchArgs.items
       if (!Array.isArray(items) || items.length === 0) {
         return { text: '提交失败：items 必须是非空数组，每项至少包含 prompt；本次未提交任何任务。' }
       }
@@ -453,14 +568,14 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
       // provider 透传：云端预设会按预设自动补 cloud-api（见 withPresetProvider），
       // 本地 / Worker 模型保持调用方给的来源。
       const jobDefaults = {}
-      for (const key of ['presetId', 'variantId', 'generationTier', 'runtimePlan', 'provider', 'width', 'height', 'steps', 'cfg', 'lora']) {
-        if (args[key] !== undefined && args[key] !== null) jobDefaults[key] = args[key]
+      for (const key of ['presetId', 'variantId', 'generationTier', 'runtimePlan', 'provider', 'width', 'height', 'steps', 'cfg', 'lora', 'loras', 'control']) {
+        if (batchArgs[key] !== undefined && batchArgs[key] !== null) jobDefaults[key] = batchArgs[key]
       }
       if (jobDefaults.provider === undefined && isCloudPresetId(jobDefaults.presetId)) {
         jobDefaults.provider = 'cloud-api'
       }
       const waitBudget = toInt(
-        args.waitSeconds,
+        batchArgs.waitSeconds,
         LIMITS.waitSeconds.default,
         LIMITS.waitSeconds.min,
         LIMITS.waitSeconds.max,
@@ -498,14 +613,14 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
           saveTo = target.relative
         }
 
-        const request = { ...jobDefaults, prompt: item.prompt, groupId, groupLabel: args.groupLabel || 'Agent batch' }
+        const request = { ...jobDefaults, prompt: item.prompt, groupId, groupLabel: batchArgs.groupLabel || 'Agent batch' }
         if (item.negativePrompt !== undefined && item.negativePrompt !== null) {
           request.negativePrompt = item.negativePrompt
         }
         if (item.seed !== undefined && item.seed !== null) request.seed = item.seed
         // 全部条目共用同一组模型原生参考图（批量分镜的主角落一致性）：
         // 路径格式与 Host 请求体一致，队列在入队前按契约数量/形状校验。
-        if (Array.isArray(args.references)) request.references = args.references
+        if (Array.isArray(batchArgs.references)) request.references = batchArgs.references
         if (saveTo) request.saveTo = saveTo
         try {
           const submitted = await (queue.submitPrepared ? queue.submitPrepared(request) : queue.submit(request))
@@ -711,7 +826,7 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
         const remainSec = Math.max(0, Math.floor((deadline - Date.now()) / 1000))
         const job = remainSec > 0 ? await queue.waitFor(item.jobId, remainSec) : queue.get(item.jobId)
         lines.push(`${item.path} → ${describeJob(job ?? { id: item.jobId, status: 'queued' })}`)
-        if (Array.isArray(job?.images)) images.push(...job.images)
+        if (Array.isArray(job?.output?.images)) images.push(...job.output.images)
       }
       for (const item of failed) lines.push(`提交失败（${item.path}）：${item.message}`)
       return {
@@ -921,6 +1036,38 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
         queue,
       })
       return { text: result.text, data: result.data }
+    },
+  })
+
+  ctx.tools.register({
+    name: 'imagen_job_status',
+    description: jobStatusSpec.description,
+    parameters: jobStatusSpec.parameters,
+    output: textOutput,
+    async execute(args = {}) {
+      const jobId = String(args.jobId ?? '').trim()
+      if (!jobId) return { text: '查询失败：jobId 不能为空' }
+      const job = queue.get(jobId)
+      if (!job) return { text: `未找到任务 ${jobId}（可能已过期或不属于当前工作区）` }
+      const lines = [describeJob(job)]
+      if (job.progress && Number.isFinite(Number(job.progress.step))) {
+        const totalSteps = Number(job.progress.steps) || job.params?.steps || '?'
+        lines.push(`采样进度：${job.progress.step}/${totalSteps} 步`)
+      } else if (job.progress && Number.isFinite(Number(job.progress.done)) && Number.isFinite(Number(job.progress.total))) {
+        lines.push(`张数进度：${job.progress.done}/${job.progress.total} 张`)
+      }
+      if (job.stageCode) lines.push(`阶段：${job.stageCode}`)
+      const images = Array.isArray(job.output?.images) ? job.output.images : []
+      return {
+        text: lines.join('\n'),
+        data: {
+          jobId: job.id,
+          status: job.status,
+          ...(job.progress ? { progress: job.progress } : {}),
+          ...(job.error ? { error: job.error } : {}),
+          ...(images.length > 0 ? { images } : {}),
+        },
+      }
     },
   })
 }

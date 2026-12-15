@@ -474,11 +474,32 @@ export function IntentCard(props) {
         ) : null}
       </div>
 
-      {/* 规格胶囊行：模型 / 画幅比例 / 固定种子，只展示一次不重复。 */}
+      {/* 规格胶囊行：模型 / 画幅比例 / 步数 / CFG / LoRA / 参考图 / 固定种子，只展示一次不重复。 */}
       <div className="ofs-intent-pills">
         {presetLabel ? <span className="ofs-chip ofs-intent-pill is-model">{presetLabel}</span> : null}
         {variantLabel ? <span className="ofs-chip ofs-intent-pill">{variantLabel}</span> : null}
         <span className="ofs-chip ofs-intent-pill">{ratioText}</span>
+        {typeof message.steps === 'number' ? (
+          <span className="ofs-chip ofs-intent-pill">{formatText(t('studio.chat.intent.steps'), { steps: message.steps })}</span>
+        ) : null}
+        {typeof message.cfg === 'number' ? (
+          <span className="ofs-chip ofs-intent-pill">{formatText(t('studio.chat.intent.cfg'), { cfg: message.cfg })}</span>
+        ) : null}
+        {message.lora && typeof message.lora === 'object' && message.lora.id !== 'none' ? (
+          <span className="ofs-chip ofs-intent-pill">
+            {formatText(t('studio.chat.intent.lora'), {
+              name: [
+                message.lora.name || (message.lora.id && message.lora.id !== 'custom' ? message.lora.id : message.lora.weight || message.lora.repo || 'LoRA'),
+                Number.isFinite(Number(message.lora.scale)) ? `×${message.lora.scale}` : '',
+              ].filter(Boolean).join(' '),
+            })}
+          </span>
+        ) : null}
+        {Array.isArray(message.references) && message.references.length > 0 ? (
+          <span className="ofs-chip ofs-intent-pill" title={message.references.join('\n')}>
+            {formatText(t('studio.chat.intent.refs'), { count: message.references.length })}
+          </span>
+        ) : null}
         {message.seed !== null && message.seed !== undefined ? (
           <span className="ofs-chip ofs-intent-pill">{`${t('studio.meta.seed')} ${message.seed}`}</span>
         ) : null}

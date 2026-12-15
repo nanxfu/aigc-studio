@@ -42,6 +42,7 @@ export function storedChatMessage(item) {
       || (tool.name === 'ui_ask_clarify' && item.clarify)
       || (tool.name === 'ui_offer_choices' && item.decision)
       || (tool.name === 'ui_propose_explore' && item.explore)
+      || (tool.name === 'ui_propose_pipeline' && item.pipeline)
     return { ...tool, status: shown ? 'done' : 'interrupted' }
   })
   if (next.stage === 'running' || next.stage === 'pending') next.stage = 'done'

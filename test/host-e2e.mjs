@@ -331,6 +331,7 @@ async function main() {
       'imagen_generate',
       'imagen_history',
       'imagen_inspect',
+      'imagen_job_status',
       'imagen_loras',
       'imagen_mesh3d',
       'imagen_pipeline',

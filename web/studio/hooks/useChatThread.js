@@ -356,6 +356,9 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
     const exploreBudget = options.exploreBudget && typeof options.exploreBudget === 'object'
       ? options.exploreBudget
       : undefined
+    const pipelineBudget = options.pipelineBudget && typeof options.pipelineBudget === 'object'
+      ? options.pipelineBudget
+      : undefined
     clearFocus()
     interpretingRef.current = true
     const generation = threadSeq.current
@@ -423,8 +426,12 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
           : (Number.isFinite(Number(event.seed)) && Number(event.seed) >= 0 ? Math.trunc(Number(event.seed)) : null),
         presetId: proposalPresetOf(event.presetId, state && state.presets),
         ...(typeof event.variantId === 'string' ? { variantId: event.variantId } : {}),
-        ...(typeof event.steps === 'number' ? { steps: event.steps } : {}),
-        ...(typeof event.cfg === 'number' ? { cfg: event.cfg } : {}),
+        ...(typeof event.steps === 'number' && Number.isFinite(event.steps) ? { steps: event.steps } : {}),
+        ...(typeof event.cfg === 'number' && Number.isFinite(event.cfg) ? { cfg: event.cfg } : {}),
+        ...(event.lora && typeof event.lora === 'object' ? { lora: event.lora } : {}),
+        ...(Array.isArray(event.references) && event.references.length > 0
+          ? { references: event.references.filter((item) => typeof item === 'string' && item.trim()) }
+          : {}),
         // Agent 选好的像素尺寸（可选）：提交时优先于旧模型的画幅。
         width: event.width === null || event.width === undefined || event.width === ''
           ? null
@@ -461,6 +468,24 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
       const decision = chatDecisionOf(event)
       if (!decision) return
       updateAssistant(msg => ({ ...msg, kind: 'decision', stage: 'done', decision }))
+    }
+
+    const applyPipeline = (event) => {
+      const steps = Array.isArray(event?.steps) ? event.steps : []
+      if (steps.length === 0) return
+      updateAssistant((msg) => ({
+        ...msg,
+        kind: 'pipeline',
+        stage: 'done',
+        pipeline: {
+          summaryZh: typeof event.summaryZh === 'string' ? event.summaryZh : '',
+          steps,
+          ...(typeof event.estimatedCostNote === 'string' && event.estimatedCostNote
+            ? { estimatedCostNote: event.estimatedCostNote }
+            : {}),
+          confirmed: false,
+        },
+      }))
     }
 
     // M3.5 Phase C：探索方案卡落地为独立的 intent 形态（explore 字段），复用 intent 卡外壳。
@@ -520,6 +545,7 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
       // 参考图槽与舞台焦点分开发送（M2.7）：服务端据此判断当前模型能否接参考、要不要建议改选。
       references: referencePathsOf(form.form.references),
       ...(exploreBudget ? { exploreBudget } : {}),
+      ...(pipelineBudget ? { pipelineBudget } : {}),
       signal: controller.signal,
       onEvent(event) {
         if (generation !== threadSeq.current) return
@@ -572,22 +598,7 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
           applyExplore(event)
         } else if (event.type === 'pipeline') {
           settleUiTool(event)
-          const steps = Array.isArray(event.steps) ? event.steps : []
-          if (steps.length > 0) {
-            updateAssistant((msg) => ({
-              ...msg,
-              kind: 'pipeline',
-              stage: 'done',
-              pipeline: {
-                summaryZh: typeof event.summaryZh === 'string' ? event.summaryZh : '',
-                steps,
-                ...(typeof event.estimatedCostNote === 'string' && event.estimatedCostNote
-                  ? { estimatedCostNote: event.estimatedCostNote }
-                  : {}),
-                confirmed: false,
-              },
-            }))
-          }
+          applyPipeline(event)
         } else if (event.type === 'explore-progress') {
           // 探索进度：更新当前运行中助手气泡（以及兼容静态 explore 卡）的实时预算进度。
           const produced = Math.max(0, Number(event.produced) || 0)
@@ -646,11 +657,12 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
         else if (done.pending.type === 'clarify') applyClarify(done.pending)
         else if (done.pending.type === 'decision') applyDecision(done.pending)
         else if (done.pending.type === 'explore') applyExplore(done.pending)
+        else if (done.pending.type === 'pipeline') applyPipeline(done.pending)
       }
       const doneImages = Array.isArray(done.images) ? done.images : []
       updateAssistant((msg) => {
         // 已产出卡片：保留卡片形态，不把 done 的兜底文案盖到卡片上。
-        if (msg.kind === 'intent') return { ...msg, stage: 'done' }
+        if (msg.kind === 'intent' || msg.kind === 'pipeline') return { ...msg, stage: 'done' }
         if (msg.kind === 'decision') return {
           ...msg, stage: 'done',
           images: Array.isArray(msg.images) && msg.images.length > 0 ? msg.images : doneImages,
@@ -707,9 +719,13 @@ export function useChatThread({ t, isEn, alive, ui, state, form, generate, getSt
         ? { ...item, pipeline: { ...item.pipeline, steps: activeSteps, confirmed: true } }
         : item
     )))
-    const stepLines = activeSteps.map((step, idx) => `${idx + 1}. [${step.kind}] ${step.label}`)
+    const stepLines = activeSteps.map((step, idx) => {
+      const hasParams = step?.params && typeof step.params === 'object' && !Array.isArray(step.params) && Object.keys(step.params).length > 0
+      const paramsText = hasParams ? ` 参数：${JSON.stringify(step.params)}` : ''
+      return `${idx + 1}. [${step.kind}] ${step.label}${paramsText}`
+    })
     const reply = `直接执行已确认的流水线「${message.pipeline.summaryZh}」，按以下勾选步骤依次执行：\n${stepLines.join('\n')}`
-    void interpret(reply)
+    void interpret(reply, { pipelineBudget: { steps: activeSteps.length } })
     return true
   }
 
