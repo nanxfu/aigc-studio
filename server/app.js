@@ -84,18 +84,18 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     logger: log,
   })
 
+  const loraRecipes = createLoraRecipeStore({ root: () => appConfig?.root ?? '' })
+  const poses = createPoseLibrary({ cacheDir: appConfig?.root ? join(appConfig.root, 'cache', 'poses') : undefined })
   const routes = registerAllRoutes({
     ctx, config, appConfig, appVersion, eventBus, workspaceDbManager, workspaceManager, workspaceSwitcher, llm,
     toolRegistry, settings, session, queue, probes, statePayload, backendSummaries,
     defaultPreset, remoteSession, localSession, runtimeEnvironment, imageModelCatalog,
     localModels, localWorkshop, hardwareProbe, localGpuSetup, loras, kaggleLogin,
     colabLogin, updateChecker, updateOwner, trackTelemetry, traces, log, semanticEngine,
-    causalScorer, cloudInventory,
+    causalScorer, cloudInventory, loraRecipes,
   })
   registerRoutes(ctx, routes)
 
-  const loraRecipes = createLoraRecipeStore({ root: () => appConfig?.root ?? '' })
-  const poses = createPoseLibrary({ cacheDir: appConfig?.root ? join(appConfig.root, 'cache', 'poses') : undefined })
   registerTools(ctx, { queue, session, defaultPreset, loras, loraRecipes, poses })
   // AGUI 交互工具（提案 / 澄清）与舞台上下文工具：与业务工具同一注册表，
   // 由 Agent 运行时把 `data.ui` 翻译成 proposal / clarify SSE 事件。

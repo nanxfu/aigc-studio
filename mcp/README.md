@@ -34,7 +34,7 @@ node mcp/server.mjs --print-config
 ```
 
 把 `mcpServers` 段合并进客户端配置（Claude Desktop：`claude_desktop_config.json`；Cursor：
-`~/.cursor/mcp.json`），重启客户端即可看到 13 个 `imagen_*` 工具。
+`~/.cursor/mcp.json`），重启客户端即可看到 14 个 `imagen_*` 工具、4 个领域 Prompts 与 3 个只读 Resources。
 
 自定义发现文件位置：
 
@@ -57,13 +57,22 @@ node mcp/server.mjs --runtime D:\somewhere\runtime.json
 | `imagen_workshop` | `POST /api/workshop/op` / `POST /api/workshop/vectorize` | 工坊抠图 / PBR / 深度 / 重打光 / 本机 SVG 矢量化 |
 | `imagen_loras` | 本地目录 + `GET /api/local-gpu/loras` / `/api/lora-recipes` | 只读检索内置风格 LoRA、本地 LoRA 与配方 |
 | `imagen_poses` | `GET /api/poses/catalog` | 只读检索 5 视角姿势库 |
-| `imagen_mesh3d` | `POST /api/generate`（`tool=mesh3d`）+ `/api/mesh3d/optimize` | 透明底单物体图转 3D `.glb` 及可选减面 |
+| `imagen_mesh3d` | `POST /api/generate`（`tool=mesh3d` / `mesh3d-paint`）+ `/api/mesh3d/optimize` | 透明底单物体图转 3D `.glb`、已有白模重烘焙 PBR（`action="paint"`）及可选减面 |
 | `imagen_pipeline` | `POST /api/workshop/op` + `/api/workshop/vectorize` | 批量顺序执行工坊算子链 |
 | `imagen_job_status` | `GET /api/job` | 只读查询任务实时状态、采样进度、产物路径与错误码 |
+| `imagen_video` | `POST /api/generate`（`tool=video`）/ `POST /api/video/concat` | Shot Studio 文/图生视频（首尾帧）与多镜头无损拼接 |
 
 默认返回文本（工作区相对路径 + 可读摘要）。`imagen_generate` / `imagen_batch` / `imagen_upscale` / `imagen_workshop` / `imagen_mesh3d`
 支持可选参数 `includeImage: true`，追加图片内容块；默认关闭，避免几 MB 的 base64 卡住客户端。
 异步长任务支持 MCP Tasks（`tools/call` 携带 `task` 参数）：客户端通过 `tasks/get` / `tasks/result` 轮询进度与结果，`tasks/cancel` 会联动调用 `POST /api/job/cancel` 中止底层 GPU 任务。
+
+## Prompts 与 Resources
+
+- **Prompts**（`prompts/list`、`prompts/get`）：直接暴露工作台内置的 4 份领域工作流 Skill（`game-assets` / `character-sheet` / `ecommerce-graphic` / `short-video`），支持可选参数 `goal` 追加创作目标。
+- **Resources**（`resources/list`、`resources/read`，只读）：
+  - `aigc://workspace/history`：当前工作区最近 20 条作品记录（`GET /api/history`）；
+  - `aigc://session/state`：当前算力来源、GPU 会话与队列状态快照（`GET /api/state`，不含任何密钥）；
+  - `aigc://models/catalog`：当前可见图像、视频与 3D 模型预设目录（在线优先读取宿主动向目录，离线自动降级内置目录）。
 
 ## 安全边界
 

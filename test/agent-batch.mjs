@@ -55,6 +55,7 @@ const TOOL_NAMES = [
   'imagen_recipes',
   'imagen_session',
   'imagen_upscale',
+  'imagen_video',
   'imagen_workshop',
 ]
 
@@ -830,6 +831,73 @@ async function main() {
 
     const missingRes = await tool('imagen_job_status').execute({ jobId: 'j_missing' })
     assert.match(missingRes.text, /未找到任务 j_missing/)
+  })
+
+  await check('Phase 3：imagen_video 生成/校验与 imagen_mesh3d(action="paint") 白模贴图烘焙', async () => {
+    const glbDir = join(workspace, 'outputs', '20261215-000000-j_mesh')
+    await mkdir(glbDir, { recursive: true })
+    const glbPath = join(glbDir, 'white.glb')
+    const glbBuf = Buffer.alloc(24)
+    glbBuf.writeUInt32LE(0x46546c67, 0)
+    glbBuf.writeUInt32LE(2, 4)
+    glbBuf.writeUInt32LE(24, 8)
+    await writeFile(glbPath, glbBuf)
+    await writeFile(join(glbDir, 'bad.png'), Buffer.from('not-a-glb'))
+
+    const { tool, queue } = createTools(workspace)
+
+    // 1) imagen_mesh3d(action="paint")
+    const badPaint = await tool('imagen_mesh3d').execute({
+      action: 'paint',
+      path: 'outputs/20261215-000000-j_1/01.png',
+      meshPath: 'outputs/20261215-000000-j_mesh/bad.png',
+    })
+    assert.match(badPaint.text, /^提交失败：/)
+
+    const paintRes = await tool('imagen_mesh3d').execute({
+      action: 'paint',
+      path: 'outputs/20261215-000000-j_1/01.png',
+      meshPath: 'outputs/20261215-000000-j_mesh/white.glb',
+      targetFaces: 20000,
+      seed: 123,
+      waitSeconds: 0,
+    })
+    assert.match(paintRes.text, /任务 j_batch_1/)
+    assert.equal(queue.submits.length, 1)
+    assert.equal(queue.submits[0].tool, 'mesh3d-paint')
+    assert.equal(queue.submits[0].mesh3d.model, 'hunyuan3d-2.1')
+    assert.equal(queue.submits[0].mesh3d.targetFaces, 20000)
+    assert.equal(queue.submits[0].mesh3d.seed, 123)
+    assert.equal(queue.submits[0].mesh3d.mesh_b64, glbBuf.toString('base64'))
+
+    // 2) imagen_video(action="generate")
+    const badVideo = await tool('imagen_video').execute({ action: 'generate', prompt: '' })
+    assert.match(badVideo.text, /^提交失败：.*prompt/)
+
+    const videoRes = await tool('imagen_video').execute({
+      prompt: 'slow dolly in around a glowing lantern in rain',
+      presetId: 'cloud:siliconflow:MiniMaxAI/MiniMax-H3',
+      references: ['outputs/20261215-000000-j_1/01.png'],
+      ratio: '16:9',
+      resolution: '768p',
+      duration: 5,
+      waitSeconds: 0,
+    })
+    assert.match(videoRes.text, /任务 j_batch_2/)
+    assert.equal(queue.submits.length, 2)
+    assert.equal(queue.submits[1].tool, 'video')
+    assert.equal(queue.submits[1].provider, 'cloud-api')
+    assert.equal(queue.submits[1].duration, 5)
+    assert.equal(queue.submits[1].ratio, '16:9')
+    assert.deepEqual(queue.submits[1].references, ['outputs/20261215-000000-j_1/01.png'])
+    assert.equal(videoRes.data?.images?.[0]?.mediaType, 'video')
+
+    // 3) imagen_video(action="concat") 缺失片段时返回可读错误
+    const concatMissing = await tool('imagen_video').execute({
+      action: 'concat',
+      paths: ['outputs/missing/a.mp4', 'outputs/missing/b.mp4'],
+    })
+    assert.match(concatMissing.text, /^视频拼接失败：/)
   })
 
   await rm(workspace, { recursive: true, force: true })

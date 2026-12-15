@@ -59,6 +59,7 @@ export function imageOf(raw) {
     height: positiveOrNull(source.height),
     seed: numberOrNull(source.seed),
     seconds: numberOrNull(source.seconds),
+    ...(textOf(source.presetId) ? { presetId: textOf(source.presetId) } : {}),
   }
 }
 
@@ -317,12 +318,29 @@ export function agentThreadMessages(list, nextUserText) {
         ? item.summary.trim()
         : (typeof item.prompt === 'string' && item.prompt.trim()) || (question ? `[Clarify] ${question}` : '')))
       : (typeof item.text === 'string' ? item.text.trim() : ''))
-    const paths = []
+    const imageEntries = []
     for (const image of Array.isArray(item.images) ? item.images : []) {
       const path = image && typeof image.path === 'string' ? image.path.trim() : ''
-      if (path && !paths.includes(path)) paths.push(path)
+      if (!path || imageEntries.some((entry) => entry.path === path)) continue
+      const metaParts = []
+      const presetId = (typeof image.presetId === 'string' && image.presetId.trim())
+        || (typeof item.presetId === 'string' && item.presetId.trim())
+        || ''
+      if (presetId) metaParts.push(presetId)
+      const width = Number(image.width)
+      const height = Number(image.height)
+      if (Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0) {
+        metaParts.push(`${Math.round(width)}×${Math.round(height)}`)
+      }
+      if (image.seed !== null && image.seed !== undefined && Number.isFinite(Number(image.seed))) {
+        metaParts.push(`seed ${Number(image.seed)}`)
+      }
+      imageEntries.push({
+        path,
+        label: metaParts.length > 0 ? `${path} (${metaParts.join(' · ')})` : path,
+      })
     }
-    const imageNote = paths.length > 0 ? `[已生成图片] ${paths.join('、')}` : ''
+    const imageNote = imageEntries.length > 0 ? `[已生成图片] ${imageEntries.map((entry) => entry.label).join('、')}` : ''
     const content = [text, imageNote].filter(Boolean).join('\n')
     if (content) out.push({ role: 'assistant', content })
   }
@@ -383,6 +401,7 @@ const TOOL_LABEL_KEYS = Object.freeze({
   imagen_inspect: 'studio.chat.toolName.inspect',
   imagen_history: 'studio.chat.toolName.history',
   imagen_job_status: 'studio.chat.toolName.jobStatus',
+  imagen_video: 'studio.chat.toolName.video',
   imagen_session: 'studio.chat.toolName.session',
   imagen_cancel: 'studio.chat.toolName.cancel',
   agent_load_skill: 'studio.chat.toolName.loadSkill',

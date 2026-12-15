@@ -56,6 +56,7 @@ describe('PipelineProposalCard', () => {
               { id: 's2', kind: 'workshop', label: '抠图', enabled: false, params: { op: 'cutout' } },
             ],
           },
+          images: [{ path: 'outputs/20261215-000000-j_1/01.png', presetId: 'flux2-klein-4b', width: 1024, height: 1024, seed: 42 }],
         },
       ],
       '继续下一步',
@@ -64,6 +65,7 @@ describe('PipelineProposalCard', () => {
     expect(history[0].role).toBe('assistant')
     expect(history[0].content).toContain('流水线提案 · 已确认')
     expect(history[0].content).toContain('flux2-klein-4b')
+    expect(history[0].content).toContain('[已生成图片] outputs/20261215-000000-j_1/01.png (flux2-klein-4b · 1024×1024 · seed 42)')
     expect(history[1]).toEqual({ role: 'user', content: '继续下一步' })
 
     const tZh = (k: string) => (zhDict as Record<string, string>)[k] ?? k
@@ -75,6 +77,7 @@ describe('PipelineProposalCard', () => {
       'imagen_mesh3d',
       'imagen_pipeline',
       'imagen_job_status',
+      'imagen_video',
       'agent_load_skill',
       'ui_propose_pipeline',
     ]) {

@@ -340,6 +340,7 @@ async function main() {
       'imagen_session',
       'imagen_stage_context',
       'imagen_upscale',
+      'imagen_video',
       'imagen_workshop',
       'ui_ask_clarify',
       'ui_offer_choices',

@@ -229,9 +229,11 @@ async function localProposal({ llm, messages, locale, presetId, cfg, provider, r
  *           getSession?: () => object|null, getQueue?: () => object|null,
  *           getBackends?: () => Array<{id: string, configured: boolean, note?: string}>,
  *           getHfTokenConfigured?: () => boolean, getLocalGpu?: () => object,
- *           getCloudVendors?: () => string[] }} deps
+ *           getCloudVendors?: () => string[],
+ *           getLoraRecipes?: () => Array<object>,
+ *           getCollections?: () => Promise<Array<object>>|Array<object> }} deps
  */
-export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession, getQueue, getBackends, getHfTokenConfigured, getPresets, getLocalGpu, getCloudVendors, preparePresets }) {
+export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession, getQueue, getBackends, getHfTokenConfigured, getPresets, getLocalGpu, getCloudVendors, preparePresets, getLoraRecipes, getCollections }) {
   if (!llm || !tools) return []
   let cachedRuntime = runtime ?? null
   async function getRuntime() {
@@ -344,6 +346,22 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
             return null
           }
         })()
+        const loraRecipes = (() => {
+          try {
+            const value = typeof getLoraRecipes === 'function' ? getLoraRecipes() : []
+            return Array.isArray(value) ? value : []
+          } catch {
+            return []
+          }
+        })()
+        const collections = await (async () => {
+          try {
+            const value = typeof getCollections === 'function' ? await getCollections() : []
+            return Array.isArray(value) ? value : []
+          } catch {
+            return []
+          }
+        })()
         const catalogWarning = availablePresets.some((item) => item.cloud?.availability?.status === 'unknown')
           ? '\n部分商业 API 模型可用性未验证，已从自动选型目录排除；需要时请用户在模型卡刷新状态，不要擅自切换到其他算力来源。' : ''
         const system = (typeof body?.system === 'string' && body.system.trim()
@@ -362,6 +380,8 @@ export function createAgentRoutes({ llm, tools, runtime, getProvider, getSession
               session: sessionSnapshot,
               queue: queueSnapshot,
               stage,
+              loraRecipes,
+              collections,
               ...(exploreBudget ? { exploreBudget } : {}),
             })) + catalogWarning
         const wantsStream = body?.stream !== false

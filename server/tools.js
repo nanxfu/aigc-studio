@@ -2,7 +2,7 @@
  * DSH Agent 工具注册：
  * imagen_generate / imagen_upscale / imagen_batch / imagen_recipes / imagen_session /
  * imagen_history / imagen_cancel / imagen_workshop / imagen_loras / imagen_poses /
- * imagen_mesh3d / imagen_pipeline / imagen_job_status。
+ * imagen_mesh3d / imagen_pipeline / imagen_job_status / imagen_video。
  *
  * 这里只放「给模型看的描述 + 执行 + 文案」；宿主入口 index.js 只负责装配。
  * 工具参数边界取自 `shared/contract.js` 的 LIMITS（唯一来源）；
@@ -18,7 +18,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 import { dirname } from 'node:path'
 
-import { LIMITS, UPSCALE, WORKSHOP_PIPELINE } from '../shared/contract.js'
+import { LIMITS, MESH3D, UPSCALE, WORKSHOP_PIPELINE } from '../shared/contract.js'
 import { GAME_STYLE_LORAS } from '../shared/game-styles.js'
 import { expandLoraRecipeRequest } from '../shared/lora-recipes.js'
 import { PRESETS } from '../shared/models.js'
@@ -42,6 +42,7 @@ import { searchPhotoRetouchRecipes } from '../shared/photo-recipes.js'
 import { toInt } from './route-kit.js'
 import { submitWorkshopOp, vectorizeImage } from './workshop.js'
 import { optimizeMesh3dWork } from './mesh3d-optimize.js'
+import { concatWorkspaceVideos } from './video-concat.js'
 
 /**
  * 云端预设自带执行来源：`presetId` 是 `cloud:<vendor>:<model>` 时补 `provider: 'cloud-api'`。
@@ -168,6 +169,17 @@ export function describeJob(job) {
   if (job.tool === 'upscale') {
     // 高清放大没有扩散参数：只给源图尺寸与倍率，避免出现「0 步 · cfg 0」这类无意义信息。
     lines.push(`高清放大（×${UPSCALE.factor}）· 源图 ${job.params.width ?? '?'}×${job.params.height ?? '?'}`)
+  } else if (job.tool === 'video') {
+    const preset = presetById(job.presetId)
+    const known = preset && preset.id === job.presetId ? preset : null
+    const presetText = known ? `${known.label}（${known.id}）` : job.presetId
+    const parts = [`视频预设：${presetText}`]
+    if (job.params?.width && job.params?.height) parts.push(`尺寸 ${job.params.width}×${job.params.height}`)
+    if (job.params?.duration) parts.push(`时长 ${job.params.duration}s`)
+    if (job.params?.videoFps) parts.push(`${job.params.videoFps}fps`)
+    if (job.params?.videoNumFrames) parts.push(`${job.params.videoNumFrames} 帧`)
+    if (job.params?.seed !== undefined && job.params?.seed !== null) parts.push(`seed ${job.params.seed}`)
+    lines.push(parts.join(' · '))
   } else {
     const preset = presetById(job.presetId)
     const known = preset && preset.id === job.presetId ? preset : null
@@ -185,7 +197,8 @@ export function describeJob(job) {
   if (job.output?.images?.length) {
     lines.push('产物：')
     for (const image of job.output.images) {
-      lines.push(`- ${image.path}（${image.width}×${image.height}，seed ${image.seed}）`)
+      const durationText = image.duration != null ? ` · ${image.duration}s` : ''
+      lines.push(`- ${image.path}（${image.width}×${image.height}${durationText}，seed ${image.seed}）`)
       if (image.url) lines.push(`  ${image.url}`)
     }
     // 交付到工作区的副本单独列出：Agent 可以直接把相对路径写进代码或文档引用。
@@ -449,6 +462,7 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
   const mesh3dSpec = specOf('imagen_mesh3d')
   const pipelineSpec = specOf('imagen_pipeline')
   const jobStatusSpec = specOf('imagen_job_status')
+  const videoSpec = specOf('imagen_video')
 
   ctx.tools.register({
     name: 'imagen_generate',
@@ -469,15 +483,20 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
       if (!submitted.ok) return { text: `提交失败：${submitted.message}` }
       const waitSeconds = toInt(request.waitSeconds, LIMITS.waitSeconds.default, LIMITS.waitSeconds.min, LIMITS.waitSeconds.max)
       const job = await queue.waitFor(submitted.job.id, waitSeconds)
+      const presetUsed = job?.presetId || request.presetId || DEFAULT_PRESET
+      const jobImages = Array.isArray(job?.output?.images)
+        ? job.output.images.map((img) => ({ ...img, presetId: img?.presetId || presetUsed }))
+        : []
       return {
         text: describeJob(job),
         // 结构化任务绑定：运行时据此发出 `job-bound`，前端气泡可以实时显示进度。
         data: {
           jobId: submitted.job.id,
           jobIds: [submitted.job.id],
-          presetId: job?.presetId || request.presetId || DEFAULT_PRESET,
+          presetId: presetUsed,
           count: job?.params?.count ?? request.count ?? LIMITS.count.min,
           prompt: job?.params?.prompt || request.prompt || '',
+          ...(jobImages.length > 0 ? { images: jobImages } : {}),
         },
       }
     },
@@ -650,13 +669,20 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
       for (const record of records) {
         if (record.jobId) record.job = queue.get(record.jobId)
       }
+      const batchPreset = jobDefaults.presetId || DEFAULT_PRESET
+      const batchImages = records.flatMap((record) => {
+        const list = Array.isArray(record.job?.output?.images) ? record.job.output.images : []
+        const presetId = record.job?.presetId || batchPreset
+        return list.map((img) => ({ ...img, presetId: img?.presetId || presetId }))
+      })
       return {
         text: describeBatchResult(records, waitBudget),
         data: {
           jobIds: records.map((record) => record.jobId).filter(Boolean),
-          presetId: jobDefaults.presetId || DEFAULT_PRESET,
+          presetId: batchPreset,
           count: records.length,
           prompt: '',
+          ...(batchImages.length > 0 ? { images: batchImages } : {}),
         },
       }
     },
@@ -958,30 +984,76 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
     parameters: mesh3dSpec.parameters,
     output: textOutput,
     async execute(args = {}) {
+      const requestedMeshPath = typeof args.meshPath === 'string' ? args.meshPath.trim() : ''
+      const action = args.action === 'paint' || (!args.action && requestedMeshPath) ? 'paint' : 'generate'
+      if (args.action === 'generate' && requestedMeshPath) {
+        return { text: '提交失败：action="generate" 不支持 meshPath；若需对已有白模重烘焙贴图，请传 action="paint"' }
+      }
       if (args.saveTo !== undefined && args.saveTo !== null && args.saveTo !== '') {
         const target = await resolveWorkspaceWritePath(ctx, args.saveTo, { defaultExtension: 'glb' })
         if (!target.ok) return { text: `提交失败：${target.message}` }
       }
-      // 与远端图生 3D 同形：tool=mesh3d + 单张源图。optimizePreset 不进请求体，
-      // 它是生成成功后的第二次本地调用（见下），远端 daemon 不认识这个字段。
-      const request = {
-        tool: 'mesh3d',
-        reference: { path: args.path },
-        mesh3d: {
-          model: args.presetId,
-          targetFaces: args.targetFaces,
-          ...(args.texture === undefined ? {} : { texture: args.texture }),
-        },
-        ...(args.saveTo ? { saveTo: args.saveTo } : {}),
+      let request
+      if (action === 'paint') {
+        if (!requestedMeshPath) {
+          return { text: `提交失败：action="paint" 需要提供 meshPath（${OUTPUT_DIR}/ 内已有 .glb 白模路径）` }
+        }
+        const meshFile = await resolveOutputPath(ctx, requestedMeshPath)
+        if (!meshFile || !/\.glb$/i.test(meshFile.absolute)) {
+          return { text: `提交失败：meshPath 不存在或不是 ${OUTPUT_DIR}/ 内的 .glb 文件（${requestedMeshPath}）` }
+        }
+        let meshBuffer
+        try {
+          meshBuffer = await readFile(meshFile.absolute)
+        } catch {
+          return { text: `提交失败：无法读取 .glb 网格文件（${requestedMeshPath}）` }
+        }
+        if (meshBuffer.length < 20 || meshBuffer.readUInt32LE(0) !== 0x46546c67) {
+          return { text: `提交失败：${requestedMeshPath} 不是合法的 GLB 容器` }
+        }
+        if (meshBuffer.length > MESH3D.paint.maxMeshBytes) {
+          const limitMb = Math.round((MESH3D.paint.maxMeshBytes / 1024 / 1024) * 10) / 10
+          return { text: `提交失败：网格文件超过 ${limitMb} MB 上限` }
+        }
+        request = {
+          tool: MESH3D.paint.op,
+          reference: { path: args.path },
+          mesh3d: {
+            model: args.presetId || MESH3D.paint.model,
+            targetFaces: args.targetFaces,
+            ...(args.seed === undefined ? {} : { seed: args.seed }),
+            mesh_b64: meshBuffer.toString('base64'),
+          },
+          ...(args.saveTo ? { saveTo: args.saveTo } : {}),
+        }
+        if (request.mesh3d.targetFaces === undefined) delete request.mesh3d.targetFaces
+      } else {
+        // 与远端图生 3D 同形：tool=mesh3d + 单张源图。optimizePreset 不进请求体，
+        // 它是生成成功后的第二次本地调用（见下），远端 daemon 不认识这个字段。
+        request = {
+          tool: 'mesh3d',
+          reference: { path: args.path },
+          mesh3d: {
+            model: args.presetId,
+            targetFaces: args.targetFaces,
+            ...(args.texture === undefined ? {} : { texture: args.texture }),
+            ...(args.seed === undefined ? {} : { seed: args.seed }),
+          },
+          ...(args.saveTo ? { saveTo: args.saveTo } : {}),
+        }
+        if (request.mesh3d.model === undefined) delete request.mesh3d.model
+        if (request.mesh3d.targetFaces === undefined) delete request.mesh3d.targetFaces
       }
-      if (request.mesh3d.model === undefined) delete request.mesh3d.model
-      if (request.mesh3d.targetFaces === undefined) delete request.mesh3d.targetFaces
       const submitted = await (queue.submitPrepared ? queue.submitPrepared(request) : queue.submit(request))
       if (!submitted.ok) return { text: `提交失败：${submitted.message}` }
       const waitSeconds = toInt(args.waitSeconds, LIMITS.waitSeconds.default, LIMITS.waitSeconds.min, LIMITS.waitSeconds.max)
       const job = await queue.waitFor(submitted.job.id, waitSeconds)
       const lines = [describeJob(job)]
-      const data = { jobId: submitted.job.id, jobIds: [submitted.job.id] }
+      const data = {
+        jobId: submitted.job.id,
+        jobIds: [submitted.job.id],
+        presetId: job?.presetId || request.mesh3d?.model || '',
+      }
       const meshPath = job?.output?.images?.[0]?.path
       if (meshPath) data.images = job.output.images
 
@@ -1066,6 +1138,100 @@ export function registerTools(ctx, { queue, session, defaultPreset, loras = null
           ...(job.progress ? { progress: job.progress } : {}),
           ...(job.error ? { error: job.error } : {}),
           ...(images.length > 0 ? { images } : {}),
+        },
+      }
+    },
+  })
+
+  ctx.tools.register({
+    name: 'imagen_video',
+    description: videoSpec.description,
+    parameters: videoSpec.parameters,
+    output: textOutput,
+    async execute(args = {}) {
+      const action = args.action === 'concat' ? 'concat' : 'generate'
+      if (action === 'concat') {
+        try {
+          const merged = await concatWorkspaceVideos(ctx, {
+            paths: args.paths,
+            title: args.title,
+            totalDuration: args.totalDuration,
+          })
+          const image = merged?.entry?.image
+          const lines = [
+            `视频拼接完成（${merged?.count ?? 0} 段 · ${merged?.mode === 'copy' ? '无损流拷贝' : '兼容重编码'} · ${((merged?.durationMs ?? 0) / 1000).toFixed(1)}s）：`,
+            ...(image?.path ? [`- ${image.path}（${image.width ?? '?'}×${image.height ?? '?'}${image.duration != null ? ` · ${image.duration}s` : ''}）`] : []),
+            ...(image?.url ? [`  ${image.url}`] : []),
+          ]
+          return {
+            text: lines.join('\n'),
+            data: {
+              mode: merged?.mode,
+              count: merged?.count,
+              ...(image?.path ? { images: [{ ...image, mediaType: 'video' }] } : {}),
+            },
+          }
+        } catch (error) {
+          return { text: `视频拼接失败：${error?.message || String(error)}` }
+        }
+      }
+
+      const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : ''
+      if (!prompt) return { text: '提交失败：action="generate" 时 prompt 不能为空' }
+
+      let saveTo = null
+      if (args.saveTo !== undefined && args.saveTo !== null && args.saveTo !== '') {
+        const target = await resolveWorkspaceWritePath(ctx, args.saveTo, { defaultExtension: 'mp4' })
+        if (!target.ok) return { text: `提交失败：${target.message}` }
+        saveTo = target.relative
+      }
+
+      let references = null
+      if (args.references !== undefined) {
+        const checkedRefs = normalizeReferences(args.references)
+        if (!checkedRefs.ok) return { text: `提交失败：${checkedRefs.message}` }
+        references = checkedRefs.value
+      }
+
+      const request = withPresetProvider({
+        tool: 'video',
+        prompt,
+        ...(args.negativePrompt !== undefined ? { negativePrompt: args.negativePrompt } : {}),
+        ...(typeof args.presetId === 'string' && args.presetId.trim() ? { presetId: args.presetId.trim() } : {}),
+        ...(typeof args.provider === 'string' && args.provider.trim() ? { provider: args.provider.trim() } : {}),
+        ...(Array.isArray(references) && references.length > 0 ? { references } : {}),
+        ...(typeof args.ratio === 'string' && args.ratio.trim() ? { ratio: args.ratio.trim() } : {}),
+        ...(typeof args.resolution === 'string' && args.resolution.trim() ? { resolution: args.resolution.trim() } : {}),
+        ...(args.duration !== undefined ? { duration: args.duration } : {}),
+        ...(typeof args.videoMode === 'string' && args.videoMode.trim() ? { videoMode: args.videoMode.trim() } : {}),
+        ...(args.videoFps !== undefined ? { videoFps: args.videoFps } : {}),
+        ...(args.videoNumFrames !== undefined ? { videoNumFrames: args.videoNumFrames } : {}),
+        ...(args.seed !== undefined ? { seed: args.seed } : {}),
+        ...(saveTo ? { saveTo } : {}),
+        autoStart: true,
+      })
+
+      const submitted = await (queue.submitPrepared ? queue.submitPrepared(request) : queue.submit(request))
+      if (!submitted.ok) return { text: `提交失败：${submitted.message}` }
+      const waitSeconds = toInt(args.waitSeconds, LIMITS.waitSeconds.default, LIMITS.waitSeconds.min, LIMITS.waitSeconds.max)
+      const job = await queue.waitFor(submitted.job.id, waitSeconds)
+      const presetUsed = job?.presetId || request.presetId || ''
+      const jobImages = Array.isArray(job?.output?.images)
+        ? job.output.images.map((img) => ({
+            ...img,
+            mediaType: 'video',
+            ...(presetUsed ? { presetId: img?.presetId || presetUsed } : {}),
+          }))
+        : []
+      return {
+        text: describeJob(job),
+        data: {
+          jobId: submitted.job.id,
+          jobIds: [submitted.job.id],
+          presetId: presetUsed,
+          count: 1,
+          prompt: job?.params?.prompt || prompt,
+          ...(jobImages.length > 0 ? { images: jobImages } : {}),
         },
       }
     },

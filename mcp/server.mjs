@@ -24,17 +24,22 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import {
   CallToolRequestSchema,
   CancelTaskRequestSchema,
+  GetPromptRequestSchema,
   GetTaskPayloadRequestSchema,
   GetTaskRequestSchema,
+  ListPromptsRequestSchema,
+  ListResourcesRequestSchema,
   ListTasksRequestSchema,
   ListToolsRequestSchema,
+  ReadResourceRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js'
 
-import { APP_VERSION, LIMITS, MCP_TASKS, WORKSHOP_PIPELINE } from '../shared/contract.js'
+import { APP_VERSION, LIMITS, MCP_TASKS, MESH3D, WORKSHOP_PIPELINE } from '../shared/contract.js'
 import { GAME_STYLE_LORAS } from '../shared/game-styles.js'
 import { expandLoraRecipeRequest } from '../shared/lora-recipes.js'
-import { presetById } from '../shared/models.js'
-import { isCloudPresetId } from '../shared/image-providers.js'
+import { presetById, publicPresets } from '../shared/models.js'
+import { allCloudPresetsFor, isCloudPresetId } from '../shared/image-providers.js'
+import { AGENT_SKILLS, agentSkillById } from '../server/agent/skills/index.js'
 import { categoryLabelOf, searchRecipes, templateFor } from '../shared/recipes.js'
 import { searchPhotoRetouchRecipes } from '../shared/photo-recipes.js'
 import { TOOL_SPECS, toolSpecOf } from '../shared/tool-specs.js'
@@ -243,6 +248,12 @@ function formatJob(job) {
   lines.push(`任务 ${job.id}：${job.status}${job.seconds != null ? `（${job.seconds}s）` : ''}`)
   if (job.tool === 'upscale') {
     lines.push(`高清放大 · 源图 ${job.params?.width ?? '?'}×${job.params?.height ?? '?'}`)
+  } else if (job.tool === 'video') {
+    const parts = [`视频预设：${job.presetId ?? '未知'}`]
+    if (job.params?.width && job.params?.height) parts.push(`尺寸 ${job.params.width}×${job.params.height}`)
+    if (job.params?.duration) parts.push(`时长 ${job.params.duration}s`)
+    if (job.params?.seed !== undefined && job.params?.seed !== null) parts.push(`seed ${job.params.seed}`)
+    lines.push(parts.join(' · '))
   } else if (job.params) {
     lines.push(
       `预设：${job.presetId ?? '未知'} · 尺寸 ${job.params.width}×${job.params.height} · ${job.params.steps} 步 · cfg ${job.params.cfg} · seed ${job.params.seed}`,
@@ -613,6 +624,10 @@ async function callTool(name, args, options, taskContext = null) {
     return await callMesh3d(runtime, args ?? {}, args?.includeImage === true, taskContext)
   }
 
+  if (name === 'imagen_video') {
+    return await callVideo(runtime, args ?? {}, taskContext)
+  }
+
   if (name === 'imagen_pipeline') {
     return await callPipeline(runtime, args ?? {}, taskContext)
   }
@@ -963,14 +978,46 @@ const STEP_OP_OF_TOOL = WORKSHOP_PIPELINE.stepOpOfTool
 async function callMesh3d(runtime, args, includeImage, taskContext = null) {
   const sourcePath = typeof args?.path === 'string' ? args.path.trim() : ''
   if (!sourcePath) throw new ToolError('invalid_request', 'path 不能为空')
+  const requestedMeshPath = typeof args?.meshPath === 'string' ? args.meshPath.trim() : ''
+  const action = args?.action === 'paint' || (!args?.action && requestedMeshPath) ? 'paint' : 'generate'
+  if (args?.action === 'generate' && requestedMeshPath) {
+    throw new ToolError('invalid_request', 'action="generate" 不支持 meshPath；重烘焙贴图请传 action="paint"')
+  }
 
-  const body = { tool: 'mesh3d', reference: { path: sourcePath }, waitSeconds: 0, autoStart: true }
-  const mesh = {}
-  if (typeof args.presetId === 'string' && args.presetId.trim()) mesh.model = args.presetId.trim()
-  if (args.targetFaces !== undefined) mesh.targetFaces = args.targetFaces
-  if (args.texture !== undefined) mesh.texture = args.texture
-  if (Object.keys(mesh).length > 0) body.mesh3d = mesh
-  if (typeof args.saveTo === 'string' && args.saveTo.trim()) body.saveTo = args.saveTo.trim()
+  let body
+  if (action === 'paint') {
+    if (!requestedMeshPath) {
+      throw new ToolError('invalid_request', 'action="paint" 需要提供 meshPath（outputs/ 内已有 .glb 白模路径）')
+    }
+    const meshBuffer = await apiFetchBinary(runtime, '/api/file', {
+      query: { path: requestedMeshPath },
+      timeoutMs: 60000,
+    })
+    if (meshBuffer.length < 20 || meshBuffer.readUInt32LE(0) !== 0x46546c67) {
+      throw new ToolError('invalid_request', `meshPath 不是合法的 GLB 容器：${requestedMeshPath}`)
+    }
+    if (meshBuffer.length > MESH3D.paint.maxMeshBytes) {
+      const limitMb = Math.round((MESH3D.paint.maxMeshBytes / 1024 / 1024) * 10) / 10
+      throw new ToolError('invalid_request', `网格文件超过 ${limitMb} MB 上限`)
+    }
+    const mesh = {
+      model: typeof args?.presetId === 'string' && args.presetId.trim() ? args.presetId.trim() : MESH3D.paint.model,
+      mesh_b64: meshBuffer.toString('base64'),
+    }
+    if (args?.targetFaces !== undefined) mesh.targetFaces = args.targetFaces
+    if (args?.seed !== undefined) mesh.seed = args.seed
+    body = { tool: MESH3D.paint.op, reference: { path: sourcePath }, mesh3d: mesh, waitSeconds: 0, autoStart: true }
+    if (typeof args?.saveTo === 'string' && args.saveTo.trim()) body.saveTo = args.saveTo.trim()
+  } else {
+    body = { tool: 'mesh3d', reference: { path: sourcePath }, waitSeconds: 0, autoStart: true }
+    const mesh = {}
+    if (typeof args.presetId === 'string' && args.presetId.trim()) mesh.model = args.presetId.trim()
+    if (args.targetFaces !== undefined) mesh.targetFaces = args.targetFaces
+    if (args.texture !== undefined) mesh.texture = args.texture
+    if (args.seed !== undefined) mesh.seed = args.seed
+    if (Object.keys(mesh).length > 0) body.mesh3d = mesh
+    if (typeof args.saveTo === 'string' && args.saveTo.trim()) body.saveTo = args.saveTo.trim()
+  }
 
   const job = await apiFetch(runtime, '/api/generate', { method: 'POST', body, timeoutMs: 60000 })
   await trackTaskJob(taskContext, runtime, job?.id)
@@ -1007,6 +1054,58 @@ async function callMesh3d(runtime, args, includeImage, taskContext = null) {
   content.push({ type: 'text', text: lines.join('\n') })
   if (includeImage && final?.status === 'done') content.push(...(await inlineImages(runtime, final)))
   return { content }
+}
+
+/** 视频生成与多镜头拼接（`imagen_video`）。 */
+async function callVideo(runtime, args, taskContext = null) {
+  const action = args?.action === 'concat' ? 'concat' : 'generate'
+  if (action === 'concat') {
+    const paths = Array.isArray(args?.paths) ? args.paths.map((item) => String(item ?? '').trim()).filter(Boolean) : []
+    if (paths.length < 2) throw new ToolError('invalid_request', 'action="concat" 至少需要 2 段视频路径')
+    const merged = await apiFetch(runtime, '/api/video/concat', {
+      method: 'POST',
+      body: {
+        paths,
+        ...(typeof args?.title === 'string' && args.title.trim() ? { title: args.title.trim() } : {}),
+        ...(args?.totalDuration !== undefined ? { totalDuration: args.totalDuration } : {}),
+      },
+      timeoutMs: 180000,
+    })
+    const image = merged?.entry?.image
+    const lines = [
+      `视频拼接完成（${merged?.count ?? paths.length} 段 · ${merged?.mode === 'copy' ? '无损流拷贝' : '兼容重编码'}）：`,
+      ...(image?.path ? [`- ${image.path}（${image.width ?? '?'}×${image.height ?? '?'}${image.duration != null ? ` · ${image.duration}s` : ''}）`] : []),
+    ]
+    return { content: [{ type: 'text', text: lines.join('\n') }] }
+  }
+
+  const prompt = typeof args?.prompt === 'string' ? args.prompt.trim() : ''
+  if (!prompt) throw new ToolError('invalid_request', 'action="generate" 时 prompt 不能为空')
+  const body = withPresetProvider({
+    tool: 'video',
+    prompt,
+    ...(args?.negativePrompt !== undefined ? { negativePrompt: args.negativePrompt } : {}),
+    ...(typeof args?.presetId === 'string' && args.presetId.trim() ? { presetId: args.presetId.trim() } : {}),
+    ...(typeof args?.provider === 'string' && args.provider.trim() ? { provider: args.provider.trim() } : {}),
+    ...(Array.isArray(args?.references) && args.references.length > 0 ? { references: args.references } : {}),
+    ...(typeof args?.ratio === 'string' && args.ratio.trim() ? { ratio: args.ratio.trim() } : {}),
+    ...(typeof args?.resolution === 'string' && args.resolution.trim() ? { resolution: args.resolution.trim() } : {}),
+    ...(args?.duration !== undefined ? { duration: args.duration } : {}),
+    ...(typeof args?.videoMode === 'string' && args.videoMode.trim() ? { videoMode: args.videoMode.trim() } : {}),
+    ...(args?.videoFps !== undefined ? { videoFps: args.videoFps } : {}),
+    ...(args?.videoNumFrames !== undefined ? { videoNumFrames: args.videoNumFrames } : {}),
+    ...(args?.seed !== undefined ? { seed: args.seed } : {}),
+    ...(typeof args?.saveTo === 'string' && args.saveTo.trim() ? { saveTo: args.saveTo.trim() } : {}),
+    waitSeconds: 0,
+    autoStart: true,
+  })
+  const job = await apiFetch(runtime, '/api/generate', { method: 'POST', body, timeoutMs: 60000 })
+  await trackTaskJob(taskContext, runtime, job?.id)
+  if (taskContext?.cancelled) {
+    return { content: [{ type: 'text', text: `任务 ${job?.id ?? ''} 已取消` }] }
+  }
+  const final = await waitJob(runtime, job.id, clampWaitSeconds(args?.waitSeconds, taskContext), taskContext)
+  return { content: [{ type: 'text', text: formatJob(final ?? job) }] }
 }
 
 /**
@@ -1294,12 +1393,150 @@ function listTools() {
   })
 }
 
+// ---- MCP Prompts & Resources --------------------------------------------
+
+const MCP_RESOURCES = Object.freeze([
+  {
+    uri: 'aigc://workspace/history',
+    name: 'workspace-history',
+    title: '最近生成历史',
+    description: '当前工作区最近 20 条作品记录（路径、预设、尺寸、种子与提示词）',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'aigc://session/state',
+    name: 'session-state',
+    title: '工作台与算力会话状态',
+    description: '当前工作区、算力来源、GPU 会话与队列只读快照',
+    mimeType: 'application/json',
+  },
+  {
+    uri: 'aigc://models/catalog',
+    name: 'models-catalog',
+    title: '可用模型目录',
+    description: '当前可见的图像、视频与 3D 模型预设目录（含能力位与默认参数）',
+    mimeType: 'application/json',
+  },
+])
+
+function listPrompts() {
+  return AGENT_SKILLS.map((skill) => ({
+    name: skill.id,
+    title: skill.title,
+    description: skill.summary,
+    arguments: [
+      {
+        name: 'goal',
+        description: '可选：补充你的具体创作目标、主体描述或约束条件',
+        required: false,
+      },
+    ],
+  }))
+}
+
+function getPrompt(name, args = {}) {
+  const skill = agentSkillById(name)
+  if (!skill) {
+    throw new ToolError('not_found', `未知 Prompt 技能：${String(name ?? '')}（可用：${AGENT_SKILLS.map((item) => item.id).join(' / ')}）`)
+  }
+  const goal = typeof args?.goal === 'string' ? args.goal.trim() : ''
+  const text = goal ? `${skill.guide}\n\n当前创作目标：${goal}` : skill.guide
+  return {
+    description: skill.title,
+    messages: [
+      {
+        role: 'user',
+        content: { type: 'text', text },
+      },
+    ],
+  }
+}
+
+async function readResource(uri, options) {
+  const target = String(uri ?? '').trim()
+  if (target === 'aigc://workspace/history') {
+    const runtime = await loadRuntime(options)
+    const history = await apiFetch(runtime, '/api/history', { query: { limit: '20', offset: '0' } })
+    const items = Array.isArray(history?.items) ? history.items : []
+    return {
+      contents: [
+        {
+          uri: target,
+          mimeType: 'application/json',
+          text: JSON.stringify({ total: history?.total ?? items.length, items }, null, 2),
+        },
+      ],
+    }
+  }
+  if (target === 'aigc://session/state') {
+    const runtime = await loadRuntime(options)
+    const state = await apiFetch(runtime, '/api/state')
+    const snapshot = {
+      version: state?.version ?? APP_VERSION,
+      protocol: state?.protocol ?? null,
+      provider: state?.provider ?? state?.settings?.provider ?? null,
+      workspace: state?.workspace ?? null,
+      session: state?.session ?? null,
+      queue: state?.queue ?? null,
+    }
+    return {
+      contents: [
+        {
+          uri: target,
+          mimeType: 'application/json',
+          text: JSON.stringify(snapshot, null, 2),
+        },
+      ],
+    }
+  }
+  if (target === 'aigc://models/catalog') {
+    let presets = null
+    try {
+      const runtime = await loadRuntime(options)
+      const state = await apiFetch(runtime, '/api/state', { timeoutMs: 5000 })
+      if (Array.isArray(state?.presets) && state.presets.length > 0) presets = state.presets
+    } catch {
+      presets = null
+    }
+    if (!presets) {
+      presets = [
+        ...publicPresets(),
+        ...allCloudPresetsFor(null, { includeAllBuiltins: true }),
+      ]
+    }
+    const summarized = presets.map((preset) => ({
+      id: preset.id,
+      label: preset.label,
+      family: preset.family,
+      mediaType: preset.mediaType === 'video' ? 'video' : 'image',
+      supportsReference: preset.supportsReference === true,
+      supportsImg2Img: preset.supportsImg2Img === true,
+      supportsNegative: preset.supportsNegative === true,
+      providers: Array.isArray(preset.providers) ? preset.providers : [],
+      steps: preset.steps ?? null,
+      cfg: preset.cfg ?? null,
+    }))
+    return {
+      contents: [
+        {
+          uri: target,
+          mimeType: 'application/json',
+          text: JSON.stringify({ presets: summarized, mesh3dModels: MESH3D.models }, null, 2),
+        },
+      ],
+    }
+  }
+  throw new ToolError('not_found', `未知资源 URI：${target}`)
+}
+
 async function runStdio(options) {
   const server = new Server(
     { name: SERVER_NAME, version: APP_VERSION },
     {
       capabilities: {
         tools: {},
+        prompts: {},
+        resources: {},
         // 异步任务层（Phase 1.2）：长耗时工具可以返回任务句柄，客户端改用 tasks/get 轮询。
         // `requests.tools.call` 是 SDK 判定「服务器支持把 tools/call 任务化」的唯一依据
         // （见 @modelcontextprotocol/sdk 的 assertToolsCallTaskCapability），缺了它客户端会拒绝发 task 参数。
@@ -1309,6 +1546,14 @@ async function runStdio(options) {
   )
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: listTools() }))
+  server.setRequestHandler(ListPromptsRequestSchema, async () => ({ prompts: listPrompts() }))
+  server.setRequestHandler(GetPromptRequestSchema, async (request) => (
+    getPrompt(request.params?.name, request.params?.arguments ?? {})
+  ))
+  server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: MCP_RESOURCES }))
+  server.setRequestHandler(ReadResourceRequestSchema, async (request) => (
+    await readResource(request.params?.uri, options)
+  ))
 
   server.setRequestHandler(CallToolRequestSchema, async (request) => {
     const name = String(request.params?.name ?? '')

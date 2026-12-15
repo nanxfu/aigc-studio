@@ -35,9 +35,9 @@ function collectRegistered() {
 }
 
 async function main() {
-  await check('工具数量为 13，名称与顺序一致', () => {
+  await check('工具数量为 14，名称与顺序一致', () => {
     const registered = collectRegistered()
-    assert.equal(registered.length, 13)
+    assert.equal(registered.length, 14)
     assert.deepEqual(registered.map((item) => item.name), toolNames())
   })
 

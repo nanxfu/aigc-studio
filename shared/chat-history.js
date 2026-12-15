@@ -17,6 +17,7 @@ export function storedChatMessage(item) {
         ...(image.seed !== null && image.seed !== undefined && Number.isFinite(Number(image.seed)) ? { seed: Number(image.seed) } : {}),
         ...(image.seconds !== null && image.seconds !== undefined && Number.isFinite(Number(image.seconds)) ? { seconds: Number(image.seconds) } : {}),
         ...(image.duration !== null && image.duration !== undefined && Number.isFinite(Number(image.duration)) ? { duration: Number(image.duration) } : {}),
+        ...(typeof image.presetId === 'string' && image.presetId.trim() ? { presetId: image.presetId.trim() } : {}),
       }))
     if (images.length === 0) return null
     return {

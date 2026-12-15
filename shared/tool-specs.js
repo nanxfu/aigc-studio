@@ -12,7 +12,7 @@
  * `shared/models-guide.js`，配方来自 `shared/recipes.js`。
  */
 
-import { LIMITS, MESH3D, UPSCALE, WORKSHOP, WORKSHOP_PIPELINE } from './contract.js'
+import { LIMITS, MESH3D, PROVIDER_IDS, UPSCALE, VIDEO, WORKSHOP, WORKSHOP_PIPELINE } from './contract.js'
 import { DEFAULT_PRESET, PRESETS, presetById } from './models.js'
 import { LORA_SCALE_BOUNDS, styleLoraCatalogText } from './game-styles.js'
 import { LORA_FAMILIES } from './lora-card.js'
@@ -42,6 +42,18 @@ const cloudCatalog = allCloudPresetsFor(null, { includeAllBuiltins: true })
   .filter(Boolean)
   .join('\n')
 const modelCatalog = modelCatalogText({ textToImageOnly: true })
+const videoPresets = [
+  ...PRESETS.filter((preset) => preset && preset.mediaType === 'video'),
+  ...allCloudPresetsFor(null, { includeAllBuiltins: true }).filter((preset) => preset && preset.mediaType === 'video'),
+]
+const videoPresetIds = videoPresets.map((preset) => preset.id)
+const videoCatalog = videoPresets
+  .map((preset) => {
+    const label = preset.label && preset.label !== preset.id ? `${preset.label}（${preset.id}）` : preset.id
+    const desc = preset.description?.zh || preset.description?.en || ''
+    return `- ${label}${desc ? `：${desc}` : ''}`
+  })
+  .join('\n')
 const recipesDefaultLimit = searchRecipes().limit
 
 /**
@@ -516,6 +528,12 @@ const mesh3dParameters = {
   additionalProperties: false,
   required: ['path'],
   properties: {
+    action: {
+      type: 'string',
+      enum: ['generate', 'paint'],
+      description:
+        '操作模式：generate 从参考图生成 3D 模型（默认）；paint 对已有白模 GLB 重烘焙 PBR 贴图（需同时提供 meshPath 与 path 源图）',
+    },
     path: {
       type: 'string',
       description:
@@ -523,13 +541,19 @@ const mesh3dParameters = {
         `长边需在 ${MESH3D.minInputEdge}-${MESH3D.maxInputEdge}px 之间；没有透明通道会被拒绝，` +
         '请先用 imagen_workshop 的 cutout 算子去背',
     },
+    meshPath: {
+      type: 'string',
+      description:
+        `仅 action="paint" 时必填：工作区 ${OUTPUT_DIR}/ 内已有的 .glb 几何白模路径（体积 <= ${Math.round(MESH3D.paint.maxMeshBytes / 1024 / 1024)} MB），` +
+        '将结合 path 源图为其重烘焙 PBR 贴图',
+    },
     presetId: {
       type: 'string',
       enum: MESH3D_PRESET_IDS,
       description:
         `3D 模型 id，默认 ${MESH3D.defaultModel}（纯几何白模，6GB 显存即可）。` +
         '带 PBR 贴图的 hunyuan3d-2.1 / trellis2-4b 需要 24GB+ 显存与 3d-devel 容器；' +
-        'trellis2-4b 为实验版，拓扑需后处理',
+        'action="paint" 时默认使用 hunyuan3d-2.1（只接受支持贴图的模型）；trellis2-4b 为实验版，拓扑需后处理',
     },
     targetFaces: {
       type: 'integer',
@@ -540,6 +564,10 @@ const mesh3dParameters = {
     texture: {
       type: 'boolean',
       description: '可选：是否输出 PBR 贴图；仅 hunyuan3d-2.1 / trellis2-4b 支持，白模模型传 true 会被拒绝',
+    },
+    seed: {
+      type: 'integer',
+      description: `可选：随机种子（0-${MESH3D.seed.max}）；缺省由宿主随机指定`,
     },
     optimizePreset: {
       type: 'string',
@@ -616,11 +644,110 @@ const jobStatusParameters = {
   additionalProperties: false,
   required: ['jobId'],
   properties: {
-    jobId: { type: 'string', description: '要查询的任务 ID（形如 j_1a2b3c4d，来自生成/放大/工坊/3D 工具的返回结果）' },
+    jobId: { type: 'string', description: '要查询的任务 ID（形如 j_1a2b3c4d，来自生成/放大/工坊/3D/视频工具的返回结果）' },
   },
 }
 
-/** 13 个工具的规格（顺序与 server/tools.js 的注册顺序一致）。 */
+const videoParameters = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    action: {
+      type: 'string',
+      enum: ['generate', 'concat'],
+      description:
+        '操作模式：generate 生成单段视频（文生视频 / 首帧或首尾帧图生视频，默认）；' +
+        'concat 将工作区内 2-20 段已生成视频按顺序无损拼接为完整 MP4（Shot Studio 多镜头成片）',
+    },
+    prompt: {
+      type: 'string',
+      description:
+        '仅 action="generate" 时必填：英文动态描述提示词。图生视频聚焦镜头运动（slow dolly in / pan left）与物理动态（hair blowing / reflections rippling）',
+    },
+    negativePrompt: {
+      type: 'string',
+      description: '可选：负向提示词（仅支持负向词的视频模型生效）',
+    },
+    presetId: {
+      type: 'string',
+      anyOf: [
+        ...(videoPresetIds.length > 0 ? [{ enum: videoPresetIds }] : []),
+        { type: 'string', pattern: CLOUD_PRESET_ID_PATTERN },
+      ],
+      description: '可选：视频模型预设 ID（如 cloud:siliconflow:MiniMaxAI/MiniMax-H3、ltx-2.5、minimax-h3-turbo、wan22-i2v-a14b）',
+    },
+    provider: {
+      type: 'string',
+      enum: PROVIDER_IDS,
+      description: '可选：算力来源（cloud: 前缀的云端预设会自动按 cloud-api 入队，一般无需手传）',
+    },
+    references: {
+      type: 'array',
+      maxItems: 2,
+      items: { type: 'string' },
+      description:
+        `可选：参考帧路径数组（0-2 张，均须为 ${OUTPUT_DIR}/ 内作品）：1 张作首帧 I2V，2 张分别作首帧与尾帧过渡（需模型支持尾帧）`,
+    },
+    ratio: {
+      type: 'string',
+      enum: [...VIDEO.ratios],
+      description: `可选：视频画幅比（${VIDEO.ratios.join(' / ')}，默认随模型预设）`,
+    },
+    resolution: {
+      type: 'string',
+      enum: [...VIDEO.resolutions],
+      description: `可选：分辨率档位（${VIDEO.resolutions.join(' / ')}）`,
+    },
+    duration: {
+      type: 'integer',
+      description: `可选：目标时长（${VIDEO.duration.min}-${VIDEO.duration.max} 秒；商业/开源视频模型按各自能力取档或换算帧数）`,
+    },
+    videoMode: {
+      type: 'string',
+      enum: [...VIDEO.native.modes],
+      description: `可选：自托管开源视频推理档位（${VIDEO.native.modes.join(' / ')}，默认 ${VIDEO.native.defaultMode}）`,
+    },
+    videoFps: {
+      type: 'integer',
+      description: `可选：自托管视频帧率（${VIDEO.native.fps.min}-${VIDEO.native.fps.max}，默认 ${VIDEO.native.fps.default}）`,
+    },
+    videoNumFrames: {
+      type: 'integer',
+      description: `可选：自托管视频总帧数（${VIDEO.native.numFrames.min}-${VIDEO.native.numFrames.max}，需满足步长对齐，如 4k+1 或 8k+1）`,
+    },
+    seed: {
+      type: 'integer',
+      description: `可选：随机种子（0-${LIMITS.seed.max}）`,
+    },
+    saveTo: {
+      type: 'string',
+      description: '可选：把最终 .mp4 同时交付到工作区内的相对路径（未写扩展名自动补 .mp4）',
+    },
+    waitSeconds: {
+      type: 'integer',
+      description:
+        `最多等待多少秒（${LIMITS.waitSeconds.min}-${LIMITS.waitSeconds.max}，默认 ${LIMITS.waitSeconds.default}）。` +
+        '视频生成通常耗时较长，超时后任务仍在后台继续，可用 jobId 配合 imagen_job_status 查询',
+    },
+    paths: {
+      type: 'array',
+      minItems: 2,
+      maxItems: 20,
+      items: { type: 'string' },
+      description: `仅 action="concat" 时必填：按播放顺序排列的 2-20 段工作区 ${OUTPUT_DIR}/ 内视频路径`,
+    },
+    title: {
+      type: 'string',
+      description: '可选（action="concat"）：拼接成片的展示标题',
+    },
+    totalDuration: {
+      type: 'number',
+      description: '可选（action="concat"）：预期成片总时长（秒）',
+    },
+  },
+}
+
+/** 14 个工具的规格（顺序与 server/tools.js 的注册顺序一致）。 */
 export const TOOL_SPECS = Object.freeze([
   Object.freeze({
     name: 'imagen_generate',
@@ -707,10 +834,11 @@ export const TOOL_SPECS = Object.freeze([
   Object.freeze({
     name: 'imagen_mesh3d',
     description:
-      `把工作区 ${OUTPUT_DIR}/ 内一张带透明背景的单物体图生成为可导出的 3D 模型（.glb），` +
+      `把工作区 ${OUTPUT_DIR}/ 内一张带透明背景的单物体图生成为可导出的 3D 模型（.glb），或对已有白模重烘焙 PBR 贴图（action="paint"），` +
       '走自有云 GPU Worker（图生 3D 不支持本机与商业生图 API）。' +
       `源图必须是 RGBA 透明底、长边 ${MESH3D.minInputEdge}-${MESH3D.maxInputEdge}px：` +
       '没有透明通道会直接失败，请先用 imagen_workshop 的 cutout 算子去背。' +
+      '使用 action="paint" 时需同时提供 meshPath（outputs/ 内已有 .glb 白模）与 path（源图），只跑 Paint 段重烘焙贴图。' +
       '可选 optimizePreset 在生成后立即做纯 CPU 游戏级后处理（清理非流形 → 目标面数减面 → ' +
       'Y-up 底面归零），直接得到 Unity / Godot / Blender 可导入的资产。' +
       '长任务建议配合 MCP Tasks（异步任务句柄）使用，避免客户端请求超时。',
@@ -729,9 +857,18 @@ export const TOOL_SPECS = Object.freeze([
   Object.freeze({
     name: 'imagen_job_status',
     description:
-      '只读查询单个任务（生成 / 放大 / 工坊 / 3D）的实时状态（queued / running / done / failed / cancelled）、采样进度、产物路径与错误码。' +
+      '只读查询单个任务（生成 / 放大 / 工坊 / 3D / 视频）的实时状态（queued / running / done / failed / cancelled）、采样进度、产物路径与错误码。' +
       '任务提交或等待超时后，优先用本工具按 jobId 查询进度与结果（不要翻 imagen_history 猜测是否完成）。',
     parameters: jobStatusParameters,
+  }),
+  Object.freeze({
+    name: 'imagen_video',
+    description:
+      `Shot Studio 视频生成与多镜头拼接工具，视频会保存到工作区 ${OUTPUT_DIR}/ 目录。` +
+      '支持 action="generate"（默认：文生视频，或传 1-2 张 references 作首帧/首尾帧图生视频）与 action="concat"（将 2-20 段视频用本机 FFmpeg 无损拼接成完整 MP4）。' +
+      '视频任务耗时较长：建议配合 MCP Tasks 异步执行，超时后可用返回的 jobId 配合 imagen_job_status 查询进度与产物。' +
+      (videoCatalog ? `\n可用视频模型（presetId）：\n${videoCatalog}` : ''),
+    parameters: videoParameters,
   }),
 ])
 

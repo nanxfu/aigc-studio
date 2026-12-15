@@ -18,6 +18,7 @@ import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 
 import { createCheckRunner } from './helpers/check.mjs'
 import { createAppConfig } from '../server/app-config.js'
@@ -1702,6 +1703,75 @@ async function main() {
       assert.equal(res.data.ui.lora.id, 'pixel-art')
       assert.equal(res.data.ui.lora.scale, 0.85)
       assert.deepEqual(res.data.ui.references, ['outputs/20261208-000000-j_1/01.png'])
+    })
+
+    await check('Phase 3：Layer 2 注入受字符上限保护的工作区 LoRA 配方摘要与收藏集合名录', async () => {
+      const prompt = buildAgentSystemPrompt({
+        loraRecipes: [
+          {
+            id: 'rcp_game',
+            name: '像素复古配方',
+            basePresetId: 'flux2-klein-4b',
+            loras: [{ id: 'pixel-art', trigger: 'PXART4' }],
+          },
+        ],
+        collections: [
+          { id: 'col_rpg', name: 'RPG 道具集', paths: ['outputs/a/01.png', 'outputs/a/02.png'] },
+        ],
+      })
+      assert.match(prompt, /已保存 LoRA 配方摘要/)
+      assert.match(prompt, /rcp_game/)
+      assert.match(prompt, /PXART4/)
+      assert.match(prompt, /工作区收藏集合名录/)
+      assert.match(prompt, /RPG 道具集（id: col_rpg，2 项）/)
+
+      // 硬字符上限保护：传入 25 条超长配方/集合时截断，避免撑爆上下文
+      const manyRecipes = Array.from({ length: 25 }, (_, i) => ({
+        id: `rcp_${i}`,
+        name: `超长风格配方名称_${i}_${'X'.repeat(30)}`,
+        basePresetId: 'flux2-klein-4b',
+        loras: [{ id: 'pixel-art', trigger: `TRIG_${i}_${'T'.repeat(30)}` }],
+      }))
+      const manyCols = Array.from({ length: 25 }, (_, i) => ({
+        id: `col_${i}`,
+        name: `超长收藏集合名称_${i}_${'C'.repeat(40)}`,
+        paths: ['outputs/a/01.png'],
+      }))
+      const bounded = buildAgentSystemPrompt({ loraRecipes: manyRecipes, collections: manyCols })
+      assert.match(bounded, /…共 25 条/)
+      const sliceStart = bounded.indexOf('已保存 LoRA 配方摘要')
+      const sliceEnd = bounded.indexOf('【Layer 3')
+      assert.ok(sliceEnd > sliceStart && sliceEnd - sliceStart < 1700, `Layer 2 扩展块应严格受控，实际 ${sliceEnd - sliceStart} 字符`)
+
+      // createAgentRoutes 透传 getLoraRecipes & getCollections 到 runtime.run 的 system prompt
+      let capturedSystem = ''
+      const routes = createAgentRoutes({
+        llm: { getSelection: () => ({ provider: 'openai', modelId: 'gpt-4o' }) },
+        tools: createToolRegistry(),
+        runtime: {
+          async run(runInput) {
+            capturedSystem = runInput.system
+            return { text: 'ok', steps: 1, stopReason: 'stop', toolResults: [], images: [], pending: null }
+          },
+        },
+        getLoraRecipes: () => [{ id: 'rcp_wired', name: '透传配方', basePresetId: 'sdxl-lightning', loras: [{ id: 'l1', trigger: 'WTRIG' }] }],
+        getCollections: async () => [{ id: 'col_wired', name: '透传集合', paths: ['outputs/1/01.png'] }],
+      })
+      const agentChat = routes.find((r) => r.name === 'agentChat')
+      const bodyPayload = JSON.stringify({ messages: [{ role: 'user', content: 'hi' }], stream: false })
+      const fakeReq = Readable.from([Buffer.from(bodyPayload)])
+      let jsonOut = null
+      const fakeRes = {
+        writeHead() {},
+        end(buf) {
+          jsonOut = JSON.parse(String(buf))
+        },
+      }
+      await agentChat.handler(fakeReq, fakeRes)
+      assert.equal(jsonOut?.text, 'ok')
+      assert.match(capturedSystem, /rcp_wired/)
+      assert.match(capturedSystem, /WTRIG/)
+      assert.match(capturedSystem, /透传集合（id: col_wired，1 项）/)
     })
   } finally {
     await mock.close().catch(() => {})

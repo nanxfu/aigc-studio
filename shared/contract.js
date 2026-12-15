@@ -1902,6 +1902,7 @@ export const MCP_TASKS = Object.freeze({
     'imagen_workshop',
     'imagen_mesh3d',
     'imagen_pipeline',
+    'imagen_video',
   ]),
 })
 

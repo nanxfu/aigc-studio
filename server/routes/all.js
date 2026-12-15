@@ -11,6 +11,7 @@ import { ROUTES } from '../../shared/contract.js'
 import { createAgentRuntime } from '../agent/runtime.js'
 import { buildDiagnosticEnv } from '../diagnostics.js'
 import { sendError } from '../http.js'
+import { readLibrary } from '../library.js'
 import { publicLocalGpuView, readLocalGpuConfig } from '../local-gpu/config.js'
 import { createAgentRoutes } from './agent.js'
 import { createAppSettingsRoutes } from './app-settings.js'
@@ -84,6 +85,7 @@ export function registerAllRoutes({
   semanticEngine,
   causalScorer,
   cloudInventory,
+  loraRecipes = null,
 }) {
   return [
     // 独立浏览器态的一次性票据兑换由 HTTP 层的未鉴权分支执行（见 http-server.js）；
@@ -211,6 +213,13 @@ export function registerAllRoutes({
           getCloudVendors: () => {
             const imageApi = appConfig?.publicImageView?.() ?? null
             return Array.isArray(imageApi?.apiKeysConfigured) ? imageApi.apiKeysConfigured : []
+          },
+          getLoraRecipes: () => (typeof loraRecipes?.list === 'function' ? loraRecipes.list() : []),
+          getCollections: async () => {
+            const db = workspaceDbManager?.current?.()
+            if (db && typeof db.listCollections === 'function') return db.listCollections()
+            const lib = ctx ? await readLibrary(ctx) : null
+            return Array.isArray(lib?.collections) ? lib.collections : []
           },
         })
       : []),

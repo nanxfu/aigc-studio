@@ -44,7 +44,7 @@ function json(res, code, payload) {
 
 /** mock 本地 API：只实现 MCP 用到的 6 条路由。 */
 function createMockApi() {
-  const state = { calls: [], authFailures: 0, jobs: new Map(), generateBodies: [], batchBodies: [], sessionBodies: [], workshopOps: [], meshOptimizeBodies: [], cancelBodies: [] }
+  const state = { calls: [], authFailures: 0, jobs: new Map(), generateBodies: [], batchBodies: [], sessionBodies: [], workshopOps: [], meshOptimizeBodies: [], cancelBodies: [], videoConcatBodies: [] }
   let sequence = 0
   const server = createServer(async (req, res) => {
     if (req.headers.authorization !== `Bearer ${TOKEN}`) {
@@ -75,9 +75,10 @@ function createMockApi() {
       }
       sequence += 1
       const id = `j_mcp_${sequence}`
-      // 图生 3D 的产物是 .glb：后续 optimize 只能接真实 3D 路径，mock 必须同形。
-      const isMesh = body.tool === 'mesh3d'
-      const file = isMesh ? '01.glb' : '01.png'
+      // 图生 3D / 视频产物后缀按工具类型区分，mock 与宿主同形。
+      const isMesh = body.tool === 'mesh3d' || body.tool === 'mesh3d-paint'
+      const isVideo = body.tool === 'video'
+      const file = isMesh ? '01.glb' : isVideo ? '01.mp4' : '01.png'
       state.jobs.set(id, {
         id,
         status: body.prompt === 'running-cancel-test' ? 'running' : body.prompt === 'multi-poll-async-test' ? 'running' : 'done',
@@ -86,18 +87,19 @@ function createMockApi() {
         tool: body.tool ?? 'generate',
         presetId: body.presetId ?? (isMesh ? body.mesh3d?.model ?? 'hunyuan3d-2mini' : 'sdxl-lightning'),
         params: {
-          width: isMesh ? null : (body.width ?? 1024),
-          height: isMesh ? null : (body.height ?? 1024),
+          width: isMesh ? null : (body.width ?? (isVideo ? 1280 : 1024)),
+          height: isMesh ? null : (body.height ?? (isVideo ? 720 : 1024)),
           steps: body.steps ?? 4,
           cfg: body.cfg ?? 0,
           seed: body.seed ?? 1,
           prompt: body.prompt ?? '',
+          ...(isVideo && body.duration ? { duration: body.duration } : {}),
         },
         output: {
           images: [
             {
               path: `outputs/20261122-000000-${id}/${file}`,
-              mediaType: isMesh ? 'mesh3d' : 'image',
+              mediaType: isMesh ? 'mesh3d' : isVideo ? 'video' : 'image',
               width: isMesh ? null : 1,
               height: isMesh ? null : 1,
               seed: 1,
@@ -254,6 +256,35 @@ function createMockApi() {
       res.end(buf)
       return
     }
+    if (req.method === 'GET' && url.pathname === '/api/file') {
+      const reqPath = url.searchParams.get('path') || ''
+      if (reqPath.endsWith('white.glb')) {
+        const glb = Buffer.alloc(24)
+        glb.writeUInt32LE(0x46546c67, 0)
+        glb.writeUInt32LE(2, 4)
+        glb.writeUInt32LE(24, 8)
+        res.writeHead(200, { 'content-type': 'model/gltf-binary', 'content-length': glb.length })
+        res.end(glb)
+        return
+      }
+      json(res, 404, { message: 'file not found' })
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/api/video/concat') {
+      const body = JSON.parse((await readBody(req)).toString('utf8') || '{}')
+      state.videoConcatBodies.push(body)
+      json(res, 200, {
+        ok: true,
+        mode: 'copy',
+        reencoded: false,
+        count: Array.isArray(body.paths) ? body.paths.length : 0,
+        durationMs: 120,
+        entry: {
+          image: { path: 'outputs/20261122-000000-j_concat/merged.mp4', width: 1280, height: 720, duration: 10 },
+        },
+      })
+      return
+    }
     if (req.method === 'GET' && url.pathname === '/api/poses/catalog') {
       json(res, 200, {
         ok: true,
@@ -370,9 +401,9 @@ async function main() {
       assert.equal(session.initialized.serverInfo?.name, 'aigc-studio')
     })
 
-    await check('tools/list 返回 13 个工具且含 JSON Schema', async () => {
+    await check('tools/list 返回 14 个工具且含 JSON Schema', async () => {
       const result = await session.client.request('tools/list', {})
-      assert.equal(result.tools.length, 13)
+      assert.equal(result.tools.length, 14)
       assert.deepEqual(
         result.tools.map((tool) => tool.name),
         [
@@ -389,6 +420,7 @@ async function main() {
           'imagen_mesh3d',
           'imagen_pipeline',
           'imagen_job_status',
+          'imagen_video',
         ],
       )
       for (const tool of result.tools) {
@@ -762,6 +794,90 @@ async function main() {
       })
       assert.equal(mixedLora.isError, true)
       assert.match(mixedLora.content[0].text, /互斥/)
+    })
+
+    await check('Phase 3：imagen_video、imagen_mesh3d(paint)、MCP Prompts 与只读 Resources', async () => {
+      assert.ok(session.initialized.capabilities?.prompts, 'initialize 应声明 prompts 能力')
+      assert.ok(session.initialized.capabilities?.resources, 'initialize 应声明 resources 能力')
+
+      // 1) prompts/list & prompts/get
+      const promptList = await session.client.request('prompts/list', {})
+      assert.deepEqual(
+        promptList.prompts.map((p) => p.name),
+        ['game-assets', 'character-sheet', 'ecommerce-graphic', 'short-video'],
+      )
+      const gotPrompt = await session.client.request('prompts/get', {
+        name: 'short-video',
+        arguments: { goal: '3 镜头赛博街角宣传片' },
+      })
+      assert.equal(gotPrompt.messages.length, 1)
+      assert.match(gotPrompt.messages[0].content.text, /短视频分镜工作流规范/)
+      assert.match(gotPrompt.messages[0].content.text, /3 镜头赛博街角宣传片/)
+
+      // 2) resources/list & resources/read
+      const resList = await session.client.request('resources/list', {})
+      assert.deepEqual(
+        resList.resources.map((r) => r.uri),
+        ['aigc://workspace/history', 'aigc://session/state', 'aigc://models/catalog'],
+      )
+      const historyRes = await session.client.request('resources/read', { uri: 'aigc://workspace/history' })
+      const historyJson = JSON.parse(historyRes.contents[0].text)
+      assert.equal(historyJson.items[0].presetId, 'sdxl-lightning')
+
+      const stateRes = await session.client.request('resources/read', { uri: 'aigc://session/state' })
+      const stateJson = JSON.parse(stateRes.contents[0].text)
+      assert.equal(stateJson.session.state, 'ready')
+
+      const catalogRes = await session.client.request('resources/read', { uri: 'aigc://models/catalog' })
+      const catalogJson = JSON.parse(catalogRes.contents[0].text)
+      assert.ok(Array.isArray(catalogJson.presets) && catalogJson.presets.length > 0)
+      assert.ok(Array.isArray(catalogJson.mesh3dModels) && catalogJson.mesh3dModels.length > 0)
+
+      // 3) imagen_mesh3d(action="paint") 读取工作区 .glb 并提交 mesh3d-paint
+      const paintRes = await session.client.request('tools/call', {
+        name: 'imagen_mesh3d',
+        arguments: {
+          action: 'paint',
+          path: 'outputs/20261122-000000-j_1/01.png',
+          meshPath: 'outputs/20261122-000000-j_mesh/white.glb',
+          seed: 77,
+          waitSeconds: 1,
+        },
+      })
+      assert.equal(paintRes.isError, undefined)
+      const paintBody = api.state.generateBodies.at(-1)
+      assert.equal(paintBody.tool, 'mesh3d-paint')
+      assert.equal(paintBody.mesh3d.model, 'hunyuan3d-2.1')
+      assert.equal(paintBody.mesh3d.seed, 77)
+      assert.ok(paintBody.mesh3d.mesh_b64)
+
+      // 4) imagen_video(generate + concat + 异步 Task)
+      const videoTask = await session.client.request('tools/call', {
+        name: 'imagen_video',
+        arguments: {
+          prompt: 'slow camera orbit around crystal sword',
+          presetId: 'cloud:siliconflow:MiniMaxAI/MiniMax-H3',
+          duration: 5,
+          waitSeconds: 1,
+        },
+        task: { ttl: 60000 },
+      })
+      assert.ok(videoTask.task?.taskId)
+      const videoResult = await session.client.request('tasks/result', { taskId: videoTask.task.taskId })
+      assert.match(videoResult.content[0].text, /01\.mp4/)
+      assert.equal(api.state.generateBodies.at(-1).tool, 'video')
+
+      const concatRes = await session.client.request('tools/call', {
+        name: 'imagen_video',
+        arguments: {
+          action: 'concat',
+          paths: ['outputs/a/01.mp4', 'outputs/b/02.mp4'],
+          title: 'trailer',
+        },
+      })
+      assert.equal(concatRes.isError, undefined)
+      assert.match(concatRes.content[0].text, /merged\.mp4/)
+      assert.equal(api.state.videoConcatBodies.at(-1).title, 'trailer')
     })
 
     await check('stdout 只有 JSON-RPC，没有日志噪声', () => {

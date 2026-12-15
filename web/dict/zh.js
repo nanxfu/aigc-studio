@@ -3769,6 +3769,7 @@ export const zh = {
   'studio.chat.toolName.inspect': '审阅生成结果',
   'studio.chat.toolName.history': '查阅历史作品',
   'studio.chat.toolName.jobStatus': '查询任务状态',
+  'studio.chat.toolName.video': '生成与拼接视频',
   'studio.chat.toolName.session': '检查算力状态',
   'studio.chat.toolName.cancel': '取消当前任务',
   'studio.chat.toolName.propose': '整理生图方案',

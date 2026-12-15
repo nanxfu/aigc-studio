@@ -201,6 +201,87 @@ function presetLine(preset) {
   ]
 }
 
+const MAX_LORA_RECIPES_CHARS = 900
+const MAX_LORA_RECIPES_ITEMS = 10
+const MAX_COLLECTIONS_CHARS = 500
+const MAX_COLLECTIONS_ITEMS = 12
+
+function boundedSectionLines(header, itemLines, totalCount, maxChars, fallbackHint) {
+  if (itemLines.length === 0) return []
+  const lines = [header]
+  let chars = header.length
+  let shown = 0
+  for (const line of itemLines) {
+    if (chars + line.length + 1 > maxChars) break
+    lines.push(line)
+    chars += line.length + 1
+    shown += 1
+  }
+  if (shown === 0) {
+    lines.push(itemLines[0].slice(0, Math.max(80, maxChars - header.length - 4)))
+    shown = 1
+  }
+  if (shown < totalCount) {
+    lines.push(`  - …共 ${totalCount} 条（仅展示前 ${shown} 条${fallbackHint ? `，${fallbackHint}` : ''}）`)
+  }
+  return lines
+}
+
+/** 工作区已保存的自定义 LoRA 配方摘要（受硬字符上限保护，避免撑爆小上下文）。 */
+function loraRecipeLines(recipes) {
+  const list = (Array.isArray(recipes) ? recipes : [])
+    .filter((item) => item && typeof item === 'object' && typeof item.id === 'string' && item.id.trim())
+  if (list.length === 0) return []
+  const formatted = list.slice(0, MAX_LORA_RECIPES_ITEMS).map((item) => {
+    const id = item.id.trim()
+    const name = typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 40) : id
+    const base = typeof item.basePresetId === 'string' && item.basePresetId.trim() ? item.basePresetId.trim() : '未定底座'
+    const rawLoras = Array.isArray(item.loras) ? item.loras : []
+    const triggers = []
+    for (const entry of rawLoras) {
+      if (!entry || typeof entry !== 'object') continue
+      if (typeof entry.trigger === 'string' && entry.trigger.trim()) triggers.push(entry.trigger.trim())
+      if (Array.isArray(entry.triggers)) {
+        for (const t of entry.triggers) {
+          if (typeof t === 'string' && t.trim()) triggers.push(t.trim())
+        }
+      }
+    }
+    if (typeof item.trigger === 'string' && item.trigger.trim()) triggers.push(item.trigger.trim())
+    if (Array.isArray(item.triggers)) {
+      for (const t of item.triggers) {
+        if (typeof t === 'string' && t.trim()) triggers.push(t.trim())
+      }
+    }
+    const uniqueTriggers = [...new Set(triggers)].slice(0, 4)
+    const triggerText = uniqueTriggers.length > 0 ? `，触发词：${uniqueTriggers.join(', ').slice(0, 80)}` : ''
+    return `  - ${name}（id: ${id}，底座：${base}，含 ${rawLoras.length} 个 LoRA${triggerText}）`
+  })
+  return boundedSectionLines(
+    '已保存 LoRA 配方摘要（生成可传 loraRecipeId 直接复用）：',
+    formatted,
+    list.length,
+    MAX_LORA_RECIPES_CHARS,
+    '完整明细请查 imagen_loras',
+  )
+}
+
+/** 工作区收藏集合目录（受硬字符上限保护）。 */
+function collectionLines(collections) {
+  const list = (Array.isArray(collections) ? collections : [])
+    .filter((item) => item && typeof item === 'object' && typeof item.name === 'string' && item.name.trim())
+  if (list.length === 0) return []
+  const formatted = list.slice(0, MAX_COLLECTIONS_ITEMS).map((item) => {
+    const id = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : ''
+    const name = item.name.trim().slice(0, 48)
+    const count = Array.isArray(item.paths)
+      ? item.paths.length
+      : Number.isFinite(Number(item.count)) ? Math.max(0, Math.trunc(Number(item.count))) : 0
+    return `  - ${name}${id ? `（id: ${id}，${count} 项）` : `（${count} 项）`}`
+  })
+  return boundedSectionLines('工作区收藏集合名录：', formatted, list.length, MAX_COLLECTIONS_CHARS)
+}
+
 /** 队列摘要 → 给模型看的等待预期。 */
 function queueLine(stats) {
   if (!stats || typeof stats !== 'object') return ''
@@ -222,7 +303,8 @@ function queueLine(stats) {
  *           hfTokenConfigured?: boolean|null,
  *           presetId?: string, preset?: object|null,
  *           session?: object|null, queue?: object|null, stage?: object|null,
- *           references?: string[], exploreBudget?: { maxRounds: number, maxImages: number } }} [input]
+ *           references?: string[], exploreBudget?: { maxRounds: number, maxImages: number },
+ *           loraRecipes?: Array<object>, collections?: Array<object> }} [input]
  * @returns {string}
  */
 export function buildAgentSystemPrompt(input = {}) {
@@ -238,6 +320,8 @@ export function buildAgentSystemPrompt(input = {}) {
   const localModels = localModelLines(input).join('\n')
   const stage = stageLines(input.stage)
   const references = referenceLines(input.references, input.preset)
+  const loraRecipes = loraRecipeLines(input.loraRecipes)
+  const collections = collectionLines(input.collections)
   const preset = presetLine(input.preset)
   const queue = queueLine(input.queue)
   // M3.5 Phase C：探索授权本轮已由用户点击「开始探索」给出，覆盖默认确认护栏，
@@ -268,7 +352,7 @@ export function buildAgentSystemPrompt(input = {}) {
     '3. 否定表述：用户说「不要文字 / 不要路人 / 不要过曝」时，严禁把 no text / no people 写进正向 prompt；按模型能力改写为正面描述（clean background, empty street）或放进 negativePrompt。',
     '4. 信息缺口大时（只有「画个好看的女孩」「来一张海报」这类模糊需求），先调用 ui_ask_clarify 给 1~2 组可点选澄清项，不要瞎猜参数直接出图。',
     '5. 调用 ui_propose_generation / ui_propose_pipeline / ui_ask_clarify / ui_offer_choices / ui_propose_explore 后本轮即结束：不要重复输出卡片内容、不要继续执行操作，等待用户点击卡片。串联「批量出图 → 工坊抠图/矢量化/PBR」等多步交付时优先使用 ui_propose_pipeline。',
-    '6. 查询状态 / 历史 / 配方 / LoRA / 姿势库这类只读操作不消耗 GPU，可以直接执行；涉及垂直场景时可先调用 agent_load_skill 按需加载领域规范；回复用简洁中文（用户用英文时用英文）。',
+    '6. 查询状态 / 历史 / 配方 / LoRA / 姿势库这类只读操作不消耗 GPU，可以直接执行；涉及垂直场景时可先调用 agent_load_skill 按需加载领域规范；视频生成与分镜拼接用 imagen_video，已有白模 GLB 贴图用 imagen_mesh3d(action="paint")；回复用简洁中文（用户用英文时用英文）。',
     `   可用领域指南（agent_load_skill）：\n${agentSkillCatalogLines()}`,
     '7. 修图图鉴路线已暂停：实测效果未达到日常照片修复的质量要求。不要主动调用 imagen_recipes(domain=photo-retouch) 或推荐图鉴配方。用户明确提出普通图像编辑时，仍可使用现有 img2img / inpaint 工作流，但不能承诺一键拯救随手拍。',
     '',
@@ -292,6 +376,8 @@ export function buildAgentSystemPrompt(input = {}) {
     stage.length > 0 ? '当前舞台焦点：' : '',
     ...stage,
     ...references,
+    ...loraRecipes,
+    ...collections,
     '',
     '【Layer 3 · 领域提示词构造规范】',
     '- 五要素结构：主体与姿态 + 环境与时间 + 光影与色彩 + 景别 / 镜头 / 构图 + 质感与风格媒介。',

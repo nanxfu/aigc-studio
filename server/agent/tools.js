@@ -23,6 +23,9 @@ export function extractGeneratedImages(text, data) {
         width: Number.isFinite(img.width) ? img.width : null,
         height: Number.isFinite(img.height) ? img.height : null,
         seed: Number.isFinite(img.seed) ? img.seed : null,
+        ...(typeof img.presetId === 'string' && img.presetId.trim() ? { presetId: img.presetId.trim() } : {}),
+        ...(img.mediaType === 'video' ? { mediaType: 'video' } : {}),
+        ...(Number.isFinite(Number(img.duration)) ? { duration: Number(img.duration) } : {}),
       }))
   }
   const lines = String(text ?? '').split(/\r?\n/)

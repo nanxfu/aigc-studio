@@ -4072,6 +4072,7 @@ export const en = {
   'studio.chat.toolName.inspect': 'Review outputs',
   'studio.chat.toolName.history': 'Browse history',
   'studio.chat.toolName.jobStatus': 'Check job status',
+  'studio.chat.toolName.video': 'Generate / concat video',
   'studio.chat.toolName.session': 'Check compute',
   'studio.chat.toolName.cancel': 'Cancel job',
   'studio.chat.toolName.propose': 'Draft plan',
