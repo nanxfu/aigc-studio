@@ -28,7 +28,7 @@ import { LIMITS, OUTPAINT_ENGINE, UPSCALE } from '../../../shared/contract.js'
 import { negativePromptActive } from '../../../shared/models-guide.js'
 import { normalizeLoraSpec, styleLoraCompatibility } from '../../../shared/game-styles.js'
 import { isHardIncompatibleStyleLora } from '../../logic/formReconcile.js'
-import { activeQualityModeOf, effectivePresetForVariant, modeSwitchPatch, variantRequestOf } from '../../../shared/variants.js'
+import { activeQualityModeOf, effectivePresetForVariant, modeSwitchPatch, variantRequestOf, variantSelectPatch } from '../../../shared/variants.js'
 
 import { useSubmitGenerateMutation } from '../../query/useWorkshopMutations.ts'
 import { useSaveLocalUpscaleMutation } from '../../query/useLocalUpscaleMutations.ts'
@@ -978,7 +978,8 @@ export function useImageTool({
    * 切换工具预设：只影响工具自己的请求；自动档强度跟随新预设的推荐档，
    * 用户手调过的强度保持不动（上限仍按当前是否带蒙版钳制）。
    */
-  function selectPreset(next) {
+  function selectPreset(next, options = {}) {
+    if (inFlightRef.current) return false
     const tool = imageToolOf(draftRef.current.toolId)
     if (!tool) return false
     const wanted = typeof next === 'string' ? next : next && next.id
@@ -990,8 +991,13 @@ export function useImageTool({
       const value = prev.strengthAuto
         ? toolStrengthDefaultOf(tool.id, found)
         : clampMaskStrength(prev.strength, withMask)
-      const variantId = variantRequestOf(found, '')
-      const sampling = imageToolParametersOf(effectivePresetForVariant(found, variantId, provider), prev)
+      const samePreset = prev.presetId === found.id
+      const selectedVariant = typeof options.variantId === 'string' ? options.variantId.trim() : ''
+      const variantId = selectedVariant || (samePreset ? prev.variantId : variantRequestOf(found, ''))
+      const variantPatch = selectedVariant
+        ? variantSelectPatch(found, selectedVariant, samePreset ? prev : { ...prev, variantId: '' }, provider, localGpu)
+        : {}
+      const sampling = imageToolParametersOf(effectivePresetForVariant(found, variantId, provider), { ...prev, ...variantPatch })
       return { ...prev, presetId: found.id, variantId, steps: sampling.steps, cfg: sampling.cfg, strength: value }
     })
     return true
@@ -1036,6 +1042,20 @@ export function useImageTool({
         && (tool.id === 'outpaint' || Boolean(prev.mask))
       return { ...prev, strengthAuto: false, strength: clampMaskStrength(value, withMask) }
     })
+  }
+
+  /** 恢复当前模型推荐重绘强度，并重新启用随模型切换的自动档。 */
+  function resetStrength() {
+    const current = draftRef.current
+    const tool = imageToolOf(current.toolId)
+    const base = list.find((item) => item.id === current.presetId)
+    if (!tool || !base) return false
+    setDraft((prev) => ({
+      ...prev,
+      strengthAuto: true,
+      strength: toolStrengthDefaultOf(tool.id, base),
+    }))
+    return true
   }
 
   /**
@@ -1338,6 +1358,7 @@ export function useImageTool({
     strengthMax,
     strengthAuto: draft.strengthAuto,
     setStrength,
+    resetStrength,
     // 工具预设：不回写左栏 form.presetId。
     presetId: draft.presetId,
     variantId: draft.variantId,

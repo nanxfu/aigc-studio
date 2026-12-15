@@ -41,7 +41,10 @@ const entry = (path = 'outputs/source.png', params: Record<string, unknown> = {}
   item: { presetId: preset.id, prompt: 'original portrait', params },
 })
 
-function setup(initialWorkDrafts?: Record<string, unknown>) {
+function setup(
+  initialWorkDrafts?: Record<string, unknown>,
+  presets = [preset, narrow, distilled],
+) {
   const currentForm = {
     presetId: preset.id,
     prompt: 'left prompt',
@@ -58,7 +61,7 @@ function setup(initialWorkDrafts?: Record<string, unknown>) {
         t: (key: string) => key,
         alive: async (promise: Promise<unknown>) => promise,
         ui,
-        presets: [preset, narrow, distilled],
+        presets,
         currentPresetId: preset.id,
         currentForm,
         provider: 'kaggle',
@@ -128,6 +131,51 @@ describe('image tool draft isolation', () => {
       result.current.selectPreset('distilled')
     })
     expect(result.current).toMatchObject({ steps: 4, cfg: 0, negativeActive: false })
+  })
+
+  it('keeps top bar model and precision selections in the isolated image-tool draft', () => {
+    const variantPreset = {
+      ...preset,
+      id: 'variant-model',
+      precisionOptions: [
+        { id: 'fast', mode: 'fast', steps: 6, cfg: 1 },
+        {
+          id: 'quality',
+          mode: 'quality',
+          steps: 30,
+          cfg: 5.5,
+          stepRange: { min: 20, max: 50 },
+          cfgRange: { min: 4, max: 7 },
+        },
+      ],
+    }
+    const { result, currentForm, originalForm } = setup(undefined, [preset, narrow, distilled, variantPreset])
+    act(() => {
+      result.current.openTool('inpaint', entry())
+    })
+    act(() => {
+      result.current.selectPreset(variantPreset, { variantId: 'quality' })
+    })
+    expect(result.current).toMatchObject({
+      presetId: 'variant-model',
+      variantId: 'quality',
+      steps: 30,
+      cfg: 5.5,
+    })
+    expect(currentForm).toEqual(originalForm)
+  })
+
+  it('returns redraw strength to the model recommendation and automatic mode', () => {
+    const { result } = setup()
+    act(() => {
+      result.current.openTool('inpaint', entry())
+      result.current.setStrength(0.45)
+    })
+    expect(result.current).toMatchObject({ strength: 0.45, strengthAuto: false })
+    act(() => {
+      result.current.resetStrength()
+    })
+    expect(result.current).toMatchObject({ strength: 0.8, strengthAuto: true })
   })
 
   it('persists parameter-only edits in the work LRU and restores them across work switches and sessions', () => {

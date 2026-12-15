@@ -3487,6 +3487,7 @@ export const en = {
   'studio.imageTool.strength.structure': 'Preserve structure',
   'studio.imageTool.strength.replace': 'Clear replacement',
   'studio.imageTool.strength.redraw': 'Full redraw',
+  'studio.imageTool.strengthReset': 'Use recommendation',
   'studio.imageTool.leaveHint': 'Your mask and settings are stashed automatically when you leave',
   'studio.imageTool.strengthLabel': 'Redraw strength',
   'studio.imageTool.advanced': 'Advanced',

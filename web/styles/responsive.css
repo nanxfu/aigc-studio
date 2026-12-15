@@ -290,20 +290,16 @@
     overflow: visible;
   }
 
-  .ofs-panel--inpaint .ofs-inpaint-scroll {
+  .ofs-panel--inpaint .ofs-panel-scroll {
     flex: 0 0 auto;
     overflow: visible;
     scrollbar-gutter: auto;
   }
 
-  .ofs-inpaint-back,
-  .ofs-inpaint-head .ofs-text-action {
+  .ofs-panel--inpaint .ofs-head-new,
+  .ofs-panel--inpaint .ofs-text-action {
     min-height: 44px;
     min-width: 44px;
-  }
-
-  .ofs-inpaint-model-hint summary {
-    min-height: 36px;
   }
 
   .ofs-mask-head {

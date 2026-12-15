@@ -1,5 +1,6 @@
-import { useId, useState } from 'react'
+import { type CSSProperties, useId, useState } from 'react'
 import { LIMITS } from '../../../shared/contract.js'
+import { Tooltip } from '../../components/Tooltip.jsx'
 import { formatText } from '../../logic/format.js'
 import { presetLabelOf } from '../../logic/generate.js'
 import {
@@ -14,6 +15,9 @@ import {
   type ToolAdvancedProps,
   type ToolSamplingPreset,
 } from '../stage/ToolAdvancedParameters.tsx'
+import { Drawer, useAnimateOpen } from './Drawer.jsx'
+import { Fieldset } from './Fieldset.jsx'
+import { StepSlider } from './StepSlider.tsx'
 
 export interface InpaintPanelState extends Omit<ToolAdvancedProps, 't'> {
   toolPresets: ToolSamplingPreset[]
@@ -23,13 +27,14 @@ export interface InpaintPanelState extends Omit<ToolAdvancedProps, 't'> {
   prompt: string
   strength: number
   strengthMax: number
+  strengthAuto?: boolean
+  resetStrength: () => boolean
   count: number
   canSubmit: boolean
   submitting: boolean
   submitBlockedKey: string
   loraConflict: boolean
   closeTool: () => void
-  discardTool: () => void
   clearToolLora: () => void
   selectPreset: (id: string) => void
   setPrompt: (value: string) => void
@@ -44,7 +49,7 @@ export interface InpaintPanelState extends Omit<ToolAdvancedProps, 't'> {
   submit: () => unknown
 }
 
-/** 局部重绘独立侧栏：参数由工具草稿持有，折叠与放弃确认只属于本组件。 */
+/** 工具草稿持有参数与蒙版；Rail 只持有两节抽屉的局部开合状态。 */
 export function InpaintPanel({
   t,
   imageTool,
@@ -53,9 +58,9 @@ export function InpaintPanel({
   imageTool: InpaintPanelState
 }) {
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [negativeOpen, setNegativeOpen] = useState(false)
+  const animateOpen = useAnimateOpen()
   const advancedId = useId()
-  const promptId = useId()
   const hintId = useId()
   const blockedId = useId()
   const toolPreset =
@@ -65,12 +70,12 @@ export function InpaintPanel({
   const { stepsRange, cfgRange } = imageToolRangesOf(toolPreset)
   const changedCount = [
     String(imageTool.seed ?? '').trim() !== '',
-    imageTool.negativeActive && imageTool.negativePromptEdited,
     stepsRange && imageTool.steps != null && imageTool.steps !== defaults.steps,
     cfgRange && imageTool.cfg != null && imageTool.cfg !== defaults.cfg,
     Boolean(imageTool.styleLora),
   ].filter(Boolean).length
   const targetPrompt = imageTool.target?.prompt || ''
+  const negativeText = String(imageTool.negativePrompt ?? '')
   const strength = imageTool.strength
   const strengthKey =
     strength <= 0.45
@@ -80,10 +85,11 @@ export function InpaintPanel({
         : strength <= 0.9
           ? 'replace'
           : 'redraw'
+  const strengthLabel = t(`studio.imageTool.strength.${strengthKey}`)
+  const strengthReadout = `${strengthLabel} · ${strength.toFixed(2)}`
 
   function resetAdvancedParameters() {
     imageTool.setSeed('')
-    if (imageTool.negativeActive && imageTool.negativePromptEdited) imageTool.resetNegativePrompt()
     if (stepsRange) imageTool.setSteps(String(defaults.steps))
     if (cfgRange) imageTool.setCfg(String(defaults.cfg))
     if (imageTool.styleLora) imageTool.setToolLora(null)
@@ -91,89 +97,35 @@ export function InpaintPanel({
 
   return (
     <>
-      <div className="ofs-inpaint-head">
-        <div className="ofs-inpaint-heading">
+      <header className="ofs-panel-head">
+        <div className="ofs-panel-head-row">
+          <div className="ofs-panel-head-title">
+            <h2>{t('studio.imageTool.inpaint')}</h2>
+            <span className="ofs-fieldset-readout">
+              {imageTool.mask
+                ? formatText(t('studio.imageTool.draftStatus'), {
+                    percent: Math.round(imageTool.mask.coverage * 100),
+                  })
+                : t('studio.imageTool.baseImage')}
+            </span>
+          </div>
           <button
             type="button"
-            className="ofs-inpaint-back"
+            className="ofs-chip ofs-head-new"
             disabled={imageTool.submitting}
             onClick={imageTool.closeTool}
-            aria-label={t('studio.imageTool.backToCreation')}
             title={t('studio.imageTool.leaveHint')}
           >
-            <Icon name="chevronLeft" size={16} />
-          </button>
-          <h2>{t('studio.imageTool.inpaint')}</h2>
-        </div>
-        <button
-          type="button"
-          className="ofs-text-action"
-          disabled={imageTool.submitting}
-          onClick={() => {
-            if (imageTool.mask && !confirmDiscard) setConfirmDiscard(true)
-            else imageTool.discardTool()
-          }}
-        >
-          {t(confirmDiscard ? 'studio.imageTool.confirmDiscard' : 'studio.imageTool.discard')}
-        </button>
-      </div>
-      {confirmDiscard ? (
-        <div className="ofs-inpaint-confirm" role="status">
-          <span>{t('studio.imageTool.discardHint')}</span>
-          <button
-            type="button"
-            className="ofs-text-action"
-            onClick={() => setConfirmDiscard(false)}
-          >
-            {t('studio.imageTool.keepEditing')}
+            {t('studio.imageTool.backToCreation')}
           </button>
         </div>
-      ) : null}
-      <div className="ofs-inpaint-scroll">
-        <div>
-          <div className="ofs-inpaint-model-row">
-            <span className="ofs-tool-label">{t('studio.imageTool.presetLabel')}</span>
-            {imageTool.toolPresets.length > 1 ? (
-              <select
-                className="ofs-tool-select"
-                value={imageTool.presetId}
-                aria-label={t('studio.imageTool.presetLabel')}
-                onChange={(event) => imageTool.selectPreset(event.target.value)}
-              >
-                {imageTool.toolPresets.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {presetLabelOf(item)}
-                  </option>
-                ))}
-              </select>
-            ) : toolPreset ? (
-              <span className="ofs-tool-preset-name">{presetLabelOf(toolPreset)}</span>
-            ) : null}
-          </div>
-          {toolPreset && Number(toolPreset.steps) <= 8 ? (
-            <details className="ofs-inpaint-model-hint">
-              <summary>
-                {t('studio.imageTool.fastModelAdvice')}
-                <Icon name="chevronDown" size={12} />
-              </summary>
-              <p className="ofs-hint">{t('studio.mask.fastModelHint')}</p>
-            </details>
-          ) : null}
-        </div>
-        {imageTool.loraConflict ? (
-          <p className="ofs-hint ofs-tool-blocked" role="status">
-            {formatText(t('studio.style.crossModelInline'), { model: presetLabelOf(toolPreset) })}{' '}
-            <button type="button" className="ofs-text-action" onClick={imageTool.clearToolLora}>
-              {t('studio.style.removeForEdit')}
-            </button>
-          </p>
-        ) : null}
-        <div className="ofs-inpaint-prompt">
-          <div className="ofs-inpaint-prompt-head">
-            <label className="ofs-tool-label" htmlFor={promptId}>
-              {t('studio.imageTool.inpaintPromptLabel')}
-            </label>
-            {targetPrompt ? (
+      </header>
+      <div className="ofs-panel-scroll">
+        <Fieldset
+          title={t('studio.imageTool.inpaintPromptLabel')}
+          changed={Boolean(imageTool.prompt.trim() && imageTool.prompt.trim() !== targetPrompt)}
+          action={
+            targetPrompt ? (
               <button
                 type="button"
                 className="ofs-text-action"
@@ -181,96 +133,161 @@ export function InpaintPanel({
               >
                 {t('studio.imageTool.fillOriginalPrompt')}
               </button>
-            ) : null}
+            ) : null
+          }
+        >
+          <div className="ofs-composer">
+            <textarea
+              className="ofs-composer-input"
+              rows={5}
+              maxLength={LIMITS.prompt.maxChars}
+              value={imageTool.prompt}
+              aria-label={t('studio.imageTool.inpaintPromptLabel')}
+              aria-describedby={hintId}
+              spellCheck={false}
+              placeholder={toolPromptPlaceholderOf({ t, toolId: 'inpaint', targetPrompt })}
+              onChange={(event) => imageTool.setPrompt(event.target.value)}
+              onKeyDown={(event) => {
+                if (
+                  event.key !== 'Enter' ||
+                  !(event.ctrlKey || event.metaKey) ||
+                  event.nativeEvent.isComposing ||
+                  event.nativeEvent.keyCode === 229
+                )
+                  return
+                event.preventDefault()
+                if (imageTool.canSubmit && !imageTool.submitting) imageTool.submit()
+              }}
+            />
           </div>
-          <textarea
-            id={promptId}
-            rows={5}
-            maxLength={LIMITS.prompt.maxChars}
-            value={imageTool.prompt}
-            aria-describedby={hintId}
-            placeholder={toolPromptPlaceholderOf({ t, toolId: 'inpaint', targetPrompt })}
-            onChange={(event) => imageTool.setPrompt(event.target.value)}
-            onKeyDown={(event) => {
-              if (
-                event.key !== 'Enter' ||
-                !(event.ctrlKey || event.metaKey) ||
-                event.nativeEvent.isComposing ||
-                event.nativeEvent.keyCode === 229
-              )
-                return
-              event.preventDefault()
-              if (imageTool.canSubmit && !imageTool.submitting) imageTool.submit()
-            }}
-          />
-          <p className="ofs-hint" id={hintId}>
+          <p className="ofs-hint is-left" id={hintId}>
             {t(
               targetPrompt
                 ? 'studio.imageTool.promptFallbackHint'
                 : 'studio.imageTool.promptRequiredHint',
             )}
           </p>
-        </div>
-        <label className="ofs-inpaint-strength">
-          <span className="ofs-inpaint-strength-label">
-            <span className="ofs-tool-label">{t('studio.imageTool.strengthLabel')}</span>
-            <span className="ofs-inpaint-strength-readout">
-              <span>{t(`studio.imageTool.strength.${strengthKey}`)}</span>
-              <b className="ofs-tool-readout">{strength.toFixed(2)}</b>
-            </span>
-          </span>
-          <input
-            type="range"
+        </Fieldset>
+        <Fieldset
+          title={t('studio.imageTool.strengthLabel')}
+          changed={!imageTool.strengthAuto}
+          action={
+            <>
+              <span className="ofs-fieldset-readout">
+                <span>{strengthLabel}</span> · {strength.toFixed(2)}
+              </span>
+              {toolPreset && Number(toolPreset.steps) <= 8 ? (
+                <Tooltip text={t('studio.mask.fastModelHint')} />
+              ) : null}
+              {!imageTool.strengthAuto ? (
+                <button
+                  type="button"
+                  className="ofs-text-action"
+                  onClick={imageTool.resetStrength}
+                >
+                  {t('studio.imageTool.strengthReset')}
+                </button>
+              ) : null}
+            </>
+          }
+        >
+          <StepSlider
+            label={t('studio.imageTool.strengthLabel')}
+            showHeader={false}
+            valueText={strengthReadout}
             min={LIMITS.strength.min}
             max={imageTool.strengthMax}
             step={LIMITS.strength.step}
             value={strength}
-            aria-label={t('studio.imageTool.strengthLabel')}
-            aria-valuetext={`${strength.toFixed(2)} · ${t(`studio.imageTool.strength.${strengthKey}`)}`}
-            onChange={(event) => imageTool.setStrength(event.target.value)}
+            onChange={(value) => imageTool.setStrength(String(value))}
           />
-        </label>
-        <button
-          type="button"
-          className="ofs-tool-advanced-toggle ofs-inpaint-advanced-toggle"
-          aria-expanded={advancedOpen}
-          aria-controls={advancedId}
-          onClick={() => setAdvancedOpen((open) => !open)}
-        >
-          {t('studio.imageTool.advanced')}
-          <span
-            className={
-              changedCount ? 'ofs-tool-advanced-state is-changed' : 'ofs-tool-advanced-state'
+        </Fieldset>
+        {imageTool.negativeActive ? (
+          <Fieldset
+            title={t('studio.imageTool.negativeLabel')}
+            changed={imageTool.negativePromptEdited === true}
+            action={
+              negativeOpen ? null : (
+                <span className="ofs-fieldset-readout">
+                  {negativeText.trim() || t('studio.imageTool.negativeEmpty')}
+                </span>
+              )
             }
+            toggle={() => setNegativeOpen((open) => !open)}
+            open={negativeOpen}
           >
-            {changedCount
-              ? formatText(t('studio.imageTool.advancedChanged'), { count: changedCount })
-              : t('studio.imageTool.advancedRecommended')}
-          </span>
-          <Icon name="chevronDown" size={12} />
-        </button>
-        {advancedOpen ? (
-          <ToolAdvancedParameters
-            {...imageTool}
-            t={t}
-            layout="inline"
-            effectivePreset={toolPreset}
-            id={advancedId}
-            advancedHasOverrides={changedCount > 0}
-            onResetAdvanced={resetAdvancedParameters}
-            onSeedChange={imageTool.setSeed}
-            onStepsChange={imageTool.setSteps}
-            onCfgChange={imageTool.setCfg}
-            onNegativePromptChange={imageTool.setNegativePrompt}
-            onResetNegativePrompt={imageTool.resetNegativePrompt}
-            onToolLoraChange={imageTool.setToolLora}
-          />
+            <Drawer open={negativeOpen} animate={animateOpen}>
+              <div className="ofs-param-stack">
+                <textarea
+                  className="ofs-negative-input"
+                  rows={3}
+                  maxLength={LIMITS.negativePrompt.maxChars}
+                  value={negativeText}
+                  aria-label={t('studio.imageTool.negativeLabel')}
+                  placeholder={t('studio.imageTool.negativePlaceholder')}
+                  spellCheck={false}
+                  onChange={(event) => imageTool.setNegativePrompt(event.target.value)}
+                />
+                {imageTool.negativePromptEdited ? (
+                  <button
+                    type="button"
+                    className="ofs-text-action ofs-reset-params"
+                    onClick={imageTool.resetNegativePrompt}
+                  >
+                    {t('studio.imageTool.negativeReset')}
+                  </button>
+                ) : null}
+              </div>
+            </Drawer>
+          </Fieldset>
+        ) : null}
+        <Fieldset
+          title={t('studio.imageTool.advanced')}
+          changed={changedCount > 0}
+          action={
+            <span className="ofs-fieldset-readout">
+              {changedCount
+                ? formatText(t('studio.imageTool.advancedChanged'), { count: changedCount })
+                : t('studio.imageTool.advancedRecommended')}
+            </span>
+          }
+          toggle={() => setAdvancedOpen((open) => !open)}
+          open={advancedOpen}
+        >
+          <Drawer open={advancedOpen} animate={animateOpen}>
+            <ToolAdvancedParameters
+              {...imageTool}
+              t={t}
+              effectivePreset={toolPreset}
+              id={advancedId}
+              advancedHasOverrides={changedCount > 0}
+              onResetAdvanced={resetAdvancedParameters}
+              onSeedChange={imageTool.setSeed}
+              onStepsChange={imageTool.setSteps}
+              onCfgChange={imageTool.setCfg}
+              onToolLoraChange={imageTool.setToolLora}
+            />
+          </Drawer>
+        </Fieldset>
+        {imageTool.loraConflict ? (
+          <p className="ofs-hint ofs-tool-blocked is-left" role="status">
+            {formatText(t('studio.style.crossModelInline'), { model: presetLabelOf(toolPreset) })}{' '}
+            <button type="button" className="ofs-text-action" onClick={imageTool.clearToolLora}>
+              {t('studio.style.removeForEdit')}
+            </button>
+          </p>
         ) : null}
       </div>
-      <div className="ofs-inpaint-foot">
+      <div className="ofs-panel-foot">
         <div className="ofs-qty-row">
           <span className="ofs-qty-label">{t('studio.imageTool.countLabel')}</span>
-          <div className="ofs-qty" role="group" aria-label={t('studio.imageTool.countLabel')}>
+          <div
+            className="ofs-qty"
+            role="group"
+            aria-label={t('studio.imageTool.countLabel')}
+            style={{ '--ofs-qty-index': String(imageTool.count - LIMITS.count.min) } as CSSProperties}
+          >
+            <span className="ofs-qty-thumb" aria-hidden="true" />
             {Array.from(
               { length: LIMITS.count.max - LIMITS.count.min + 1 },
               (_, index) => index + LIMITS.count.min,

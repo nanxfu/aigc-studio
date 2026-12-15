@@ -30,11 +30,12 @@ import { queueTargetRef } from './studioDomRefs.js'
 /** 优先从 StudioContext 订阅领域切片，同时兼容显式 props 覆盖（预览 / 单测）。 */
 export function TopBar(props) {
   const ctx = useOptionalStudioContext()
-  const { t, isEn, ui, compute, form: formDomain, library, actions, guidance } = { ...(ctx || {}), ...props }
+  const { t, isEn, ui, compute, form: formDomain, library, actions, guidance, imageTool } = { ...(ctx || {}), ...props }
   const { form: fields, patchForm, selectPreset } = formDomain
   const { view, setView, openLogs, openSettings } = ui
   const { session, presets } = compute
   const creationMode = formDomain?.creationMode || (fields.mediaType === 'video' ? 'video' : 'image')
+  const inpaintMode = Boolean(imageTool?.editorOpen && imageTool.activeTool?.id === 'inpaint')
   // 顶栏跨创作/作品库常驻，保持下载轮询与队列入口不随模型卡卸载而消失。
   const gpuSetup = useLocalGpuSetup({ onReady: compute.refreshState })
   const refreshGpuSetup = gpuSetup.refresh
@@ -682,10 +683,11 @@ export function TopBar(props) {
           ) : null}
 
           {view === 'studio' ? <ModelCardPicker
+            key={inpaintMode ? 'inpaint' : 'creation'}
             t={t}
             isEn={isEn}
-            presets={presets}
-            value={fields.presetId}
+            presets={inpaintMode ? imageTool.toolPresets : presets}
+            value={inpaintMode ? imageTool.presetId : fields.presetId}
             defaultPreset={compute.defaultPreset}
             // 算力来源门控与生成前预检共用组合层唯一归一的 provider，不在这里再推导。
             provider={compute.provider}
@@ -695,16 +697,16 @@ export function TopBar(props) {
             localGpu={compute.localGpu}
             downloadInQueue
             hardware={compute.hardware}
-            requiresImageEdit={Boolean(
+            requiresImageEdit={inpaintMode || Boolean(
               fields.reference
               || (Array.isArray(fields.references) && fields.references.length > 0),
             )}
             onLocalGpuChanged={compute.refreshState}
             onCatalogChanged={compute.refreshState}
-            requestedPresetId={ui?.modelPickerRequest?.presetId || ''}
-            requestedVariantId={ui?.modelPickerRequest?.variantId}
-            variantId={fields.variantId || ''}
-            showMesh3d={creationMode === 'mesh3d'}
+            requestedPresetId={inpaintMode ? '' : ui?.modelPickerRequest?.presetId || ''}
+            requestedVariantId={inpaintMode ? undefined : ui?.modelPickerRequest?.variantId}
+            variantId={(inpaintMode ? imageTool.variantId : fields.variantId) || ''}
+            showMesh3d={!inpaintMode && creationMode === 'mesh3d'}
             mesh3dModel={fields.mesh3dModel || ''}
             onSwitchProvider={compute.switchProvider || null}
             open={modelOpen}
@@ -726,6 +728,13 @@ export function TopBar(props) {
             }}
             onChange={(next, meta) => {
               ui?.clearModelPickerRequest?.()
+              if (inpaintMode) {
+                // 顶栏承接工具草稿的选模与精度；主创作表单在返回后继续使用自己的参数。
+                if (imageTool.submitting) return
+                imageTool.selectPreset(next, { variantId: meta?.variantId })
+                if (!meta?.keepOpen) setModelOpen(false)
+                return
+              }
               if (meta?.mesh3d || next?.mediaType === 'mesh3d') {
                 // 已在 3D 模式时只换模型，不重新注入舞台当前作品（会覆盖用户已选的源图）。
                 if (creationMode !== 'mesh3d' && actions && typeof actions.openMesh3dCreation === 'function') {

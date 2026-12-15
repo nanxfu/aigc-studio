@@ -1,4 +1,3 @@
-import { LIMITS } from '../../../shared/contract.js'
 import {
   LORA_SCALE_BOUNDS,
   STYLE_LORAS,
@@ -11,6 +10,7 @@ import { imageToolRangesOf } from '../../logic/imageTool.js'
 import { loraDisplayNameOf } from '../../logic/loraDisplay.js'
 import { useLoraCardsQuery } from '../../query/useLoraLibraryQueries.ts'
 import { SeedField } from '../rail/SeedField.jsx'
+import { StepSlider } from '../rail/StepSlider.tsx'
 
 interface SamplingRange {
   min: number
@@ -69,12 +69,10 @@ function loraKey(lora: ToolLora): string {
   )
 }
 
-/** 读取同一份 LoRA 卡片缓存；只选择已可挂载的规格，导入与下载仍由现有风格工具负责。 */
+/** Inpaint 的单层参数内容；开合、负向词与摘要由 Rail 的 Fieldset 持有。 */
 export function ToolAdvancedParameters(
   props: ToolAdvancedProps & {
     id: string
-    layout?: 'inline' | 'popover'
-    changedCount?: number
     onResetAdvanced?: () => void
     advancedHasOverrides?: boolean
   },
@@ -85,9 +83,6 @@ export function ToolAdvancedParameters(
     variantId = '',
     provider = '',
     seed = '',
-    negativePrompt = '',
-    negativePromptEdited,
-    negativeActive,
     steps,
     cfg,
     styleLora,
@@ -129,79 +124,43 @@ export function ToolAdvancedParameters(
   return (
     <div
       id={props.id}
-      className={`ofs-tool-advanced ofs-tool-advanced--${props.layout || 'popover'}`}
+      className="ofs-param-stack"
       role="group"
       aria-label={t('studio.imageTool.advanced')}
     >
-      <section className="ofs-tool-advanced-group">
-        <h3>{t('studio.imageTool.groupSampling')}</h3>
-        <div className="ofs-tool-advanced-field is-seed">
-          <SeedField
-            t={t}
-            seed={seed}
-            patchForm={(patch: { seed: string }) => props.onSeedChange?.(patch.seed)}
-            resetSeed={() => props.onSeedChange?.('')}
-          />
-        </div>
+      <SeedField
+        t={t}
+        seed={seed}
+        patchForm={(patch: { seed: string }) => props.onSeedChange?.(patch.seed)}
+        resetSeed={() => props.onSeedChange?.('')}
+      />
       {stepsRange && stepsRange.min < stepsRange.max ? (
-        <label className="ofs-tool-advanced-field">
-          <span className="ofs-tool-label">{t('studio.imageTool.stepsLabel')}</span>
-          <span className="ofs-tool-sampling-row">
-            <input
-              type="range"
-              min={stepsRange.min}
-              max={stepsRange.max}
-              step={1}
-              value={steps ?? preset?.steps ?? stepsRange.min}
-              aria-label={t('studio.imageTool.stepsLabel')}
-              onChange={(event) => props.onStepsChange?.(event.target.value)}
-            />
-            <b className="ofs-tool-readout">{steps ?? preset?.steps}</b>
-          </span>
-        </label>
+        <StepSlider
+          label={t('studio.imageTool.stepsLabel')}
+          readout={steps ?? preset?.steps}
+          min={stepsRange.min}
+          max={stepsRange.max}
+          value={steps ?? preset?.steps ?? stepsRange.min}
+          onChange={(value) => props.onStepsChange?.(String(value))}
+        />
       ) : null}
       {cfgRange && cfgRange.min < cfgRange.max ? (
-        <label className="ofs-tool-advanced-field">
-          <span className="ofs-tool-label">{t('studio.imageTool.cfgLabel')}</span>
-          <span className="ofs-tool-sampling-row">
-            <input
-              type="range"
-              min={cfgRange.min}
-              max={cfgRange.max}
-              step={0.1}
-              value={cfg ?? preset?.cfg ?? cfgRange.min}
-              aria-label={t('studio.imageTool.cfgLabel')}
-              onChange={(event) => props.onCfgChange?.(event.target.value)}
-            />
-            <b className="ofs-tool-readout">{Number(cfg ?? preset?.cfg ?? 0).toFixed(1)}</b>
-          </span>
-        </label>
+        <StepSlider
+          label={t('studio.imageTool.cfgLabel')}
+          readout={Number(cfg ?? preset?.cfg ?? 0).toFixed(1)}
+          min={cfgRange.min}
+          max={cfgRange.max}
+          step={0.1}
+          value={cfg ?? preset?.cfg ?? cfgRange.min}
+          onChange={(value) => props.onCfgChange?.(String(value))}
+        />
       ) : null}
-      </section>
       {loraSupported ? (
-        <section className="ofs-tool-advanced-group">
-          <h3>{t('studio.imageTool.groupStyle')}</h3>
-          <div className="ofs-tool-advanced-field is-lora">
-          <label className="ofs-tool-label" htmlFor={`${props.id}-lora`}>
+        <div className="ofs-field">
+          <div className="ofs-step-head">
+          <label className="ofs-field-label" htmlFor={`${props.id}-lora`}>
             {t('studio.imageTool.loraLabel')}
           </label>
-          <div className="ofs-tool-sampling-row">
-            <select
-              id={`${props.id}-lora`}
-              value={activeKey}
-              onChange={(event) =>
-                props.onToolLoraChange?.(
-                  choices.find((lora) => loraKey(lora) === event.target.value) || null,
-                )
-              }
-            >
-              <option value="">{t('studio.imageTool.loraNone')}</option>
-              {choices.map((lora) => (
-                <option key={loraKey(lora)} value={loraKey(lora)}>
-                  {loraDisplayNameOf(t, lora)}
-                </option>
-              ))}
-            </select>
             <button
               type="button"
               className="ofs-text-action"
@@ -211,45 +170,33 @@ export function ToolAdvancedParameters(
               {t('studio.imageTool.loraClear')}
             </button>
           </div>
+          <select
+            id={`${props.id}-lora`}
+            value={activeKey}
+            onChange={(event) =>
+              props.onToolLoraChange?.(
+                choices.find((lora) => loraKey(lora) === event.target.value) || null,
+              )
+            }
+          >
+            <option value="">{t('studio.imageTool.loraNone')}</option>
+            {choices.map((lora) => (
+              <option key={loraKey(lora)} value={loraKey(lora)}>
+                {loraDisplayNameOf(t, lora)}
+              </option>
+            ))}
+          </select>
           {cardsQuery.isError ? (
             <p className="ofs-hint" role="status">
               {t('studio.imageTool.loraLoadFailed')}
             </p>
           ) : null}
-          </div>
-        </section>
-      ) : null}
-      {negativeActive ? (
-        <section className="ofs-tool-advanced-group is-negative">
-          <div className="ofs-tool-advanced-field is-negative">
-          <div className="ofs-tool-negative-head">
-            <label className="ofs-tool-label" htmlFor={`${props.id}-negative`}>
-              {t('studio.imageTool.negativeLabel')}
-            </label>
-            <button
-              type="button"
-              className="ofs-text-action"
-              disabled={!negativePromptEdited}
-              onClick={props.onResetNegativePrompt}
-            >
-              {t('studio.imageTool.negativeReset')}
-            </button>
-          </div>
-          <textarea
-            id={`${props.id}-negative`}
-            rows={2}
-            maxLength={LIMITS.negativePrompt.maxChars}
-            value={negativePrompt}
-            placeholder={t('studio.imageTool.negativePlaceholder')}
-            onChange={(event) => props.onNegativePromptChange?.(event.target.value)}
-          />
-          </div>
-        </section>
+        </div>
       ) : null}
       {props.advancedHasOverrides ? (
         <button
           type="button"
-          className="ofs-tool-advanced-reset"
+          className="ofs-text-action ofs-reset-params"
           onClick={props.onResetAdvanced}
         >
           {t('studio.imageTool.advancedReset')}

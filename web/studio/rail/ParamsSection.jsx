@@ -25,62 +25,7 @@ import { useSlidingThumb } from '../hooks/useSlidingThumb.js'
 import { Drawer, useAnimateOpen } from './Drawer.jsx'
 import { Fieldset } from './Fieldset.jsx'
 import { SeedField } from './SeedField.jsx'
-
-function StepSlider({
-  label,
-  readout,
-  readoutFixed = false,
-  tooltip = '',
-  min,
-  max,
-  step = 1,
-  value,
-  disabled = false,
-  onChange,
-  children = null,
-}) {
-  const [dragging, setDragging] = React.useState(false)
-  const pct = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 100
-
-  return (
-    <div className="ofs-field">
-      <div className="ofs-step-head">
-        <span className="ofs-field-label">
-          {label}
-          {tooltip ? <Tooltip text={tooltip} /> : null}
-        </span>
-        <span className={readoutFixed ? 'ofs-step-readout is-fixed' : 'ofs-step-readout'}>
-          {readout}
-        </span>
-      </div>
-      <div
-        className={`ofs-step-slider-wrap${disabled ? ' is-disabled' : ''}${dragging ? ' is-dragging' : ''}`}
-        style={{ '--ofs-step-pct': `${pct}%` }}
-      >
-        <div className="ofs-step-track" aria-hidden="true">
-          <span className="ofs-step-track-fill" />
-          <span className="ofs-step-knob" />
-        </div>
-        <input
-          type="range"
-          className="ofs-step-slider"
-          min={min}
-          max={max}
-          step={step}
-          value={value}
-          disabled={disabled}
-          aria-label={label}
-          onPointerDown={() => setDragging(true)}
-          onPointerUp={() => setDragging(false)}
-          onPointerCancel={() => setDragging(false)}
-          onBlur={() => setDragging(false)}
-          onChange={(event) => onChange(Number(event.target.value))}
-        />
-      </div>
-      {children}
-    </div>
-  )
-}
+import { StepSlider } from './StepSlider.tsx'
 
 function AdvancedParamsGrid({
   t,

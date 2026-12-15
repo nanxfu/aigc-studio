@@ -43,6 +43,7 @@ function props() {
     onPresetChange: vi.fn(),
     onPromptChange: vi.fn(),
     onStrengthChange: vi.fn(),
+    resetStrength: vi.fn(),
     onCountChange: vi.fn(),
     onSeedChange: vi.fn(),
     onStepsChange: vi.fn(),
@@ -75,6 +76,7 @@ function InpaintControls(input: ReturnType<typeof props>) {
         selectPreset: input.onPresetChange,
         setPrompt: input.onPromptChange,
         setStrength: input.onStrengthChange,
+        resetStrength: input.resetStrength,
         setCount: input.onCountChange,
         setSeed: input.onSeedChange,
         setSteps: input.onStepsChange,
@@ -102,7 +104,7 @@ describe('image tool advanced controls', () => {
     renderWithQuery(<InpaintControls {...props()} count={3} seed="42" />)
     const toggle = screen.getByRole('button', { name: /Advanced/ })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    expect(screen.getByRole('button', { name: /1 customized/ })).toBeInTheDocument()
+    expect(screen.getByText(/1 customized/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Generate 3 images' })).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Seed' })).not.toBeInTheDocument()
     expect(api.cards).not.toHaveBeenCalled()
@@ -118,7 +120,7 @@ describe('image tool advanced controls', () => {
     renderWithQuery(<InpaintControls {...props()} />)
     const toggle = screen.getByRole('button', { name: /Advanced/ })
     await user.click(toggle)
-    expect(screen.getByRole('group', { name: 'Advanced' })).toHaveClass('ofs-tool-advanced--inline')
+    expect(screen.getByRole('group', { name: 'Advanced' })).toHaveClass('ofs-param-stack')
     await user.click(screen.getByRole('button', { name: 'Generate 3 images' }))
     expect(screen.getByRole('textbox', { name: 'Seed' })).toBeInTheDocument()
   })
@@ -154,6 +156,7 @@ describe('image tool advanced controls', () => {
     })
     expect(handlers.onStepsChange).toHaveBeenCalledWith('30')
     expect(handlers.onCfgChange).toHaveBeenCalledWith('6')
+    await user.click(screen.getByRole('button', { name: 'Negative prompt' }))
     fireEvent.change(screen.getByRole('textbox', { name: 'Negative prompt' }), {
       target: { value: '' },
     })
@@ -207,8 +210,11 @@ describe('image tool advanced controls', () => {
     expect(handlers.onSeedChange).toHaveBeenCalledWith('')
     expect(handlers.onStepsChange).toHaveBeenCalledWith('25')
     expect(handlers.onCfgChange).toHaveBeenCalledWith('5')
-    expect(handlers.onResetNegativePrompt).toHaveBeenCalledOnce()
+    expect(handlers.onResetNegativePrompt).not.toHaveBeenCalled()
     expect(handlers.onToolLoraChange).toHaveBeenCalledWith(null)
+    await user.click(screen.getByRole('button', { name: 'Negative prompt' }))
+    await user.click(screen.getByRole('button', { name: 'Use model default' }))
+    expect(handlers.onResetNegativePrompt).toHaveBeenCalledOnce()
   })
 
   it('hides unsupported sampling and negative controls for distilled models and keeps inpaint advanced controls', async () => {
@@ -251,17 +257,13 @@ describe('image tool advanced controls', () => {
     expect(handlers.onClearToolLora).toHaveBeenCalledOnce()
   })
 
-  it('stashes by default and requires confirmation before discarding a painted mask', () => {
+  it('returns to creation while retaining the editable draft', () => {
     const handlers = props()
     renderWithQuery(<InpaintControls {...handlers} />)
     fireEvent.click(screen.getByRole('button', { name: 'Back to creation' }))
     expect(handlers.onStash).toHaveBeenCalledOnce()
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    expect(screen.queryByRole('button', { name: 'Discard' })).not.toBeInTheDocument()
     expect(handlers.onExit).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm discard' }))
-    expect(handlers.onExit).toHaveBeenCalledOnce()
   })
 
   it('uses the original prompt on demand and submits with Ctrl/Cmd+Enter without intercepting IME', () => {
@@ -303,6 +305,13 @@ describe('image tool advanced controls', () => {
   ])('describes strength %s as %s', (strength, tier) => {
     renderWithQuery(<InpaintControls {...props()} strength={Number(strength)} />)
     expect(screen.getByText(t(`studio.imageTool.strength.${tier}`))).toBeInTheDocument()
+  })
+
+  it('restores the recommended strength from its local fieldset action', () => {
+    const handlers = props()
+    renderWithQuery(<InpaintControls {...handlers} strengthAuto={false} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Use recommendation' }))
+    expect(handlers.resetStrength).toHaveBeenCalledOnce()
   })
 
   it('keeps outpaint submission at the stage without inpaint advanced controls', () => {

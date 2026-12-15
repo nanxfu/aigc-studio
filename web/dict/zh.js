@@ -3225,6 +3225,7 @@ export const zh = {
   'studio.imageTool.strength.structure': '保留结构',
   'studio.imageTool.strength.replace': '明显替换',
   'studio.imageTool.strength.redraw': '彻底重画',
+  'studio.imageTool.strengthReset': '恢复推荐',
   'studio.imageTool.leaveHint': '离开时自动暂存蒙版与参数',
   'studio.imageTool.strengthLabel': '重绘强度',
   'studio.imageTool.advanced': '进阶参数',
