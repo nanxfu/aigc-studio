@@ -2119,7 +2119,7 @@
   margin: 0;
   padding: 10px 12px;
   overflow: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--ofs-font-mono);
   font-size: 11px;
   line-height: 1.5;
   color: var(--ofs-ink-2);

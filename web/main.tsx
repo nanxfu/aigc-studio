@@ -6,7 +6,9 @@ import { QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 
-// 层叠顺序固定：先设计变量与基础原语，再各区域样式，最后响应式断点。
+// 层叠顺序固定：先本地字体与设计变量，再基础原语与各区域样式，最后响应式断点。
+import '@fontsource-variable/inter'
+import '@fontsource-variable/jetbrains-mono'
 import './styles/tokens.css'
 import './styles/base.css'
 import './styles/shell.css'

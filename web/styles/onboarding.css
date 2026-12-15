@@ -1388,7 +1388,7 @@
 .ofs-onboarding-topology-hub small {
   font-size: 10.5px;
   color: var(--ofs-ink-3);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--ofs-font-mono);
 }
 .ofs-onboarding-topology-node {
   position: absolute;

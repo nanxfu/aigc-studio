@@ -81,7 +81,13 @@
   --ofs-shadow-accent: 0 8px 18px -10px rgb(16 16 20 / 48%);
   --ofs-focus-ring: 0 0 0 2px var(--ofs-card-solid), 0 0 0 4px rgb(20 20 22 / 45%);
 
-  --ofs-font: -apple-system, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --ofs-font:
+    "Inter Variable", "Inter", -apple-system, "Segoe UI Variable Text", "Segoe UI",
+    "HarmonyOS Sans SC", "MiSans", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --ofs-font-mono:
+    "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "Cascadia Mono", "SFMono-Regular",
+    Consolas, "Microsoft YaHei", monospace;
+  --ofs-mono: var(--ofs-font-mono);
 
   /* 动效：统一的弹簧曲线、减速度曲线与时长阶梯。 */
   --ofs-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
