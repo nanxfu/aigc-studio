@@ -2,9 +2,9 @@
  * 第三方灵感提示词聚合服务（当前接入 Civitai Public REST API）。
  *
  * 设计要点：
- *  - 严格 SFW（`nsfw=None`），并且过滤掉视频与缺少 prompt 元数据的条目；
+ *  - 默认严格 SFW（`civitai.com` + `nsfw=None`），显式切换 `rating=nsfw` 时切至 `civitai.red`（`browsingLevel=28`），过滤视频或缺少 prompt 元数据的条目；
  *  - 利用 Civitai CDN 的宽度变换参数生成轻量缩略图（width=480）与高清预览图（width=1280）；
- *  - 列表缓存 3 分钟内直接复用，24 小时内的旧数据先返回，由客户端后台更新；
+ *  - 列表缓存 3 分钟内直接复用，24 小时内的旧数据先返回，由客户端后台更新，SFW / NSFW 缓存桶隔离；
  *  - 桌面端持久化到应用数据目录，跨服务重启 / 本地端口变化仍然可用；
  *  - 返回结构与具体第三方解耦，便于未来接入更多公开图源。
  */
@@ -13,21 +13,33 @@ import { readFile, stat } from 'node:fs/promises'
 
 import {
   INSPIRATION_CACHE,
+  INSPIRATION_RATINGS,
   INSPIRATION_TYPES,
   inspirationCacheAge,
+  normalizeInspirationRating,
   normalizeInspirationType,
   validInspirationItems,
 } from '../shared/inspiration-cache.js'
 import { createSerialQueue, writeFileAtomic } from './fs-atomic.js'
 
 const CIVITAI_IMAGES_ENDPOINT = 'https://civitai.com/api/v1/images'
+const CIVITAI_RED_IMAGES_ENDPOINT = 'https://civitai.red/api/v1/images'
+const CIVITAI_MODELS_ENDPOINT = 'https://civitai.com/api/v1/models'
+const CIVITAI_RED_MODELS_ENDPOINT = 'https://civitai.red/api/v1/models'
+const CIVITAI_TAGS_ENDPOINT = 'https://civitai.com/api/v1/tags'
+const CIVITAI_RED_TAGS_ENDPOINT = 'https://civitai.red/api/v1/tags'
+const CIVITAI_RED_NSFW_BROWSING_LEVEL = '28'
 const CACHE_MAX_ENTRIES = 60
 const CACHE_MAX_BYTES = 4 * 1024 * 1024
-const FETCH_TIMEOUT_MS = 12_000
+const FETCH_TIMEOUT_MS = 18_000
+const FILTER_BUDGET_MS = 18_000
+const TAG_SUGGEST_TIMEOUT_MS = 6_000
+const TAG_SUGGEST_TTL_MS = 5 * 60 * 1000
+const MODEL_CURSOR_PREFIX = 'm:'
 
 export const INSPIRATION_SORTS = ['Most Reactions', 'Most Collected', 'Newest']
 export const INSPIRATION_PERIODS = ['Day', 'Week', 'Month', 'AllTime']
-export { INSPIRATION_TYPES, normalizeInspirationType }
+export { INSPIRATION_RATINGS, INSPIRATION_TYPES, normalizeInspirationRating, normalizeInspirationType }
 
 function readPositiveNumber(value) {
   const n = Number(value)
@@ -37,6 +49,47 @@ function readPositiveNumber(value) {
 function readFiniteNumber(value) {
   const n = Number(value)
   return Number.isFinite(n) ? n : null
+}
+
+export function normalizeFilterTerms(value) {
+  const raw = Array.isArray(value)
+    ? value
+    : (typeof value === 'string' ? value.split(/[,，\n]+/) : [])
+  const seen = new Set()
+  const out = []
+  for (const part of raw) {
+    const term = String(part || '').trim().toLowerCase()
+    if (!term || term.length > 48 || seen.has(term)) continue
+    seen.add(term)
+    out.push(term)
+    if (out.length >= 20) break
+  }
+  return out
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function itemMatchesTerm(item, term) {
+  const tags = Array.isArray(item.tags) ? item.tags : []
+  if (tags.some(tag => tag === term)) return true
+  const prompt = typeof item.prompt === 'string' ? item.prompt.toLowerCase() : ''
+  if (!prompt) return false
+  if (/^[a-z0-9 _-]+$/i.test(term)) {
+    return new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(term)}(?:$|[^a-z0-9])`, 'i').test(prompt)
+  }
+  return prompt.includes(term)
+}
+
+export function matchesInspirationTerms(item, { includeTerms = [], excludeTerms = [] } = {}) {
+  if (excludeTerms.length > 0 && excludeTerms.some(term => itemMatchesTerm(item, term))) {
+    return false
+  }
+  if (includeTerms.length > 0 && !includeTerms.some(term => itemMatchesTerm(item, term))) {
+    return false
+  }
+  return true
 }
 
 /**
@@ -57,17 +110,22 @@ export function buildCivitaiSizedUrl(rawUrl, width) {
 }
 
 /**
- * 清洗单条 Civitai 作品记录（静态图或视频）；类型不符、非 SFW 或无有效提示词时返回 null。
+ * 清洗单条 Civitai 作品记录（静态图或视频）；类型不符、分级不符或无有效提示词时返回 null。
  */
 export function normalizeCivitaiItem(raw, options = {}) {
   if (!raw || typeof raw !== 'object') return null
   const mediaType = normalizeInspirationType(options?.mediaType ?? options?.type)
+  const rating = normalizeInspirationRating(options?.rating ?? options?.nsfw)
   if (mediaType === 'video') {
     if (raw.type !== 'video') return null
   } else if (raw.type && raw.type !== 'image') {
     return null
   }
-  if (raw.nsfw === true || (raw.nsfwLevel && raw.nsfwLevel !== 'None')) return null
+  if (rating === 'sfw') {
+    if (raw.nsfw === true || (raw.nsfwLevel && raw.nsfwLevel !== 'None')) return null
+  } else if (raw.nsfw === false && (!raw.nsfwLevel || raw.nsfwLevel === 'None')) {
+    return null
+  }
 
   const meta = raw.meta && typeof raw.meta === 'object' ? raw.meta : null
   const prompt = typeof meta?.prompt === 'string' ? meta.prompt.trim() : ''
@@ -93,10 +151,19 @@ export function normalizeCivitaiItem(raw, options = {}) {
   const thumbUrl = mediaType === 'video' ? rawPoster : buildCivitaiSizedUrl(originalUrl, 480)
   const previewUrl = mediaType === 'video' ? rawPoster : buildCivitaiSizedUrl(originalUrl, 1280)
 
+  const postOrigin = rating === 'nsfw' ? 'https://civitai.red' : 'https://civitai.com'
+  const tags = Array.isArray(raw.tags)
+    ? raw.tags
+        .map(t => (typeof t === 'string' ? t : t?.name))
+        .map(name => (typeof name === 'string' ? name.trim().toLowerCase() : ''))
+        .filter(Boolean)
+    : []
+
   return {
     id,
     source: 'civitai',
     mediaType,
+    rating,
     thumbUrl,
     previewUrl,
     posterUrl: mediaType === 'video' ? rawPoster : '',
@@ -106,6 +173,7 @@ export function normalizeCivitaiItem(raw, options = {}) {
     height,
     prompt,
     negativePrompt,
+    tags,
     baseModel: typeof raw.baseModel === 'string' ? raw.baseModel.trim() : '',
     modelName: typeof meta?.Model === 'string' ? meta.Model.trim() : '',
     steps: readPositiveNumber(meta?.steps),
@@ -116,12 +184,14 @@ export function normalizeCivitaiItem(raw, options = {}) {
       : '',
     author: typeof raw.username === 'string' ? raw.username.trim() : '',
     reactions,
-    postUrl: `https://civitai.com/images/${id}`,
+    postUrl: `${postOrigin}/images/${id}`,
   }
 }
 
-function cacheKeyOf({ mediaType, sort, period, cursor, limit }) {
-  return `${mediaType}|${sort}|${period}|${cursor}|${limit}`
+function cacheKeyOf({ mediaType, rating, sort, period, cursor, limit, includeTerms = [], excludeTerms = [] }) {
+  const inc = includeTerms.join(',')
+  const exc = excludeTerms.join(',')
+  return `${mediaType}|${rating}|${sort}|${period}|${cursor}|${limit}|${inc}|${exc}`
 }
 
 /** 每个宿主独立缓存；相同分页的并发请求合并，失败与损坏缓存均不影响下一次重试。 */
@@ -141,13 +211,22 @@ export function createInspirationFeed({ cacheFile, now = Date.now } = {}) {
         if (typeof entry?.key !== 'string' || inspirationCacheAge(entry.at, now()) > INSPIRATION_CACHE.retainMs
           || !INSPIRATION_SORTS.includes(value?.sort) || !INSPIRATION_PERIODS.includes(value?.period)
           || (value?.mediaType != null && !INSPIRATION_TYPES.includes(value.mediaType))
+          || (value?.rating != null && !INSPIRATION_RATINGS.includes(value.rating))
           || !validInspirationItems(value.items) || value.items.length > 100
           || (value.nextCursor !== null && typeof value.nextCursor !== 'string')) continue
         const mediaType = normalizeInspirationType(value.mediaType)
-        const key = entry.key.startsWith('image|') || entry.key.startsWith('video|')
+        const rating = normalizeInspirationRating(value.rating)
+        const key = /^(?:image|video)\|(?:sfw|nsfw)\|/.test(entry.key)
           ? entry.key
-          : `${mediaType}|${entry.key}`
-        cache.set(key, { at: entry.at, value: { ...value, mediaType } })
+          : cacheKeyOf({
+              mediaType,
+              rating,
+              sort: value.sort,
+              period: value.period,
+              cursor: '',
+              limit: entry.key.split('|').at(-1) || 24,
+            })
+        cache.set(key, { at: entry.at, value: { ...value, mediaType, rating } })
       }
     } catch { /* 缓存缺失、损坏或不可读均回落到网络。 */ }
   })()
@@ -172,11 +251,14 @@ export function createInspirationFeed({ cacheFile, now = Date.now } = {}) {
     async fetch(options = {}) {
       await ready
       const mediaType = normalizeInspirationType(options.mediaType ?? options.type)
+      const rating = normalizeInspirationRating(options.rating ?? options.nsfw)
       const sort = INSPIRATION_SORTS.includes(options.sort) ? options.sort : 'Most Reactions'
       const period = INSPIRATION_PERIODS.includes(options.period) ? options.period : 'Month'
       const cursor = typeof options.cursor === 'string' ? options.cursor.trim() : ''
       const limit = Math.min(48, Math.max(8, Math.round(Number(options.limit) || 24)))
-      const key = cacheKeyOf({ mediaType, sort, period, cursor, limit })
+      const includeTerms = normalizeFilterTerms(options.include)
+      const excludeTerms = normalizeFilterTerms(options.exclude)
+      const key = cacheKeyOf({ mediaType, rating, sort, period, cursor, limit, includeTerms, excludeTerms })
       const hit = cache.get(key)
       const age = hit ? inspirationCacheAge(hit.at, now()) : Infinity
       if (!options.refresh && age <= INSPIRATION_CACHE.retainMs) {
@@ -187,7 +269,17 @@ export function createInspirationFeed({ cacheFile, now = Date.now } = {}) {
       if (age > INSPIRATION_CACHE.retainMs) cache.delete(key)
       if (pending.has(key)) return pending.get(key)
       const task = (async () => {
-        const value = await fetchUpstream({ ...options, mediaType, sort, period, cursor, limit })
+        const value = await fetchUpstream({
+          ...options,
+          mediaType,
+          rating,
+          sort,
+          period,
+          cursor,
+          limit,
+          includeTerms,
+          excludeTerms,
+        })
         const at = now()
         cache.delete(key)
         cache.set(key, { at, value })
@@ -205,25 +297,142 @@ const defaultFeed = createInspirationFeed()
 export const fetchInspirationFeed = options => defaultFeed.fetch(options)
 export const clearInspirationsCache = () => defaultFeed.clear()
 
-async function fetchUpstream(options = {}) {
-  const mediaType = normalizeInspirationType(options.mediaType ?? options.type)
-  const sort = INSPIRATION_SORTS.includes(options.sort) ? options.sort : 'Most Reactions'
-  const period = INSPIRATION_PERIODS.includes(options.period) ? options.period : 'Month'
-  const cursor = typeof options.cursor === 'string' ? options.cursor.trim() : ''
-  const desired = Math.min(48, Math.max(8, Math.round(Number(options.limit) || 24)))
-  const fetchImpl = typeof options.fetchImpl === 'function' ? options.fetchImpl : fetch
+function encodeModelCursor(state) {
+  return `${MODEL_CURSOR_PREFIX}${encodeURIComponent(JSON.stringify(state))}`
+}
 
-  // 视频条目带 prompt 的比例约 40%~50%（静态图约 65%~85%），多拉一部分保证过滤后每页足够饱满。
-  const upstreamLimit = mediaType === 'video'
-    ? Math.min(100, Math.max(64, Math.ceil(desired * 2.5)))
-    : Math.min(100, Math.max(40, Math.ceil(desired * 1.6)))
-  const url = new URL(CIVITAI_IMAGES_ENDPOINT)
+function decodeModelCursor(cursor) {
+  if (typeof cursor !== 'string' || !cursor.startsWith(MODEL_CURSOR_PREFIX)) return null
+  try {
+    const parsed = JSON.parse(decodeURIComponent(cursor.slice(MODEL_CURSOR_PREFIX.length)))
+    if (!parsed || !Array.isArray(parsed.ids) || parsed.ids.length === 0) return null
+    const ids = parsed.ids.map(n => Number(n)).filter(n => Number.isFinite(n) && n > 0)
+    const idx = Math.max(0, Math.min(ids.length - 1, Number(parsed.idx) || 0))
+    const c = typeof parsed.c === 'string' ? parsed.c : ''
+    if (ids.length === 0) return null
+    return { ids, idx, c }
+  } catch {
+    return null
+  }
+}
+
+async function searchModelsForTerms({ terms, rating, fetchImpl }) {
+  const endpoint = rating === 'nsfw' ? CIVITAI_RED_MODELS_ENDPOINT : CIVITAI_MODELS_ENDPOINT
+  const queries = terms.slice(0, 2)
+  const settled = await Promise.allSettled(
+    queries.map(async (term) => {
+      const url = new URL(endpoint)
+      url.searchParams.set('query', term)
+      url.searchParams.set('limit', '6')
+      url.searchParams.set('sort', 'Most Downloaded')
+      url.searchParams.set('nsfw', rating === 'nsfw' ? 'true' : 'false')
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 8_000)
+      try {
+        const res = await fetchImpl(url.toString(), {
+          method: 'GET',
+          headers: { Accept: 'application/json', 'User-Agent': 'aigc-studio-inspirations/1.0' },
+          signal: controller.signal,
+        })
+        if (!res.ok) return []
+        const data = await res.json()
+        return Array.isArray(data?.items) ? data.items : []
+      } finally {
+        clearTimeout(timer)
+      }
+    }),
+  )
+  const scored = []
+  const seen = new Set()
+  for (const entry of settled) {
+    if (entry.status !== 'fulfilled') continue
+    for (const model of entry.value) {
+      const versionId = Number(model?.modelVersions?.[0]?.id)
+      if (!Number.isFinite(versionId) || versionId <= 0 || seen.has(versionId)) continue
+      seen.add(versionId)
+      const nameLower = String(model?.name || '').toLowerCase()
+      const exactMatch = terms.some(t => nameLower.includes(t)) ? 0 : 1
+      scored.push({ versionId, exactMatch })
+    }
+  }
+  scored.sort((a, b) => a.exactMatch - b.exactMatch)
+  return scored.slice(0, 6).map(x => x.versionId)
+}
+
+const tagSuggestCache = new Map()
+
+export async function suggestInspirationTags({ query = '', rating = 'sfw', limit = 10, fetchImpl = fetch } = {}) {
+  const q = String(query || '').trim().toLowerCase()
+  const normalizedRating = normalizeInspirationRating(rating)
+  const cappedLimit = Math.min(20, Math.max(1, Math.round(Number(limit) || 10)))
+  if (!q) return []
+
+  const cacheKey = `${normalizedRating}|${q}|${cappedLimit}`
+  const hit = tagSuggestCache.get(cacheKey)
+  if (hit && Date.now() - hit.at <= TAG_SUGGEST_TTL_MS) {
+    return hit.tags
+  }
+
+  const endpoint = normalizedRating === 'nsfw' ? CIVITAI_RED_TAGS_ENDPOINT : CIVITAI_TAGS_ENDPOINT
+  const url = new URL(endpoint)
+  url.searchParams.set('query', q)
+  url.searchParams.set('limit', String(cappedLimit))
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), TAG_SUGGEST_TIMEOUT_MS)
+  try {
+    const res = await fetchImpl(url.toString(), {
+      method: 'GET',
+      headers: { Accept: 'application/json', 'User-Agent': 'aigc-studio-inspirations/1.0' },
+      signal: controller.signal,
+    })
+    if (!res.ok) return []
+    const payload = await res.json()
+    const raw = Array.isArray(payload?.items) ? payload.items : []
+    const seen = new Set()
+    const tags = []
+    for (const item of raw) {
+      const name = String(typeof item === 'string' ? item : item?.name || '').trim().toLowerCase()
+      if (!name || name.length < 2 || /[^a-z0-9\s_-]/i.test(name) || seen.has(name)) continue
+      seen.add(name)
+      tags.push(name)
+      if (tags.length >= cappedLimit) break
+    }
+    if (tagSuggestCache.size > 120) tagSuggestCache.delete(tagSuggestCache.keys().next().value)
+    tagSuggestCache.set(cacheKey, { at: Date.now(), tags })
+    return tags
+  } catch {
+    return []
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function fetchUpstreamPage({
+  endpoint,
+  upstreamLimit,
+  sort,
+  period,
+  rating,
+  mediaType,
+  cursor,
+  modelVersionId,
+  withTags,
+  fetchImpl,
+}) {
+  const url = new URL(endpoint)
   url.searchParams.set('limit', String(upstreamLimit))
   url.searchParams.set('sort', sort)
   url.searchParams.set('period', period)
-  url.searchParams.set('nsfw', 'None')
+  if (rating === 'nsfw') {
+    url.searchParams.set('browsingLevel', CIVITAI_RED_NSFW_BROWSING_LEVEL)
+  } else {
+    url.searchParams.set('nsfw', 'None')
+  }
   url.searchParams.set('withMeta', 'true')
+  if (withTags) url.searchParams.set('withTags', 'true')
   url.searchParams.set('type', mediaType)
+  if (modelVersionId) url.searchParams.set('modelVersionId', String(modelVersionId))
   if (cursor) url.searchParams.set('cursor', cursor)
 
   const controller = new AbortController()
@@ -253,28 +462,158 @@ async function fetchUpstream(options = {}) {
     throw err
   }
 
-  const payload = await response.json()
-  const rawItems = Array.isArray(payload?.items) ? payload.items : []
+  return response.json()
+}
+
+async function fetchUpstream(options = {}) {
+  const mediaType = normalizeInspirationType(options.mediaType ?? options.type)
+  const rating = normalizeInspirationRating(options.rating ?? options.nsfw)
+  const sort = INSPIRATION_SORTS.includes(options.sort) ? options.sort : 'Most Reactions'
+  const period = INSPIRATION_PERIODS.includes(options.period) ? options.period : 'Month'
+  let cursor = typeof options.cursor === 'string' ? options.cursor.trim() : ''
+  const desired = Math.min(48, Math.max(8, Math.round(Number(options.limit) || 24)))
+  const fetchImpl = typeof options.fetchImpl === 'function' ? options.fetchImpl : fetch
+  const includeTerms = Array.isArray(options.includeTerms)
+    ? options.includeTerms
+    : normalizeFilterTerms(options.include)
+  const excludeTerms = Array.isArray(options.excludeTerms)
+    ? options.excludeTerms
+    : normalizeFilterTerms(options.exclude)
+  const hasFilter = includeTerms.length > 0 || excludeTerms.length > 0
+  const endpoint = rating === 'nsfw' ? CIVITAI_RED_IMAGES_ENDPOINT : CIVITAI_IMAGES_ENDPOINT
+  const startedAt = Date.now()
   const seen = new Set()
   const items = []
-  for (const raw of rawItems) {
-    const normalized = normalizeCivitaiItem(raw, { mediaType })
-    if (!normalized || seen.has(normalized.id)) continue
-    seen.add(normalized.id)
-    items.push(normalized)
+
+  // 两步式通用检索：当存在 include 关键词时，优先通过 /models?query= 定位专攻该题材的模型流。
+  let modelState = decodeModelCursor(cursor)
+  if (!modelState && !cursor && includeTerms.length > 0) {
+    const modelIds = await searchModelsForTerms({ terms: includeTerms, rating, fetchImpl })
+    if (modelIds.length > 0) {
+      modelState = { ids: modelIds, idx: 0, c: '' }
+    }
   }
 
-  const nextCursor = typeof payload?.metadata?.nextCursor === 'string'
-    ? payload.metadata.nextCursor
-    : null
+  if (modelState) {
+    let { ids, idx, c } = modelState
+    let nextModelCursor = null
+    let stepped = 0
+    while (idx < ids.length && stepped < 6 && items.length < desired) {
+      if (stepped > 0 && Date.now() - startedAt >= FILTER_BUDGET_MS) {
+        nextModelCursor = encodeModelCursor({ ids, idx, c })
+        break
+      }
+      stepped += 1
+      let payload
+      try {
+        payload = await fetchUpstreamPage({
+          endpoint,
+          upstreamLimit: 40,
+          sort,
+          period: 'AllTime',
+          rating,
+          mediaType,
+          cursor: c,
+          modelVersionId: ids[idx],
+          withTags: true,
+          fetchImpl,
+        })
+      } catch (error) {
+        if (items.length > 0) {
+          nextModelCursor = encodeModelCursor({ ids, idx, c })
+          break
+        }
+        if (idx + 1 < ids.length) {
+          idx += 1
+          c = ''
+          continue
+        }
+        throw error
+      }
+      const rawItems = Array.isArray(payload?.items) ? payload.items : []
+      for (const raw of rawItems) {
+        const normalized = normalizeCivitaiItem(raw, { mediaType, rating })
+        if (!normalized || seen.has(normalized.id)) continue
+        if (!matchesInspirationTerms(normalized, { excludeTerms })) continue
+        seen.add(normalized.id)
+        items.push(normalized)
+      }
+      const nextC = typeof payload?.metadata?.nextCursor === 'string' && payload.metadata.nextCursor
+        ? payload.metadata.nextCursor
+        : ''
+      if (nextC) {
+        c = nextC
+        nextModelCursor = encodeModelCursor({ ids, idx, c })
+      } else if (idx + 1 < ids.length) {
+        idx += 1
+        c = ''
+        nextModelCursor = encodeModelCursor({ ids, idx, c })
+      } else {
+        nextModelCursor = null
+        break
+      }
+    }
+    return {
+      source: 'civitai',
+      mediaType,
+      rating,
+      sort,
+      period,
+      items,
+      nextCursor: nextModelCursor,
+    }
+  }
 
-  const result = {
+  // 视频条目带 prompt 的比例约 40%~50%（静态图约 65%~85%），启用关键词筛选时适度补页并控制单页体积与总耗时预算。
+  const upstreamLimit = hasFilter
+    ? 60
+    : (mediaType === 'video'
+        ? Math.min(100, Math.max(64, Math.ceil(desired * 2.5)))
+        : Math.min(100, Math.max(40, Math.ceil(desired * 1.6))))
+  const maxPages = hasFilter ? 3 : 1
+  let nextCursor = null
+
+  for (let page = 0; page < maxPages; page++) {
+    if (page > 0 && Date.now() - startedAt >= FILTER_BUDGET_MS) break
+    let payload
+    try {
+      payload = await fetchUpstreamPage({
+        endpoint,
+        upstreamLimit,
+        sort,
+        period,
+        rating,
+        mediaType,
+        cursor,
+        withTags: true,
+        fetchImpl,
+      })
+    } catch (error) {
+      if (page > 0) break
+      throw error
+    }
+    const rawItems = Array.isArray(payload?.items) ? payload.items : []
+    for (const raw of rawItems) {
+      const normalized = normalizeCivitaiItem(raw, { mediaType, rating })
+      if (!normalized || seen.has(normalized.id)) continue
+      if (!matchesInspirationTerms(normalized, { includeTerms, excludeTerms })) continue
+      seen.add(normalized.id)
+      items.push(normalized)
+    }
+    nextCursor = typeof payload?.metadata?.nextCursor === 'string' && payload.metadata.nextCursor
+      ? payload.metadata.nextCursor
+      : null
+    if (!nextCursor || items.length >= desired) break
+    cursor = nextCursor
+  }
+
+  return {
     source: 'civitai',
     mediaType,
+    rating,
     sort,
     period,
     items,
     nextCursor,
   }
-  return result
 }

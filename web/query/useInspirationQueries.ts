@@ -1,6 +1,6 @@
-import { type InfiniteData, useInfiniteQuery } from '@tanstack/react-query'
+import { type InfiniteData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { ApiError, unwrapApi } from '../api.ts'
-import { fetchInspirations } from '../api/core.ts'
+import { fetchInspirations, fetchInspirationTagSuggestions } from '../api/core.ts'
 import { studioQueryKeys } from './keys.ts'
 
 export interface InspirationItem {
@@ -18,8 +18,11 @@ export interface InspirationPage {
 
 export interface InspirationFeedParams {
   type: 'image' | 'video'
+  rating?: 'sfw' | 'nsfw'
   sort: string
   period: string
+  include?: string
+  exclude?: string
 }
 
 const PAGE_LIMIT = 24
@@ -51,10 +54,16 @@ export function useInspirationsInfiniteQuery(
     forceRefreshRef,
   }: { enabled?: boolean; forceRefreshRef?: { current: boolean } } = {},
 ) {
+  const rating = params.rating === 'nsfw' ? 'nsfw' : 'sfw'
+  const include = typeof params.include === 'string' ? params.include.trim() : ''
+  const exclude = typeof params.exclude === 'string' ? params.exclude.trim() : ''
   const key = studioQueryKeys.inspirations({
     type: params.type,
+    rating,
     sort: params.sort,
     period: params.period,
+    include,
+    exclude,
   })
   return useInfiniteQuery<
     InspirationPage,
@@ -72,10 +81,13 @@ export function useInspirationsInfiniteQuery(
       if (forceRefreshRef) forceRefreshRef.current = false
       const result = await fetchInspirations({
         type: params.type,
+        rating,
         sort: params.sort,
         period: params.period,
         cursor: pageParam.cursor || undefined,
         limit: PAGE_LIMIT,
+        include: include || undefined,
+        exclude: exclude || undefined,
         refresh: force || undefined,
         signal,
       })
@@ -89,10 +101,13 @@ export function useInspirationsInfiniteQuery(
         try {
           const refreshed = await fetchInspirations({
             type: params.type,
+            rating,
             sort: params.sort,
             period: params.period,
             cursor: pageParam.cursor || undefined,
             limit: PAGE_LIMIT,
+            include: include || undefined,
+            exclude: exclude || undefined,
             refresh: true,
             signal,
           })
@@ -122,4 +137,34 @@ export function flattenInspirations(data: InfiniteData<InspirationPage> | undefi
     }
   }
   return out
+}
+
+export function useInspirationTagSuggestionsQuery({
+  q,
+  rating = 'sfw',
+  enabled = true,
+}: {
+  q: string
+  rating?: 'sfw' | 'nsfw'
+  enabled?: boolean
+}) {
+  const trimmed = q.trim().toLowerCase()
+  const normalizedRating = rating === 'nsfw' ? 'nsfw' : 'sfw'
+  return useQuery<string[], ApiError>({
+    queryKey: studioQueryKeys.inspirationTags({ q: trimmed, rating: normalizedRating }),
+    enabled: enabled && trimmed.length >= 1,
+    staleTime: 5 * 60 * 1000,
+    queryFn: async ({ signal }) => {
+      const result = await fetchInspirationTagSuggestions({
+        q: trimmed,
+        rating: normalizedRating,
+        limit: 10,
+        signal,
+      })
+      const data = unwrapApi(result) as { tags?: unknown } | null
+      return Array.isArray(data?.tags)
+        ? data.tags.filter((tag): tag is string => typeof tag === 'string' && tag.length > 0)
+        : []
+    },
+  })
 }

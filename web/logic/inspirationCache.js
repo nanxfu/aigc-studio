@@ -1,6 +1,8 @@
 import {
   INSPIRATION_CACHE,
+  INSPIRATION_RATINGS,
   inspirationCacheAge,
+  normalizeInspirationRating,
   normalizeInspirationType,
   validInspirationItems,
 } from '../../shared/inspiration-cache.js'
@@ -8,8 +10,23 @@ import {
 export const INSPIRATION_STORAGE_KEY = 'aigc-studio:inspiration-feed:v1'
 const SORTS = ['Most Reactions', 'Most Collected', 'Newest']
 const PERIODS = ['Day', 'Week', 'Month', 'AllTime']
-const keyOf = (mediaType, sort, period) => `${normalizeInspirationType(mediaType)}|${sort}|${period}`
+const keyOf = (mediaType, sort, period, rating = 'sfw', include = '', exclude = '') => (
+  `${normalizeInspirationType(mediaType)}|${normalizeInspirationRating(rating)}|${sort}|${period}|${include}|${exclude}`
+)
 const validFilter = (sort, period) => SORTS.includes(sort) && PERIODS.includes(period)
+function normalizeTerms(list) {
+  if (!Array.isArray(list)) return []
+  const seen = new Set()
+  const out = []
+  for (const raw of list) {
+    const term = String(raw || '').trim().toLowerCase()
+    if (!term || term.length > 48 || seen.has(term)) continue
+    seen.add(term)
+    out.push(term)
+    if (out.length >= 20) break
+  }
+  return out
+}
 
 function browserStorage() {
   try { return window.localStorage } catch { return null }
@@ -23,6 +40,7 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
     image: { sort: SORTS[0], period: 'Month' },
     video: { sort: SORTS[0], period: 'Month' },
   }
+  let termFilters = { include: [], exclude: [] }
   try {
     const text = storage?.getItem(INSPIRATION_STORAGE_KEY)
     const saved = text && text.length <= INSPIRATION_CACHE.maxStorageChars ? JSON.parse(text) : null
@@ -36,14 +54,24 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
           }
         }
       }
+      if (saved.termFilters && typeof saved.termFilters === 'object') {
+        termFilters = {
+          include: normalizeTerms(saved.termFilters.include),
+          exclude: normalizeTerms(saved.termFilters.exclude),
+        }
+      }
       for (const entry of saved.buckets.slice(-INSPIRATION_CACHE.maxBuckets)) {
         if (!entry || !validFilter(entry.sort, entry.period)
           || inspirationCacheAge(entry.at, now()) > INSPIRATION_CACHE.retainMs
+          || (entry.rating != null && !INSPIRATION_RATINGS.includes(entry.rating))
           || !validInspirationItems(entry.items) || entry.items.length > INSPIRATION_CACHE.maxItems
           || (entry.nextCursor !== null && typeof entry.nextCursor !== 'string')) continue
         const mediaType = normalizeInspirationType(entry.mediaType)
-        const normalized = { ...entry, mediaType }
-        const key = keyOf(mediaType, entry.sort, entry.period)
+        const rating = normalizeInspirationRating(entry.rating)
+        const include = typeof entry.include === 'string' ? entry.include : ''
+        const exclude = typeof entry.exclude === 'string' ? entry.exclude : ''
+        const normalized = { ...entry, mediaType, rating, include, exclude }
+        const key = keyOf(mediaType, entry.sort, entry.period, rating, include, exclude)
         buckets.set(key, normalized)
         persistedBuckets.set(key, normalized)
       }
@@ -59,6 +87,7 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
           version: 1,
           ...selections.image,
           selections,
+          termFilters,
           buckets: entries,
         })
         if (text.length <= INSPIRATION_CACHE.maxStorageChars) break
@@ -76,8 +105,16 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
       selections[type] = { sort, period }
       persist()
     },
-    read(sort, period, mediaType = 'image') {
-      const key = keyOf(mediaType, sort, period)
+    filters: () => ({ include: [...termFilters.include], exclude: [...termFilters.exclude] }),
+    setFilters(next = {}) {
+      termFilters = {
+        include: normalizeTerms(next.include),
+        exclude: normalizeTerms(next.exclude),
+      }
+      persist()
+    },
+    read(sort, period, mediaType = 'image', rating = 'sfw', include = '', exclude = '') {
+      const key = keyOf(mediaType, sort, period, rating, include, exclude)
       const entry = buckets.get(key)
       if (!entry) return null
       const age = inspirationCacheAge(entry.at, now())
@@ -96,12 +133,13 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
       }
       return { ...entry, stale: age > INSPIRATION_CACHE.freshMs }
     },
-    write(sort, period, items, nextCursor, at = now(), mediaType = 'image') {
+    write(sort, period, items, nextCursor, at = now(), mediaType = 'image', rating = 'sfw', include = '', exclude = '') {
       const type = normalizeInspirationType(mediaType)
+      const normalizedRating = normalizeInspirationRating(rating)
       if (!validFilter(sort, period) || !validInspirationItems(items)) return
-      const key = keyOf(type, sort, period)
+      const key = keyOf(type, sort, period, normalizedRating, include, exclude)
       buckets.delete(key)
-      const entry = { mediaType: type, sort, period, at, items, nextCursor: nextCursor || null }
+      const entry = { mediaType: type, rating: normalizedRating, include, exclude, sort, period, at, items, nextCursor: nextCursor || null }
       buckets.set(key, entry)
       // 深翻页仍保留内存完整列表，磁盘保留最近一次未超限的快照与对应游标。
       if (items.length <= INSPIRATION_CACHE.maxItems) persistedBuckets.set(key, entry)

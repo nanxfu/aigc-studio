@@ -369,29 +369,56 @@ export function fetchClipBudget({ text, family }: { text?: string; family?: stri
 
 export function fetchInspirations({
   type,
+  rating,
   sort,
   period,
   cursor,
   limit,
+  include,
+  exclude,
   refresh,
   signal,
 }: {
   type?: 'image' | 'video'
+  rating?: 'sfw' | 'nsfw'
   sort?: string
   period?: string
   cursor?: string
   limit?: number
+  include?: string
+  exclude?: string
   refresh?: boolean
   signal?: AbortSignal
 } = {}) {
   const params = new URLSearchParams()
   if (type === 'image' || type === 'video') params.set('type', type)
+  if (rating === 'nsfw') params.set('rating', 'nsfw')
   if (typeof sort === 'string' && sort) params.set('sort', sort)
   if (typeof period === 'string' && period) params.set('period', period)
   if (typeof cursor === 'string' && cursor) params.set('cursor', cursor)
   if (Number.isFinite(Number(limit)) && Number(limit) > 0) params.set('limit', String(Math.round(Number(limit))))
+  if (typeof include === 'string' && include.trim()) params.set('include', include.trim())
+  if (typeof exclude === 'string' && exclude.trim()) params.set('exclude', exclude.trim())
   if (refresh) params.set('refresh', '1')
   const query = params.toString()
   const path = query ? `${routePath('inspirations')}?${query}` : routePath('inspirations')
   return request(path, { method: 'GET', signal })
+}
+
+export function fetchInspirationTagSuggestions({
+  q,
+  rating,
+  limit = 10,
+  signal,
+}: {
+  q: string
+  rating?: 'sfw' | 'nsfw'
+  limit?: number
+  signal?: AbortSignal
+}) {
+  const params = new URLSearchParams()
+  params.set('suggest', q.trim())
+  if (rating === 'nsfw') params.set('rating', 'nsfw')
+  if (Number.isFinite(Number(limit)) && Number(limit) > 0) params.set('limit', String(Math.round(Number(limit))))
+  return request(`${routePath('inspirations')}?${params.toString()}`, { method: 'GET', signal })
 }

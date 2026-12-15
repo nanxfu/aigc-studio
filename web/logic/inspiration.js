@@ -11,19 +11,19 @@ const MODEL_MATCH_RULES = [
   { pattern: /\bz[-_\s]?image\b/i, ids: ['z-image-turbo'], families: ['z-image'] },
   { pattern: /\bmoss\b/i, ids: ['moss-image'], families: ['moss'] },
   { pattern: /\bsana\b/i, ids: ['sana-sprint-1.6b'], families: ['sana'] },
-  { pattern: /\b(anima|illustrious|pony|noobai|anime)\b/i, ids: ['anima-turbo-v1.1'], families: ['anima'] },
+  { pattern: /\b(anima|illustrious|pony|noobai|anime)\b/i, ids: ['anima-turbo-v1.1'], nsfwIds: ['wai-nsfw-illustrious', 'anima-turbo-v1.1'], families: ['anima'] },
   { pattern: /\bflux\b/i, ids: ['flux2-klein-9b', 'flux2-klein-4b'], families: ['flux'] },
   { pattern: /\bsdxl\b/i, ids: ['realvisxl-lightning', 'sdxl-lightning'], families: ['sdxl'], preferRealvis: true },
 ]
 
 const VIDEO_MODEL_MATCH_RULES = [
-  { pattern: /\b(minimax|hailuo)\b/i, ids: ['MiniMaxAI/MiniMax-H3'], families: ['minimax'] },
-  { pattern: /\bwan\b/i, ids: ['wan22-i2v-a14b', 'wan22-t2v', 'wan22-i2v', 'Wan-AI/Wan2.2-T2V-A14B'], families: ['wan'] },
+  { pattern: /\b(minimax|hailuo)\b/i, ids: ['MiniMaxAI/MiniMax-H3'], nsfwIds: ['minimax-h3-10eros-nsfw', 'MiniMaxAI/MiniMax-H3'], families: ['minimax'] },
+  { pattern: /\bwan\b/i, ids: ['wan22-i2v-a14b', 'wan22-t2v', 'wan22-i2v', 'Wan-AI/Wan2.2-T2V-A14B'], nsfwIds: ['wan22-rapid-aio-nsfw', 'wan22-i2v-a14b', 'wan22-t2v', 'wan22-i2v', 'Wan-AI/Wan2.2-T2V-A14B'], families: ['wan'] },
   { pattern: /\bseedance\b/i, ids: [], families: ['seedance'] },
   { pattern: /\bveo\b/i, ids: [], families: ['veo'] },
   { pattern: /\bkling\b/i, ids: [], families: ['kling'] },
   { pattern: /\b(sora|openai)\b/i, ids: [], families: ['sora', 'openai'] },
-  { pattern: /\bltx\b/i, ids: [], families: ['ltx'] },
+  { pattern: /\bltx\b/i, ids: [], nsfwIds: ['ltx-2.5-nsfw', 'ltx-2.5'], families: ['ltx'] },
   { pattern: /\bhunyuan\b/i, ids: [], families: ['hunyuan'] },
 ]
 
@@ -31,11 +31,12 @@ const VIDEO_MODEL_MATCH_RULES = [
  * 按第三方作品的 baseModel / modelName 匹配当前算力下可用的内置预设（图文隔离）。
  * 找不到匹配或模型在当前算力下不可用时返回 null（调用方保留当前模型）。
  */
-export function matchPresetForInspiration({ baseModel = '', modelName = '', mediaType = 'image' } = {}, presets = [], provider = '') {
+export function matchPresetForInspiration({ baseModel = '', modelName = '', mediaType = 'image', rating = 'sfw' } = {}, presets = [], provider = '') {
   const list = Array.isArray(presets) ? presets : []
   if (list.length === 0) return null
 
   const isVideo = mediaType === 'video'
+  const isNsfw = rating === 'nsfw'
   const candidates = list.filter((preset) => (
     preset
     && preset.id
@@ -52,7 +53,7 @@ export function matchPresetForInspiration({ baseModel = '', modelName = '', medi
   for (const rule of rules) {
     if (!rule.pattern.test(combined)) continue
 
-    let candidateIds = rule.ids
+    let candidateIds = isNsfw && Array.isArray(rule.nsfwIds) ? rule.nsfwIds : rule.ids
     if (!isVideo && rule.preferRealvis && !/\b(real|photo|realistic|portrait|film)\b/i.test(combined)) {
       candidateIds = ['sdxl-lightning', 'realvisxl-lightning']
     }
@@ -106,4 +107,31 @@ export function matchRatioIdForDimensions(width, height, allowedRatios = null) {
     }
   }
   return bestId
+}
+
+/**
+ * 从当前灵感流条目中启发式提炼高频标签，排除已选中的包含/屏蔽词。
+ */
+export function extractSuggestedTags(items = [], { include = [], exclude = [], limit = 14 } = {}) {
+  const list = Array.isArray(items) ? items : []
+  const taken = new Set(
+    [...(Array.isArray(include) ? include : []), ...(Array.isArray(exclude) ? exclude : [])]
+      .map((s) => String(s || '').trim().toLowerCase())
+      .filter(Boolean),
+  )
+  const counts = new Map()
+  for (const item of list) {
+    const tags = Array.isArray(item?.tags) ? item.tags : []
+    const perItem = new Set()
+    for (const raw of tags) {
+      const tag = String(raw || '').trim().toLowerCase()
+      if (!tag || tag.length < 2 || /^\d+$/.test(tag) || taken.has(tag) || perItem.has(tag)) continue
+      perItem.add(tag)
+      counts.set(tag, (counts.get(tag) || 0) + 1)
+    }
+  }
+  return [...counts.entries()]
+    .sort((a, b) => (b[1] - a[1]) || a[0].localeCompare(b[0]))
+    .slice(0, Math.max(1, limit))
+    .map(([tag, count]) => ({ tag, count }))
 }

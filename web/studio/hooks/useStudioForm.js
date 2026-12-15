@@ -1378,6 +1378,7 @@ export function useStudioForm({
           baseModel: item.baseModel,
           modelName: item.modelName,
           mediaType: isVideo ? 'video' : 'image',
+          rating: item.rating,
         },
         presets,
         provider,

@@ -37,6 +37,7 @@ export const studioQueryKeys = {
   runtimePlan: (params: Record<string, unknown>) => ['studio', 'runtime-plan', params] as const,
   // 灵感墙按「媒体类型 + 排序 + 周期」分桶；游标属于 pageParam，不进 key。
   inspirations: (params: Record<string, unknown>) => ['studio', 'inspirations', params] as const,
+  inspirationTags: (params: Record<string, unknown>) => ['studio', 'inspirationTags', params] as const,
   // 左栏姿势库与 ControlNet 权重：按 presetId 缓存，切模型才回源。
   poses: (sfw: boolean) => ['studio', 'poses', sfw ? 'sfw' : 'all'] as const,
   controlNet: (presetId: string) => ['studio', 'control-net', presetId] as const,

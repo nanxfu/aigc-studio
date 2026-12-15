@@ -12,9 +12,10 @@ import { createPortal } from 'react-dom'
 import {
   flattenInspirations,
   useInspirationsInfiniteQuery,
+  useInspirationTagSuggestionsQuery,
 } from '../../query/useInspirationQueries.ts'
 import { formatText } from '../../logic/format.js'
-import { matchPresetForInspiration, matchRatioIdForDimensions } from '../../logic/inspiration.js'
+import { extractSuggestedTags, matchPresetForInspiration, matchRatioIdForDimensions } from '../../logic/inspiration.js'
 import { inspirationCache } from '../../logic/inspirationCache.js'
 import { Icon } from '../icons.jsx'
 import { useFocusTrap } from '../hooks/useFocusTrap.js'
@@ -32,6 +33,11 @@ const PERIOD_OPTIONS = [
   { id: 'Week', labelKey: 'studio.inspire.period.week' },
   { id: 'Month', labelKey: 'studio.inspire.period.month' },
   { id: 'AllTime', labelKey: 'studio.inspire.period.all' },
+]
+
+const RATING_OPTIONS = [
+  { id: 'sfw', labelKey: 'studio.inspire.rating.sfw' },
+  { id: 'nsfw', labelKey: 'studio.inspire.rating.nsfw' },
 ]
 
 const SKELETON_RATIOS = [0.75, 1, 0.67, 1.33, 0.8, 0.72, 1.25, 0.75]
@@ -297,8 +303,9 @@ function InspirationPreviewModal({
       baseModel: item.baseModel,
       modelName: item.modelName,
       mediaType: isVideo ? 'video' : 'image',
+      rating: item.rating,
     }, presets, provider),
-    [item.baseModel, item.modelName, isVideo, presets, provider],
+    [item.baseModel, item.modelName, item.rating, isVideo, presets, provider],
   )
   const matchedRatio = React.useMemo(
     () => matchRatioIdForDimensions(
@@ -572,6 +579,160 @@ function InspirationPreviewModal({
   return portalHost ? createPortal(node, portalHost) : node
 }
 
+function FilterTermField({
+  label,
+  terms,
+  value,
+  onChange,
+  onAdd,
+  onRemove,
+  placeholder,
+  rating,
+  localTags,
+  isExclude = false,
+  t,
+}) {
+  const [focused, setFocused] = React.useState(false)
+  const [debouncedQuery, setDebouncedQuery] = React.useState('')
+  const [activeIndex, setActiveIndex] = React.useState(-1)
+
+  React.useEffect(() => {
+    const q = value.trim().toLowerCase()
+    if (!q) {
+      setDebouncedQuery('')
+      return undefined
+    }
+    const timer = setTimeout(() => setDebouncedQuery(q), 180)
+    return () => clearTimeout(timer)
+  }, [value])
+
+  const remoteQuery = useInspirationTagSuggestionsQuery({
+    q: debouncedQuery,
+    rating,
+    enabled: focused && debouncedQuery.length >= 1,
+  })
+
+  const candidates = React.useMemo(() => {
+    const q = value.trim().toLowerCase()
+    if (!q) return []
+    const taken = new Set(terms)
+    const out = []
+    const seen = new Set()
+    const pushIfMatch = (tag) => {
+      if (!tag || taken.has(tag) || seen.has(tag) || !tag.includes(q)) return
+      seen.add(tag)
+      out.push(tag)
+    }
+    for (const { tag } of localTags) pushIfMatch(tag)
+    for (const tag of remoteQuery.data || []) pushIfMatch(tag)
+    return out.sort((a, b) => {
+      const aPre = a.startsWith(q) ? 0 : 1
+      const bPre = b.startsWith(q) ? 0 : 1
+      return (aPre - bPre) || (a.length - b.length)
+    }).slice(0, 8)
+  }, [value, terms, localTags, remoteQuery.data])
+
+  React.useEffect(() => {
+    setActiveIndex(-1)
+  }, [candidates.length, value])
+
+  const showDropdown = focused && value.trim().length > 0 && (candidates.length > 0 || remoteQuery.isFetching)
+
+  return (
+    <div className="ofs-inspire-filter-group">
+      <span className="ofs-inspire-filter-label">{label}</span>
+      <div className="ofs-inspire-filter-field-wrap">
+        <div className="ofs-inspire-filter-field">
+          {terms.map((term) => (
+            <span key={term} className={`ofs-inspire-filter-chip${isExclude ? ' is-exclude' : ''}`}>
+              <span>{term}</span>
+              <button
+                type="button"
+                className="ofs-inspire-filter-chip-x"
+                aria-label={`${t('studio.inspire.filterRemove')} ${term}`}
+                onClick={() => onRemove(term)}
+              >
+                <Icon name="close" size={11} />
+              </button>
+            </span>
+          ))}
+          <input
+            type="text"
+            className="ofs-inspire-filter-input"
+            value={value}
+            placeholder={placeholder}
+            role="combobox"
+            aria-expanded={showDropdown}
+            aria-autocomplete="list"
+            onFocus={() => setFocused(true)}
+            onBlur={() => {
+              setFocused(false)
+              if (value.trim()) onAdd(value)
+            }}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown' && candidates.length > 0) {
+                e.preventDefault()
+                setActiveIndex((idx) => (idx + 1) % candidates.length)
+              } else if (e.key === 'ArrowUp' && candidates.length > 0) {
+                e.preventDefault()
+                setActiveIndex((idx) => (idx <= 0 ? candidates.length - 1 : idx - 1))
+              } else if (e.key === 'Escape') {
+                setFocused(false)
+                setActiveIndex(-1)
+              } else if (e.key === 'Enter' || e.key === ',') {
+                e.preventDefault()
+                if (activeIndex >= 0 && candidates[activeIndex]) {
+                  onAdd(candidates[activeIndex])
+                } else {
+                  onAdd(value)
+                }
+                setActiveIndex(-1)
+              } else if (e.key === 'Backspace' && !value && terms.length > 0) {
+                onRemove(terms[terms.length - 1])
+              }
+            }}
+          />
+          {value.trim() ? (
+            <button
+              type="button"
+              className="ofs-inspire-filter-add"
+              onMouseDown={(e) => {
+                e.preventDefault()
+                onAdd(value)
+              }}
+            >
+              {t('studio.inspire.filterAdd')}
+            </button>
+          ) : null}
+        </div>
+        {showDropdown ? (
+          <ul className="ofs-inspire-filter-dropdown" role="listbox">
+            {candidates.map((tag, idx) => (
+              <li
+                key={tag}
+                role="option"
+                aria-selected={idx === activeIndex}
+                className={`ofs-inspire-filter-option${idx === activeIndex ? ' is-active' : ''}`}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  onAdd(tag)
+                  setActiveIndex(-1)
+                }}
+              >
+                <span>{tag}</span>
+              </li>
+            ))}
+            {candidates.length === 0 && remoteQuery.isFetching ? (
+              <li className="ofs-inspire-filter-option is-hint">{t('studio.inspire.filterSearchingTags')}</li>
+            ) : null}
+          </ul>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
 export function InspirationWall({
   t,
   mediaType = 'image',
@@ -587,10 +748,25 @@ export function InspirationWall({
   const feedType = mediaType === 'video' ? 'video' : 'image'
   const [initial] = React.useState(() => {
     const selection = inspirationCache.selection(feedType)
-    return { ...selection, bucket: inspirationCache.read(selection.sort, selection.period, feedType) }
+    const savedFilters = inspirationCache.filters()
+    const includeStr = savedFilters.include.join(',')
+    const excludeStr = savedFilters.exclude.join(',')
+    return {
+      ...selection,
+      savedFilters,
+      bucket: inspirationCache.read(selection.sort, selection.period, feedType, 'sfw', includeStr, excludeStr),
+    }
   })
+  const [rating, setRating] = React.useState('sfw')
   const [sort, setSort] = React.useState(initial.sort)
   const [period, setPeriod] = React.useState(initial.period)
+  const [includeTerms, setIncludeTerms] = React.useState(initial.savedFilters.include)
+  const [excludeTerms, setExcludeTerms] = React.useState(initial.savedFilters.exclude)
+  const [includeInput, setIncludeInput] = React.useState('')
+  const [excludeInput, setExcludeInput] = React.useState('')
+  const [filtersOpen, setFiltersOpen] = React.useState(
+    () => initial.savedFilters.include.length > 0 || initial.savedFilters.exclude.length > 0,
+  )
   const [previewIndex, setPreviewIndex] = React.useState(-1)
   const [hoveredId, setHoveredId] = React.useState('')
   const [frameBusy, setFrameBusy] = React.useState(false)
@@ -600,8 +776,11 @@ export function InspirationWall({
   const noticeTimerRef = React.useRef(null)
   const prevFeedTypeRef = React.useRef(feedType)
   const forceRefreshRef = React.useRef(false)
-  // 冷启动首帧：宿主还没响应时先用本地缓存填充，和迁移前的「缓存先行」一致。
-  const initialItems = sort === initial.sort && period === initial.period && initial.bucket
+  const includeParam = React.useMemo(() => includeTerms.join(','), [includeTerms])
+  const excludeParam = React.useMemo(() => excludeTerms.join(','), [excludeTerms])
+  const activeFilterCount = includeTerms.length + excludeTerms.length
+  // 冷启动首帧：宿主还没响应时先用本地缓存填充，和迁移前的「缓存先行」一致（仅 SFW 默认流）。
+  const initialItems = rating === 'sfw' && sort === initial.sort && period === initial.period && initial.bucket
     ? initial.bucket.items
     : []
 
@@ -624,7 +803,7 @@ export function InspirationWall({
   }, [])
 
   const feed = useInspirationsInfiniteQuery(
-    { type: feedType, sort, period },
+    { type: feedType, rating, sort, period, include: includeParam, exclude: excludeParam },
     { forceRefreshRef },
   )
   const fetchedItems = React.useMemo(() => flattenInspirations(feed.data), [feed.data])
@@ -645,7 +824,7 @@ export function InspirationWall({
     [feed],
   )
 
-  // 媒体类型或筛选变化时在绘制前切换桶，避免短暂显示上一模式/筛选的卡片。
+  // 媒体类型、分级或筛选变化时在绘制前切换桶，避免短暂显示上一模式/筛选的卡片。
   React.useLayoutEffect(() => {
     if (prevFeedTypeRef.current !== feedType) {
       prevFeedTypeRef.current = feedType
@@ -657,9 +836,10 @@ export function InspirationWall({
     } else {
       inspirationCache.select(sort, period, feedType)
     }
+    setHoveredId('')
     setPreviewIndex(-1)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
-  }, [feedType, sort, period])
+  }, [feedType, rating, sort, period, includeParam, excludeParam])
 
   // 滚到底部自动翻页。
   React.useEffect(() => {
@@ -677,14 +857,55 @@ export function InspirationWall({
   }, [nextCursor, loading, loadingMore, error, feed])
 
   const columns = React.useMemo(() => distributeColumns(items, columnCount), [items, columnCount])
+  const suggestedTags = React.useMemo(
+    () => extractSuggestedTags(items, { include: includeTerms, exclude: excludeTerms, limit: 14 }),
+    [items, includeTerms, excludeTerms],
+  )
   const activePreviewItem = previewIndex >= 0 && previewIndex < items.length ? items[previewIndex] : null
 
   // 每取到新页就同步本地缓存：冷启动（宿主未起来）时用它做首帧，与迁移前一致。
   React.useEffect(() => {
     if (!feed.data || items.length === 0) return
     const at = feed.data.pages[0]?.cachedAt || Date.now()
-    inspirationCache.write(sort, period, items, nextCursor, at, feedType)
-  }, [feed.data, items, nextCursor, sort, period, feedType])
+    inspirationCache.write(sort, period, items, nextCursor, at, feedType, rating, includeParam, excludeParam)
+  }, [feed.data, items, nextCursor, sort, period, feedType, rating, includeParam, excludeParam])
+
+  function commitFilterTerms(nextInclude, nextExclude) {
+    setIncludeTerms(nextInclude)
+    setExcludeTerms(nextExclude)
+    inspirationCache.setFilters({ include: nextInclude, exclude: nextExclude })
+  }
+
+  function addFilterTerm(kind, rawValue) {
+    const parts = String(rawValue || '').split(/[,，\n]+/).map(s => s.trim().toLowerCase()).filter(Boolean)
+    if (parts.length === 0) return
+    const current = kind === 'include' ? includeTerms : excludeTerms
+    const merged = [...current]
+    for (const part of parts) {
+      if (part.length <= 48 && !merged.includes(part) && merged.length < 20) merged.push(part)
+    }
+    if (kind === 'include') {
+      commitFilterTerms(merged, excludeTerms)
+      setIncludeInput('')
+    } else {
+      commitFilterTerms(includeTerms, merged)
+      setExcludeInput('')
+    }
+  }
+
+  function removeFilterTerm(kind, term) {
+    if (kind === 'include') {
+      commitFilterTerms(includeTerms.filter(tItem => tItem !== term), excludeTerms)
+    } else {
+      commitFilterTerms(includeTerms, excludeTerms.filter(tItem => tItem !== term))
+    }
+  }
+
+  function clearAllFilterTerms() {
+    setIncludeInput('')
+    setExcludeInput('')
+    commitFilterTerms([], [])
+  }
 
   function showApplyNotice(outcome) {
     if (!outcome) return
@@ -777,6 +998,35 @@ export function InspirationWall({
             ))}
           </div>
 
+          <div className="ofs-inspire-seg is-rating" role="group" aria-label={t('studio.inspire.ratingLabel')}>
+            {RATING_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={rating === opt.id}
+                className={`ofs-inspire-seg-btn${opt.id === 'nsfw' ? ' is-nsfw' : ''}${rating === opt.id ? ' is-on' : ''}`}
+                onClick={() => setRating(opt.id)}
+              >
+                {t(opt.labelKey)}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className={`ofs-inspire-filter-btn${filtersOpen || activeFilterCount > 0 ? ' is-on' : ''}`}
+            aria-expanded={filtersOpen}
+            aria-label={t('studio.inspire.filterToggle')}
+            title={t('studio.inspire.filterToggle')}
+            onClick={() => setFiltersOpen((prev) => !prev)}
+          >
+            <Icon name="sliders" size={14} />
+            <span>{t('studio.inspire.filter')}</span>
+            {activeFilterCount > 0 ? (
+              <span className="ofs-inspire-filter-badge">{activeFilterCount}</span>
+            ) : null}
+          </button>
+
           <button
             type="button"
             className={`ofs-inspire-refresh${loading ? ' is-spinning' : ''}`}
@@ -788,6 +1038,76 @@ export function InspirationWall({
             <Icon name="refresh" size={14} />
           </button>
         </div>
+
+        {filtersOpen ? (
+          <div className="ofs-inspire-filter-bar" role="region" aria-label={t('studio.inspire.filterToggle')}>
+            <FilterTermField
+              label={t('studio.inspire.filterInclude')}
+              terms={includeTerms}
+              value={includeInput}
+              onChange={setIncludeInput}
+              onAdd={(val) => addFilterTerm('include', val)}
+              onRemove={(term) => removeFilterTerm('include', term)}
+              placeholder={t('studio.inspire.filterIncludePlaceholder')}
+              rating={rating}
+              localTags={suggestedTags}
+              t={t}
+            />
+
+            <FilterTermField
+              label={t('studio.inspire.filterExclude')}
+              terms={excludeTerms}
+              value={excludeInput}
+              onChange={setExcludeInput}
+              onAdd={(val) => addFilterTerm('exclude', val)}
+              onRemove={(term) => removeFilterTerm('exclude', term)}
+              placeholder={t('studio.inspire.filterExcludePlaceholder')}
+              rating={rating}
+              localTags={suggestedTags}
+              isExclude
+              t={t}
+            />
+
+            {activeFilterCount > 0 ? (
+              <button
+                type="button"
+                className="ofs-inspire-filter-clear"
+                onClick={clearAllFilterTerms}
+              >
+                {t('studio.inspire.filterClear')}
+              </button>
+            ) : null}
+
+            {suggestedTags.length > 0 ? (
+              <div className="ofs-inspire-filter-suggestions">
+                <span className="ofs-inspire-filter-label">{t('studio.inspire.filterSuggested')}</span>
+                <div className="ofs-inspire-suggest-list">
+                  {suggestedTags.map(({ tag }) => (
+                    <span key={tag} className="ofs-inspire-suggest-pill">
+                      <button
+                        type="button"
+                        className="ofs-inspire-suggest-inc"
+                        title={t('studio.inspire.filterSuggestedIncludeHint')}
+                        onClick={() => addFilterTerm('include', tag)}
+                      >
+                        + {tag}
+                      </button>
+                      <button
+                        type="button"
+                        className="ofs-inspire-suggest-exc"
+                        aria-label={`${t('studio.inspire.filterExclude')} ${tag}`}
+                        title={t('studio.inspire.filterSuggestedExcludeHint')}
+                        onClick={() => addFilterTerm('exclude', tag)}
+                      >
+                        −
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         {loading ? <span className="ofs-inspire-progress" aria-hidden="true" /> : null}
       </header>
 
@@ -839,6 +1159,17 @@ export function InspirationWall({
               <Icon name={feedType === 'video' ? 'film' : 'image'} size={24} />
               <p className="ofs-inspire-error-title">{t('studio.inspire.emptyTitle')}</p>
               <p className="ofs-inspire-error-msg">{t('studio.inspire.emptyHint')}</p>
+              {nextCursor ? (
+                <button
+                  type="button"
+                  className="ofs-inspire-retry-btn"
+                  disabled={loadingMore}
+                  onClick={() => { if (!feed.isFetchingNextPage) void feed.fetchNextPage() }}
+                >
+                  <Icon name="refresh" size={13} />
+                  <span>{t(loadingMore ? 'studio.inspire.loadingMore' : 'studio.inspire.scanNextPage')}</span>
+                </button>
+              ) : null}
             </div>
             {fallbackKeys.length > 0 && typeof onUseText === 'function' ? (
               <div className="ofs-inspire-local-wrap"><InspirationPicker t={t} keys={fallbackKeys} onUse={onUseText} /></div>

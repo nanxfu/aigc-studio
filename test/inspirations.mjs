@@ -10,8 +10,10 @@ import {
   createInspirationFeed,
   fetchInspirationFeed,
   normalizeCivitaiItem,
+  suggestInspirationTags,
 } from '../server/inspirations.js'
 import {
+  extractSuggestedTags,
   matchPresetForInspiration,
   matchRatioIdForDimensions,
 } from '../web/logic/inspiration.js'
@@ -396,4 +398,247 @@ test('client inspiration cache isolates image and video buckets and selections',
   const reloaded = createInspirationCache({ storage, now: () => 1_800_000_000_000 })
   assert.deepEqual(reloaded.selection('video'), { sort: 'Newest', period: 'Week' })
   assert.equal(reloaded.read('Newest', 'Week', 'video')?.items[0].id, 'v1')
+})
+
+test('nsfw feed queries civitai.red with browsingLevel=28 and isolates cache from sfw', async () => {
+  const feed = createInspirationFeed()
+  const urls = []
+  const fetchImpl = async (url) => {
+    urls.push(url)
+    const isNsfw = url.includes('civitai.red')
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          items: isNsfw
+            ? [
+                {
+                  id: 3001,
+                  type: 'image',
+                  nsfw: true,
+                  nsfwLevel: 'Mature',
+                  url: 'https://image.civitai.com/r/m/original=true/m.jpeg',
+                  width: 832,
+                  height: 1216,
+                  baseModel: 'Illustrious',
+                  meta: { prompt: 'dramatic studio portrait' },
+                },
+                {
+                  id: 3002,
+                  type: 'image',
+                  nsfw: false,
+                  nsfwLevel: 'None',
+                  url: 'https://image.civitai.com/r/s/original=true/s.jpeg',
+                  meta: { prompt: 'pure sfw item should be skipped' },
+                },
+              ]
+            : [
+                {
+                  id: 3000,
+                  type: 'image',
+                  nsfw: false,
+                  nsfwLevel: 'None',
+                  url: 'https://image.civitai.com/g/s/original=true/s.jpeg',
+                  meta: { prompt: 'sunlit botanical garden' },
+                },
+              ],
+          metadata: { nextCursor: isNsfw ? 'nsfw-next' : 'sfw-next' },
+        }
+      },
+    }
+  }
+
+  const sfw = await feed.fetch({ rating: 'sfw', fetchImpl })
+  const nsfw = await feed.fetch({ rating: 'nsfw', fetchImpl })
+  assert.equal(sfw.rating, 'sfw')
+  assert.equal(sfw.items[0].id, '3000')
+  assert.equal(sfw.items[0].postUrl, 'https://civitai.com/images/3000')
+  assert.equal(nsfw.rating, 'nsfw')
+  assert.equal(nsfw.items.length, 1)
+  assert.equal(nsfw.items[0].id, '3001')
+  assert.equal(nsfw.items[0].postUrl, 'https://civitai.red/images/3001')
+  assert.match(urls[0], /^https:\/\/civitai\.com\/api\/v1\/images\?/)
+  assert.match(urls[0], /nsfw=None/)
+  assert.match(urls[1], /^https:\/\/civitai\.red\/api\/v1\/images\?/)
+  assert.match(urls[1], /browsingLevel=28/)
+
+  const [route] = createInspirationRoutes({ fetchImpl })
+  let status
+  let body
+  await route.handler(
+    { url: '/api/inspirations?rating=nsfw' },
+    { writeHead(code) { status = code }, end(value) { body = JSON.parse(value.toString()) } },
+  )
+  assert.equal(status, 200)
+  assert.equal(body.rating, 'nsfw')
+  assert.equal(body.items[0].id, '3001')
+})
+
+test('client inspiration cache isolates sfw and nsfw buckets and preset matching prefers nsfw presets', () => {
+  const store = new Map()
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)) },
+  }
+  const cache = createInspirationCache({ storage, now: () => 1_800_000_000_000 })
+  cache.write('Most Reactions', 'Month', [{ id: 's1', rating: 'sfw', prompt: 'sfw', originalUrl: 'https://example.com/s.jpg' }], null, 1_800_000_000_000, 'image', 'sfw')
+  cache.write('Most Reactions', 'Month', [{ id: 'n1', rating: 'nsfw', prompt: 'nsfw', originalUrl: 'https://example.com/n.jpg' }], null, 1_800_000_000_000, 'image', 'nsfw')
+  assert.equal(cache.read('Most Reactions', 'Month', 'image', 'sfw')?.items[0].id, 's1')
+  assert.equal(cache.read('Most Reactions', 'Month', 'image', 'nsfw')?.items[0].id, 'n1')
+
+  const presets = [
+    { id: 'anima-turbo-v1.1', family: 'Anima', providers: ['colab', 'local-gpu'] },
+    { id: 'wai-nsfw-illustrious', family: 'Anima', providers: ['colab', 'local-gpu'] },
+    { id: 'wan22-i2v-a14b', family: 'Wan', mediaType: 'video', providers: ['vast'] },
+    { id: 'wan22-rapid-aio-nsfw', family: 'Wan', mediaType: 'video', providers: ['vast'] },
+  ]
+  assert.equal(matchPresetForInspiration({ baseModel: 'Illustrious', rating: 'nsfw' }, presets, 'local-gpu')?.id, 'wai-nsfw-illustrious')
+  assert.equal(matchPresetForInspiration({ baseModel: 'Illustrious', rating: 'sfw' }, presets, 'local-gpu')?.id, 'anima-turbo-v1.1')
+  assert.equal(matchPresetForInspiration({ baseModel: 'Wan 2.2', mediaType: 'video', rating: 'nsfw' }, presets, 'vast')?.id, 'wan22-rapid-aio-nsfw')
+})
+
+test('include and exclude tag/keyword filters work across sfw and nsfw with multi-page refill', async () => {
+  const feed = createInspirationFeed()
+  let pageCalls = 0
+  const fetchImpl = async (url) => {
+    if (url.includes('/api/v1/models')) {
+      return { ok: true, status: 200, async json() { return { items: [] } } }
+    }
+    pageCalls += 1
+    assert.match(url, /withTags=true/)
+    const isSecondPage = url.includes('cursor=p2')
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return isSecondPage
+          ? {
+              items: [
+                {
+                  id: 4003,
+                  type: 'image',
+                  nsfw: false,
+                  nsfwLevel: 'None',
+                  url: 'https://image.civitai.com/a/3/original=true/3.jpeg',
+                  tags: [{ name: 'landscape' }, { name: 'architecture' }],
+                  meta: { prompt: 'quiet alpine cabin' },
+                },
+              ],
+              metadata: { nextCursor: null },
+            }
+          : {
+              items: [
+                {
+                  id: 4001,
+                  type: 'image',
+                  nsfw: false,
+                  nsfwLevel: 'None',
+                  url: 'https://image.civitai.com/a/1/original=true/1.jpeg',
+                  tags: [{ name: 'portrait' }, { name: 'anime' }],
+                  meta: { prompt: 'character portrait' },
+                },
+                {
+                  id: 4002,
+                  type: 'image',
+                  nsfw: false,
+                  nsfwLevel: 'None',
+                  url: 'https://image.civitai.com/a/2/original=true/2.jpeg',
+                  tags: [{ name: 'landscape' }, { name: 'nature' }],
+                  meta: { prompt: 'misty forest river' },
+                },
+              ],
+              metadata: { nextCursor: 'p2' },
+            }
+      },
+    }
+  }
+
+  const res = await feed.fetch({
+    rating: 'sfw',
+    include: 'landscape',
+    exclude: 'anime, architecture',
+    limit: 8,
+    fetchImpl,
+  })
+  assert.equal(pageCalls, 2)
+  assert.equal(res.items.length, 1)
+  assert.equal(res.items[0].id, '4002')
+  assert.equal(res.nextCursor, null)
+
+  const [route] = createInspirationRoutes({ fetchImpl })
+  let status
+  let body
+  await route.handler(
+    { url: '/api/inspirations?include=portrait&exclude=nature' },
+    { writeHead(code) { status = code }, end(value) { body = JSON.parse(value.toString()) } },
+  )
+  assert.equal(status, 200)
+  assert.equal(body.items.length, 1)
+  assert.equal(body.items[0].id, '4001')
+})
+
+test('two-step include search resolves matching models and applies exclude filters + tag suggestions', async () => {
+  const feed = createInspirationFeed()
+  const fetchImpl = async (url) => {
+    if (url.includes('/api/v1/models')) {
+      assert.match(url, /query=watercolor/)
+      return { ok: true, status: 200, async json() { return { items: [{ id: 888, name: 'Watercolor XL', modelVersions: [{ id: 999 }] }] } } }
+    }
+    if (url.includes('/api/v1/tags')) {
+      return { ok: true, status: 200, async json() { return { items: [{ name: 'watercolor' }, { name: 'watercolor style' }, { name: 'water\\' }] } } }
+    }
+    assert.match(url, /modelVersionId=999/)
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          items: [
+            {
+              id: 5001,
+              type: 'image',
+              nsfw: false,
+              nsfwLevel: 'None',
+              url: 'https://image.civitai.com/a/5001/original=true/5001.jpeg',
+              tags: [{ name: 'painting' }],
+              meta: { prompt: 'soft botanical study' },
+            },
+            {
+              id: 5002,
+              type: 'image',
+              nsfw: false,
+              nsfwLevel: 'None',
+              url: 'https://image.civitai.com/a/5002/original=true/5002.jpeg',
+              tags: [{ name: '3d' }],
+              meta: { prompt: 'excluded 3d render' },
+            },
+          ],
+          metadata: { nextCursor: 'next-m1' },
+        }
+      },
+    }
+  }
+
+  const res = await feed.fetch({ include: 'watercolor', exclude: '3d', fetchImpl })
+  assert.equal(res.items.length, 1)
+  assert.equal(res.items[0].id, '5001')
+  assert.ok(res.nextCursor?.startsWith('m:'))
+
+  const tags = await suggestInspirationTags({ query: 'water', fetchImpl })
+  assert.deepEqual(tags, ['watercolor', 'watercolor style'])
+})
+
+test('extractSuggestedTags ranks high-frequency tags and excludes active filter terms', () => {
+  const sample = [
+    { id: '1', tags: ['portrait', 'cinematic', '3d', 'portrait'] },
+    { id: '2', tags: ['portrait', 'landscape', 'anime'] },
+    { id: '3', tags: ['cinematic', 'landscape', '1'] },
+  ]
+  const suggested = extractSuggestedTags(sample, { include: ['portrait'], exclude: ['anime'], limit: 3 })
+  assert.deepEqual(suggested, [
+    { tag: 'cinematic', count: 2 },
+    { tag: 'landscape', count: 2 },
+    { tag: '3d', count: 1 },
+  ])
 })
