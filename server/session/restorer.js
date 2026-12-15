@@ -5,15 +5,14 @@
 
 import { stat } from 'node:fs/promises'
 
-import { TIMEOUTS } from '../../shared/contract.js'
-import { isWorkerProvider } from '../providers/index.js'
-import { providerIdOf } from '../providers/provider.js'
+import { PROVIDER_IDS, TIMEOUTS } from '../../shared/contract.js'
+import { providerIdOf, sessionPolicyOf } from '../providers/provider.js'
 import { logText } from '../redact.js'
 import { fetchHealth, isTrustedEndpoint } from '../remote.js'
 import { fetchWorkerHealth, workerCompatibilityErrorOf } from '../providers/worker-connection.js'
 import { isKernelEnded, isKernelQueued } from './health.js'
 import { applyHealthDetails, applyHealthState } from './health-monitor.js'
-import { PENDING_CLEANUP_VERSION, readPendingCleanup, writePendingCleanup } from './pending-cleanup.js'
+import { readPendingCleanup, writePendingCleanup } from './pending-cleanup.js'
 import { readSessionRecord, sessionRecordPath } from './persistence.js'
 import { ACTIVE_STATES, emptySession, isoNow } from './state.js'
 
@@ -102,11 +101,15 @@ async function cleanupRecordedSession(mgr, record, endpoint, epoch, detail, prov
  * @returns {Promise<boolean | null>} null=无记录；true=补发成功；false=失败/已丢弃
  */
 export async function cleanupPendingSession(mgr) {
-  // 即使崩溃发生在上传/Kernel 初始化阶段，没有 session.json 也能找回 assignment。
-  const colab = mgr.providerFor({ provider: 'colab' })
-  if (mgr.ctx?.queueSessionNamespace !== 'local-gpu' && typeof colab.cleanupAssignments === 'function') {
+  // 即使崩溃发生在上传/初始化阶段，没有 session.json 也能由声明了 cleanupOrphans 的 provider 找回孤儿实例。
+  if (mgr.ctx?.queueSessionNamespace !== 'local-gpu') {
     const session = await readSessionRecord(mgr.ctx)
-    await colab.cleanupAssignments({ preserveEndpoint: session?.provider === 'colab' ? session.handle?.assignmentEndpoint : null })
+    for (const id of PROVIDER_IDS) {
+      const provider = mgr.providerFor({ provider: id })
+      if (typeof provider?.cleanupOrphans === 'function') {
+        await provider.cleanupOrphans({ session })
+      }
+    }
   }
   let record
   try {
@@ -144,33 +147,30 @@ export async function runRestore(mgr) {
     return null
   }
 
-  // 本机 GPU 的 sd-server 是 Host 自己拉起的短生命周期子进程：应用重启后旧端口必然失效，
-  // 不能按私有 Worker 的「保留记录等恢复」语义处理，否则用户会看到一条无法修复的不可达错误。
-  // 遗留进程由 runtime 的 local-gpu-runtime.json 在下次连接时回收。
-  if (record.provider === 'local-gpu') {
-    mgr.log.info(`restore_local_gpu_skip endpoint=${record.endpointUrl ?? 'none'}`)
+  // 记录属于另一个来源时，仅在真正接管或进入该来源错误态时切换，避免清理陈旧记录时污染当前来源。
+  const recordProvider = mgr.providerFor(record)
+  const restorePolicy = sessionPolicyOf(recordProvider).restorePolicy
+
+  // 进程托管型 / 商业 API（如 local-gpu / cloud-api）：应用重启后不接管旧记录，直接清理。
+  if (restorePolicy === 'skip') {
+    mgr.log.info(`restore_skip provider=${record.provider} endpoint=${record.endpointUrl ?? 'none'}`)
     await mgr.clearPersistedSession()
     return null
   }
 
-  // Vast 实例是按小时/秒计费的市场机器：应用重启后 Host 侧的 SSH 隧道与临时私钥都已失效，
-  // 无法作为长驻 Worker 接管；保留实例只会继续计费。启动时直接销毁并清记录，
-  // 下次「连接」按当前偏好与预算重新抢单。
-  if (record.provider === 'vast') {
-    const vast = mgr.providerFor(record)
-    const released = await Promise.resolve(vast.releaseRecord?.(record)).catch((error) => {
-      mgr.log.debug('Vast 记录释放失败', logText(error?.message ?? error, 200))
+  // 市场短时实例（如 vast）：应用重启后隧道与临时私钥均已失效，直接销毁远端实例并清记录。
+  if (restorePolicy === 'destroy') {
+    const released = await Promise.resolve(recordProvider.releaseRecord?.(record)).catch((error) => {
+      mgr.log.debug(`${record.provider} 记录释放失败`, logText(error?.message ?? error, 200))
       return false
     })
     mgr.log.info(
-      `restore_vast_destroy id=${record.handle?.workerId ?? record.instanceId ?? 'none'} released=${released}`,
+      `restore_destroy provider=${record.provider} id=${record.handle?.workerId ?? record.instanceId ?? 'none'} released=${released}`,
     )
     if (released) await mgr.clearPersistedSession()
     return null
   }
 
-  // 记录属于另一个来源时，仅在真正接管或进入该来源错误态时切换，避免清理陈旧记录时污染当前来源。
-  const recordProvider = mgr.providerFor(record)
   const adoptProvider = () => {
     if (mgr.provider.id !== recordProvider.id) {
       mgr.log.info(`restore_provider ${mgr.provider.id} -> ${recordProvider.id}`)
@@ -178,39 +178,34 @@ export async function runRestore(mgr) {
     }
   }
 
-  /** 清理失效的 Salad 容器记录：尽力删除远端容器组，失败则转交 pending-cleanup，并清掉 session.json。 */
-  const cleanupStaleSalad = async (reason) => {
-    const groupName = record.handle?.groupName ?? record.handle?.workerId ?? null
+  /** 清理失效的临时云端 Worker 容器记录：尽力释放远端资源，失败则转交 pending-cleanup，并清掉 session.json。 */
+  const cleanupEphemeralWorker = async (reason) => {
+    const resourceId = record.handle?.groupName ?? record.handle?.workerId ?? null
     const teardownResult = await Promise.resolve(recordProvider.teardown?.(null, record.handle ?? {}))
       .catch((error) => {
-        mgr.log.debug('恢复时清理 Salad 容器组失败', logText(error?.message ?? error, 200))
+        mgr.log.debug(`恢复时清理 ${record.provider} 容器失败`, logText(error?.message ?? error, 200))
         return { ok: false }
       })
     if (mgr.stoppedByUser || mgr.isStale(epoch)) return mgr.snapshot()
     const released = Boolean(teardownResult?.ok ?? teardownResult)
-    if (!released && groupName) {
-      await writePendingCleanup(mgr.ctx, {
-        version: PENDING_CLEANUP_VERSION,
-        provider: 'salad',
-        savedAt: isoNow(),
-        groupName,
-        attempts: 0,
-      }).catch(() => null)
+    if (!released) {
+      const pending = recordProvider.buildPendingCleanupRecord?.(record) ?? null
+      if (pending) {
+        await writePendingCleanup(mgr.ctx, pending).catch(() => null)
+      }
     }
     await mgr.clearPersistedSession()
     mgr.log.info(
-      `salad_restore_cleanup reason=${reason} group=${groupName ?? 'none'} released=${released}`,
+      `worker_ephemeral_restore_cleanup provider=${record.provider} reason=${reason} resource=${resourceId ?? 'none'} released=${released}`,
     )
     return null
   }
 
-  // Worker 型（长驻服务）：地址固定，先 /health 确认；不可达时保留记录并给出可读错误，
-  // 让用户在 Worker 恢复后点「连接」继续用同一份配置（共享 Worker 不能被误判成会话已死）。
-  // 但 Salad 属于宿主按秒拉起的云端容器，且历史 error 记录只为兜底清理，绝不能在每次重启时反复弹窗报错。
-  if (isWorkerProvider(record.provider)) {
-    const isSalad = record.provider === 'salad'
-    if (isSalad && record.state === 'error') {
-      return cleanupStaleSalad('stale_error')
+  // Worker 型（长驻私有 Worker 或宿主拉起的容器 Worker）：
+  if (restorePolicy === 'worker-ephemeral' || restorePolicy === 'worker-persistent') {
+    const ephemeralWorker = restorePolicy === 'worker-ephemeral'
+    if (ephemeralWorker && record.state === 'error') {
+      return cleanupEphemeralWorker('stale_error')
     }
     let health = null
     try {
@@ -224,8 +219,8 @@ export async function runRestore(mgr) {
       mgr.log.debug('恢复时私有 Worker 不可达', logText(error?.message ?? error, 200))
       if (mgr.stoppedByUser || mgr.isStale(epoch)) return mgr.snapshot()
       const code = error?.code === 'worker_unauthorized' ? 'worker_unauthorized' : 'worker_unreachable'
-      if (isSalad) {
-        return cleanupStaleSalad(code)
+      if (ephemeralWorker) {
+        return cleanupEphemeralWorker(code)
       }
       if (record.state === 'error') {
         mgr.log.info(`worker_stale_error_cleanup endpoint=${record.endpointUrl} code=${code}`)
@@ -242,8 +237,8 @@ export async function runRestore(mgr) {
     if (mgr.stoppedByUser || mgr.isStale(epoch)) return mgr.snapshot()
     const protocolProblem = workerCompatibilityErrorOf(health)
     if (protocolProblem) {
-      if (isSalad) {
-        return cleanupStaleSalad(protocolProblem.code)
+      if (ephemeralWorker) {
+        return cleanupEphemeralWorker(protocolProblem.code)
       }
       if (record.state === 'error') {
         mgr.log.info(`worker_stale_error_cleanup endpoint=${record.endpointUrl} code=${protocolProblem.code}`)
@@ -278,24 +273,24 @@ export async function runRestore(mgr) {
 
   adoptProvider()
 
-  // Colab 记录：按 assignment 重新接管（不重新申请实例），拿不到就释放并清记录。
-  if (record.provider === 'colab') {
+  // 接管型平台（如 Colab）：按既有句柄重新 attach，拿不到就释放并清记录。
+  if (restorePolicy === 'attach') {
     const provider = recordProvider
-    const handle = await Promise.resolve(provider.attach(record)).catch((error) => {
-      mgr.log.debug('Colab 记录接管失败', logText(error?.message ?? error, 200))
+    const handle = await Promise.resolve(provider.attach?.(record)).catch((error) => {
+      mgr.log.debug(`${record.provider} 记录接管失败`, logText(error?.message ?? error, 200))
       return null
     })
     if (mgr.stoppedByUser || mgr.isStale(epoch)) return mgr.snapshot()
     if (!handle) {
-      const released = await Promise.resolve(provider.releaseRecord(record)).catch(() => false)
+      const released = await Promise.resolve(provider.releaseRecord?.(record)).catch(() => false)
       if (released) await mgr.clearPersistedSession()
-      mgr.log.info(`colab_record_stale endpoint=${record.handle?.assignmentEndpoint ?? 'none'} released=${released}`)
+      mgr.log.info(`attach_record_stale provider=${record.provider} endpoint=${record.handle?.assignmentEndpoint ?? 'none'} released=${released}`)
       return null
     }
     applyRecord(mgr, record, null)
     mgr.handle = handle
     mgr.session.kernelId = handle.kernelId ?? record.kernelId
-    mgr.session.detail = '正在重新会合 Colab 会话'
+    mgr.session.detail = `正在重新会合 ${recordProvider.label ?? record.provider} 会话`
     mgr.watch()
     mgr.persistSession({ force: true })
     return mgr.snapshot()

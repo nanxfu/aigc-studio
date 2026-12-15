@@ -1262,7 +1262,9 @@ export const TIMEOUTS = {
 export const PROVIDERS = Object.freeze({
   kaggle: Object.freeze({
     kind: 'notebook',
+    laneKind: 'ephemeral-notebook',
     group: 'cloud-gpu',
+    label: 'Kaggle',
     enabled: true,
     reattach: true,
     pendingCleanup: true,
@@ -1271,10 +1273,17 @@ export const PROVIDERS = Object.freeze({
     logs: true,
     binary: true,
     events: true,
+    defaultModels: true,
+    workshopCloud: true,
+    cloudInventory: false,
+    autoSwitchRank: 5,
+    authPrecheck: 'configured',
   }),
   colab: Object.freeze({
     kind: 'notebook',
+    laneKind: 'ephemeral-notebook',
     group: 'cloud-gpu',
+    label: 'Colab',
     enabled: true,
     reattach: true,
     pendingCleanup: true,
@@ -1283,6 +1292,11 @@ export const PROVIDERS = Object.freeze({
     logs: true,
     binary: true,
     events: true,
+    defaultModels: true,
+    workshopCloud: true,
+    cloudInventory: false,
+    autoSwitchRank: 4,
+    authPrecheck: 'colab',
   }),
   // SaladCloud 按秒容器（M3.6）：由 Host 创建容器组，Worker 直接经 Container Gateway 暴露。
   // - 没有持久卷，模型由 hf-xet 在任务命中时现场拉到容器临时盘；
@@ -1291,7 +1305,9 @@ export const PROVIDERS = Object.freeze({
   // - 远端进程本身就是 Worker，因此 binary / events 能力与私有 Worker 相同。
   salad: Object.freeze({
     kind: 'worker',
+    laneKind: 'remote-worker',
     group: 'cloud-gpu',
+    label: 'SaladCloud',
     enabled: true,
     reattach: false,
     pendingCleanup: true,
@@ -1301,10 +1317,17 @@ export const PROVIDERS = Object.freeze({
     binary: true,
     events: true,
     owned: true,
+    defaultModels: true,
+    workshopCloud: true,
+    cloudInventory: true,
+    autoSwitchRank: 3,
+    authPrecheck: 'none',
   }),
   'private-worker': Object.freeze({
     kind: 'worker',
+    laneKind: 'remote-worker',
     group: 'private',
+    label: '私有 Worker',
     enabled: true,
     reattach: true,
     pendingCleanup: false,
@@ -1313,6 +1336,11 @@ export const PROVIDERS = Object.freeze({
     logs: true,
     binary: true,
     events: true,
+    defaultModels: true,
+    workshopCloud: true,
+    cloudInventory: false,
+    autoSwitchRank: 2,
+    authPrecheck: 'none',
   }),
   // Vast.ai 按秒/按小时租卡（M3.7）：Host 用市场 API 抢单创建实例、经 SSH 隧道会合
   // Worker，随时销毁停止计费。
@@ -1322,7 +1350,9 @@ export const PROVIDERS = Object.freeze({
   // - 远端进程就是 Worker，因此 binary / events 能力与私有 Worker 相同。
   vast: Object.freeze({
     kind: 'worker',
+    laneKind: 'remote-worker',
     group: 'cloud-gpu',
+    label: 'Vast.ai',
     enabled: true,
     reattach: false,
     pendingCleanup: true,
@@ -1332,10 +1362,17 @@ export const PROVIDERS = Object.freeze({
     binary: true,
     events: true,
     owned: true,
+    defaultModels: true,
+    workshopCloud: true,
+    cloudInventory: true,
+    autoSwitchRank: 1,
+    authPrecheck: 'none',
   }),
   'local-gpu': Object.freeze({
     kind: 'worker',
+    laneKind: 'local-sdcpp',
     group: 'private',
+    label: '本机 GPU',
     // M3.4：Vulkan / stable-diffusion.cpp 本机常驻桥已接通；配置缺失时在「连接」阶段
     // 明确报「未配置」，不在模型列表 / 任务队列里静默失败。
     enabled: true,
@@ -1349,6 +1386,11 @@ export const PROVIDERS = Object.freeze({
     events: true,
     // owned：Worker 进程由 Host 启动/停止（本机 GPU），共享私有 Worker 没有该位。
     owned: true,
+    defaultModels: false,
+    workshopCloud: false,
+    cloudInventory: false,
+    autoSwitchRank: 6,
+    authPrecheck: 'none',
   }),
   // 商业生图 API（M3.5 Phase A）：没有远端会话可管理，0 秒就绪、按张计费。
   //  - reattach / pendingCleanup / remoteShutdown / idleTimeout：一律 false；
@@ -1356,7 +1398,9 @@ export const PROVIDERS = Object.freeze({
   //  - logs：Host 侧没有远端日志环，readLogs 返回 null。
   'cloud-api': Object.freeze({
     kind: 'cloud-api',
+    laneKind: 'cloud-api',
     group: 'cloud-api',
+    label: '商业生图 API',
     enabled: true,
     reattach: false,
     pendingCleanup: false,
@@ -1365,6 +1409,11 @@ export const PROVIDERS = Object.freeze({
     logs: false,
     binary: false,
     events: false,
+    defaultModels: false,
+    workshopCloud: false,
+    cloudInventory: false,
+    autoSwitchRank: 99,
+    authPrecheck: 'none',
   }),
 })
 
@@ -1389,6 +1438,18 @@ export const PROVIDER_IDS = Object.freeze(Object.keys(PROVIDERS))
 /** 当前产品允许选择的算力来源（`SETTINGS.providers` 的取值）。 */
 export const ENABLED_PROVIDER_IDS = Object.freeze(
   PROVIDER_IDS.filter((id) => PROVIDERS[id].enabled),
+)
+
+/** 模型自动选源优先级顺序（单源由 PROVIDERS.autoSwitchRank 推导，排除纯商业 API）。 */
+export const AUTO_SWITCH_PROVIDER_ORDER = Object.freeze(
+  PROVIDER_IDS
+    .filter((id) => PROVIDERS[id].kind !== 'cloud-api')
+    .sort((a, b) => (PROVIDERS[a].autoSwitchRank ?? 99) - (PROVIDERS[b].autoSwitchRank ?? 99)),
+)
+
+/** 纳入云端控制面计费巡检的算力来源（由 PROVIDERS.cloudInventory 推导）。 */
+export const CLOUD_INVENTORY_PROVIDER_IDS = Object.freeze(
+  PROVIDER_IDS.filter((id) => PROVIDERS[id].cloudInventory === true),
 )
 
 /**

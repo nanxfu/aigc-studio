@@ -137,22 +137,12 @@ function finiteSeconds(value) {
 }
 
 /**
- * 算力来源的展示名（提示词目录与测试断言共用，不写死在各个调用点）。
- * 新增来源只需要在这里补一行；未登记的 id 回退原文，不会把目录清空。
+ * 算力来源的展示名（单源取自 shared/contract.js 的 PROVIDERS[id].label）。
+ * 未登记的 id 回退原文，不会把目录清空。
  */
-const PROVIDER_NAMES = {
-  kaggle: 'Kaggle',
-  colab: 'Colab',
-  salad: 'SaladCloud',
-  vast: 'Vast.ai',
-  'private-worker': '私有 Worker',
-  'local-gpu': '本机 GPU',
-  'cloud-api': '商业生图 API',
-}
-
-/** 单个算力来源的展示名；非法 / 缺失回落到契约默认来源的名字。 */
 export function providerDisplayName(provider) {
-  return PROVIDER_NAMES[providerIdOf(provider)] ?? providerIdOf(provider)
+  const id = providerIdOf(provider)
+  return PROVIDERS[id]?.label ?? id
 }
 
 /**
@@ -249,16 +239,11 @@ export function modelCatalogText(options = {}) {
 // Host（意图模型推荐）与 Client（模型卡置灰、生成预检）共用这一份判定；
 // `src/logic/preset.js` 只做薄 re-export，不再维护第二套实现。
 
-/** 本地 diffusers / Worker 型来源（缺省可用的集合，不含商业 API）。 */
-const LOCAL_PROVIDER_IDS = PROVIDER_IDS.filter((id) => PROVIDERS[id]?.kind !== 'cloud-api')
 /**
- * 缺省来源：本地模型默认可在 Kaggle / Colab / 私有 Worker 上运行。
- *
- * `local-gpu` 必须由模型显式声明：它加载的是本机 GGUF 文件，与 daemon 的
- * diffusers pipeline 不是同一套权重；把「未声明来源」的模型默认放给本机 GPU，
- * 会出现「界面写 SDXL Lightning、实际跑 RealVisXL」的静默错配。
+ * 缺省来源：由契约 `PROVIDERS[id].defaultModels` 单源决定（本地模型默认可在云端 GPU /
+ * 私有 Worker 运行；`local-gpu` 需加载本机 GGUF，`cloud-api` 需厂商映射，均须显式声明）。
  */
-const DEFAULT_PROVIDER_IDS = LOCAL_PROVIDER_IDS.filter((id) => id !== 'local-gpu')
+const DEFAULT_PROVIDER_IDS = PROVIDER_IDS.filter((id) => PROVIDERS[id]?.defaultModels === true)
 
 /** 归一算力来源 id：非法 / 缺失回退契约默认来源（SETTINGS.defaultProvider）。 */
 export function providerIdOf(provider) {

@@ -1012,6 +1012,15 @@ export function createSaladProvider({
     id: 'salad',
     kind: 'worker',
     label: 'SaladCloud',
+    sessionPolicy: Object.freeze({
+      warmingLossRecoverable: true,
+      recoveryMode: 'window',
+      restorePolicy: 'worker-ephemeral',
+      workerLabel: 'Salad',
+      heartbeatLostDetail: 'Salad Worker 心跳丢失，正在确认容器状态并重试',
+      heartbeatLostRetryDetail: 'Salad Worker 心跳丢失，正在重试',
+      unauthorizedMessage: 'Salad Worker 鉴权失败：容器已创建但 Token 不匹配，请停止后重新连接',
+    }),
     sessionLabels: {
       provisioning: '正在创建 Salad 容器',
       handshake: 'Salad 节点已就绪，正在等待 Worker 握手',
@@ -1535,15 +1544,19 @@ export function createSaladProvider({
     },
 
     /** 卸载时同步落盘的补清理记录（容器组名是删除所需的最小信息）。 */
-    buildPendingCleanupRecord() {
-      const groupName = currentGroupName || [...tracking.keys()].at(-1) || ''
+    buildPendingCleanupRecord(session = null) {
+      const groupName = stringOf(session?.handle?.groupName)
+        || stringOf(session?.handle?.workerId)
+        || currentGroupName
+        || [...tracking.keys()].at(-1)
+        || ''
       if (!groupName) return null
       return {
         version: 2,
         provider: 'salad',
         savedAt: new Date(now()).toISOString(),
         groupName,
-        endpointUrl: tracking.get(groupName)?.endpointUrl || null,
+        endpointUrl: tracking.get(groupName)?.endpointUrl || stringOf(session?.endpointUrl) || null,
         attempts: 0,
       }
     },

@@ -70,6 +70,8 @@ export const IMAGE_API_VENDORS = Object.freeze({
     responseFormat: false,
     // 硅基流动的轮询式异步不适用：同步返回 images[].url，URL 一小时过期，必须立即下载。
     syncResponse: true,
+    catalogProbe: 'openai-models',
+    videoProtocol: 'siliconflow-video',
     models: Object.freeze([
       Object.freeze({
         id: 'Qwen/Qwen-Image',
@@ -91,6 +93,7 @@ export const IMAGE_API_VENDORS = Object.freeze({
         ),
         steps: 20,
         cfg: 3.5,
+        guidanceField: 'cfg',
         supportsChinese: true,
         promptStyle: 'natural',
         supportsNegative: true,
@@ -115,6 +118,7 @@ export const IMAGE_API_VENDORS = Object.freeze({
           [1024, 1024, '1:1'],
           [960, 1280, '3:4'],
           [768, 1024, '3:4'],
+          [720, 1440, '1:2'],
           [720, 1280, '9:16'],
         ),
         steps: 20,
@@ -542,7 +546,7 @@ export const IMAGE_API_VENDORS = Object.freeze({
     docsUrl: 'https://platform.openai.com/docs/api-reference/images',
     sizeField: 'size',
     countField: 'n',
-    responseFormat: true,
+    responseFormat: false,
     syncResponse: true,
     models: Object.freeze([
       Object.freeze({
@@ -591,6 +595,7 @@ export const IMAGE_API_VENDORS = Object.freeze({
         maxCount: 1,
         steadySeconds: 15,
         estCostPerImage: 0.28,
+        responseFormat: 'b64_json',
         license: '商业 API',
       }),
     ]),
@@ -606,7 +611,7 @@ export const IMAGE_API_VENDORS = Object.freeze({
     docsUrl: '',
     sizeField: 'size',
     countField: 'n',
-    responseFormat: true,
+    responseFormat: false,
     syncResponse: true,
     dynamicModel: true,
     models: Object.freeze([]),

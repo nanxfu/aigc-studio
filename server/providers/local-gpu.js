@@ -538,6 +538,11 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
     id: 'local-gpu',
     kind: 'worker',
     label: '本机 GPU',
+    sessionPolicy: Object.freeze({
+      handlesShutdownInTeardown: true,
+      restorePolicy: 'skip',
+      workerLabel: '本机 GPU',
+    }),
     owned: true,
 
     async provision(run, { onProgress = () => {}, presetId = '', variantId = '', runtimePlanBinding = null } = {}) {

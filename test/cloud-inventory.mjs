@@ -196,4 +196,47 @@ await check('Salad 手动停止失败时 releaseFailure(phase=stop) 给出明确
   assert.equal(provider.releaseFailure({ ok: true }, { phase: 'stop' }), null)
 })
 
+await check('支持通过适配器注入扩展新的付费云端账本来源', async () => {
+  let alive = true
+  const destroyed = []
+  const inventory = createCloudInventory({
+    adapters: {
+      aigalaxy: {
+        id: 'aigalaxy',
+        defaultConsoleUrl: 'https://gpu.ai-galaxy.com',
+        unconfiguredError: '未配置智星云凭据',
+        stillExistsError: '智星云实例仍存活',
+        unverifiedError: '智星云控制面不可达',
+        readConfig: () => ({ configured: true, consoleUrl: 'https://gpu.ai-galaxy.com' }),
+        list: async () => (alive ? [{ id: 'ag-1', status: 'running' }] : []),
+        normalize: (items) => items.map((item) => ({
+          id: `aigalaxy:${item.id}`,
+          provider: 'aigalaxy',
+          resourceId: item.id,
+          displayName: item.id,
+          status: item.status,
+          billing: true,
+          gpuName: 'RTX 4090PLUS',
+          pricePerHour: 2.53,
+          createdAt: null,
+          endpointUrl: null,
+          consoleUrl: 'https://gpu.ai-galaxy.com',
+        })),
+        parseResourceId: (rawId) => ({ ok: true, resourceId: rawId }),
+        destroy: async (_cfg, resourceId) => {
+          destroyed.push(resourceId)
+          alive = false
+        },
+        isStillActive: (item, resourceId) => item.resourceId === resourceId,
+      },
+    },
+  })
+  const synced = await inventory.sync({ force: true, providers: ['aigalaxy'] })
+  assert.equal(synced.providers.aigalaxy.activeCount, 1)
+  const res = await inventory.destroyAll({ provider: 'aigalaxy' })
+  assert.equal(res.ok, true)
+  assert.deepEqual(destroyed, ['ag-1'])
+  inventory.dispose()
+})
+
 process.stdout.write(`cloud-inventory: ${passed} passed\n`)

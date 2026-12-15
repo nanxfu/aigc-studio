@@ -9,15 +9,15 @@
  * 本文件不读硬件、不碰文件系统；调用方把 `hardwareProbe` 的只读快照传进来即可。
  */
 
+import { PROVIDER_IDS, PROVIDERS } from './contract.js'
+
 const MIB = 1024
 const GIB = 1024 * MIB * MIB
 
-export const WORKSHOP_CLOUD_PROVIDER_IDS = Object.freeze([
-  'kaggle',
-  'colab',
-  'salad',
-  'private-worker',
-])
+/** 云端工坊可用算力来源（单源取自 shared/contract.js 的 PROVIDERS[id].workshopCloud）。 */
+export const WORKSHOP_CLOUD_PROVIDER_IDS = Object.freeze(
+  PROVIDER_IDS.filter((id) => PROVIDERS[id]?.workshopCloud === true),
+)
 
 const profile = (value) => Object.freeze(value)
 
@@ -467,5 +467,6 @@ export function resolveWorkshopCloudProvider({
 
 /** 是否属于会排队/冷启动的云端来源（本机 Vulkan 不算）。 */
 export function isWorkshopCloudProvider(provider) {
-  return ['kaggle', 'colab', 'salad', 'private-worker', 'cloud-api'].includes(provider)
+  const meta = PROVIDERS[provider]
+  return Boolean(meta && (meta.workshopCloud === true || meta.kind === 'cloud-api'))
 }

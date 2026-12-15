@@ -92,6 +92,9 @@ export function createCloudApiProvider({ ctx = null, log = null, manager = null,
     id: 'cloud-api',
     kind: 'cloud-api',
     label: '商业生图 API',
+    sessionPolicy: Object.freeze({
+      restorePolicy: 'skip',
+    }),
 
     /**
      * 校验配置并返回句柄 + Key。

@@ -33,6 +33,7 @@ import {
   isPendingCleanupExpired,
   pendingCleanupPath,
   readPendingCleanup,
+  registerPendingCleanupNormalizer,
   writePendingCleanup,
 } from '../server/session/pending-cleanup.js'
 import {
@@ -285,6 +286,35 @@ async function scenarioPureFunctions() {
         true,
     )
     check('非法 savedAt 视为过期', isPendingCleanupExpired({ savedAt: 'not-a-date' }, now) === true)
+  })
+
+  await check('registerPendingCleanupNormalizer 支持动态登记新来源记录格式', async () => {
+    registerPendingCleanupNormalizer('aigalaxy', (value, { savedAt, attempts }) => {
+      if (typeof value.instanceName !== 'string' || !value.instanceName) return null
+      return {
+        version: PENDING_CLEANUP_VERSION,
+        provider: 'aigalaxy',
+        savedAt,
+        instanceName: value.instanceName,
+        attempts,
+      }
+    })
+    await withWorkspace(async (workspace) => {
+      const ctx = makeCtx(workspace)
+      const saved = await writePendingCleanup(ctx, {
+        version: PENDING_CLEANUP_VERSION,
+        provider: 'aigalaxy',
+        savedAt: new Date().toISOString(),
+        instanceName: 'ag-inst-001',
+        attempts: 0,
+      })
+      const loaded = await readPendingCleanup(ctx)
+      check(
+        '新来源 pending-cleanup 可按注册表正常读写',
+        saved?.instanceName === 'ag-inst-001' && loaded?.provider === 'aigalaxy' && loaded?.instanceName === 'ag-inst-001',
+      )
+      await clearPendingCleanup(ctx)
+    })
   })
 }
 

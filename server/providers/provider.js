@@ -134,6 +134,69 @@ export class ProviderError extends Error {
  * v1 记录（M1/M2）没有 `provider` 字段或只有 colab，一律按已知来源归一；
  * v2 记录的 `provider` 已在读取时校验过（未知来源整条记录判无效），这里不会猜成 Kaggle。
  */
+/** 会话状态机与健康监视器读取的默认策略（由各 Provider 声明覆盖，公共层不再硬编码平台 ID）。 */
+export const DEFAULT_SESSION_POLICY = Object.freeze({
+  handlesShutdownInTeardown: false,
+  startsBootImmediately: false,
+  ownsProvisionTimeout: false,
+  provisionTimeoutCode: 'queue_timeout',
+  enforceRemoteStartTimeout: false,
+  warmingLossRecoverable: false,
+  maxHealthMissesBeforeReconnect: 5,
+  recoveryMode: 'attempts',
+  restorePolicy: 'rendezvous',
+  workerLabel: '私有',
+  heartbeatLostDetail: '远端心跳丢失，正在确认会话状态',
+  heartbeatLostRetryDetail: '私有 Worker 心跳丢失，正在重试',
+  unauthorizedMessage: '私有 Worker 鉴权失败：请在设置里重新填写 Token 后点「连接」重试',
+})
+
+/**
+ * 归一化 Provider 的会话策略位：
+ *  - 真实 Provider 通过 `provider.sessionPolicy` 自声明；
+ *  - 离线单测注入轻量替身（未声明 `sessionPolicy`）时，按契约 `kind` 与历史默认兜底。
+ */
+export function sessionPolicyOf(provider) {
+  const id = typeof provider?.id === 'string' ? provider.id : ''
+  const kind = PROVIDERS[id]?.kind ?? provider?.kind ?? 'notebook'
+  const legacyDefaults = kind === 'notebook'
+    ? {
+        enforceRemoteStartTimeout: true,
+        restorePolicy: id === 'colab' ? 'attach' : 'rendezvous',
+        ...(id === 'kaggle' ? { handlesShutdownInTeardown: true, ownsProvisionTimeout: true } : {}),
+        ...(id === 'colab' ? { startsBootImmediately: true, provisionTimeoutCode: 'remote_start_timeout' } : {}),
+      }
+    : kind === 'cloud-api'
+      ? { restorePolicy: 'skip' }
+      : {
+          restorePolicy: id === 'local-gpu'
+            ? 'skip'
+            : id === 'vast'
+              ? 'destroy'
+              : id === 'salad'
+                ? 'worker-ephemeral'
+                : 'worker-persistent',
+          ...(id === 'salad'
+            ? {
+                warmingLossRecoverable: true,
+                recoveryMode: 'window',
+                workerLabel: 'Salad',
+                heartbeatLostDetail: 'Salad Worker 心跳丢失，正在确认容器状态并重试',
+                heartbeatLostRetryDetail: 'Salad Worker 心跳丢失，正在重试',
+                unauthorizedMessage: 'Salad Worker 鉴权失败：容器已创建但 Token 不匹配，请停止后重新连接',
+              }
+            : {}),
+          ...(id === 'vast' ? { maxHealthMissesBeforeReconnect: 10, recoveryMode: 'window', workerLabel: 'Vast' } : {}),
+          ...(id === 'local-gpu' ? { handlesShutdownInTeardown: true, workerLabel: '本机 GPU' } : {}),
+        }
+  const declared = provider?.sessionPolicy && typeof provider.sessionPolicy === 'object' ? provider.sessionPolicy : null
+  return {
+    ...DEFAULT_SESSION_POLICY,
+    ...legacyDefaults,
+    ...(declared ?? {}),
+  }
+}
+
 export function providerIdOf(record) {
   const id = record?.provider
   return typeof id === 'string' && Object.hasOwn(PROVIDERS, id) ? id : 'kaggle'

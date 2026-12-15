@@ -1,3 +1,5 @@
+import { PROVIDERS } from '../../shared/contract.js'
+
 /**
  * 统一算力执行通道抽象（Wave 2.2 — ComputeLane）。
  *
@@ -94,22 +96,11 @@ export interface ComputeLane {
   fetchLogs(since?: number): Promise<{ lines: string[]; nextSeq: number }>
 }
 
-/** 将现有 provider id 映射至标准 4 类 ComputeLaneKind。 */
+/** 将现有 provider id 映射至标准 4 类 ComputeLaneKind（单源取自 shared/contract.js 的 PROVIDERS）。 */
 export function resolveLaneKind(providerId: string): ComputeLaneKind {
-  switch (String(providerId || '').toLowerCase()) {
-    case 'local-gpu':
-      return 'local-sdcpp'
-    case 'kaggle':
-    case 'colab':
-      return 'ephemeral-notebook'
-    case 'cloud-api':
-      return 'cloud-api'
-    case 'salad':
-    case 'vast':
-    case 'private-worker':
-    default:
-      return 'remote-worker'
-  }
+  const key = String(providerId || '').toLowerCase()
+  const meta = (PROVIDERS as Record<string, { laneKind?: ComputeLaneKind }>)[key]
+  return meta?.laneKind ?? 'remote-worker'
 }
 
 export class ComputeLaneRegistry {

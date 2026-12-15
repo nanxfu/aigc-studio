@@ -1,4 +1,5 @@
 /** 自动选源规则只定义一次；显式选择本机后保留本机查看/准备上下文。 */
+import { AUTO_SWITCH_PROVIDER_ORDER } from '../../shared/contract.js'
 import { runConditionsOf } from './runConditions.js'
 import { presetAvailableForProvider, presetProvidersOf } from './preset.js'
 
@@ -28,5 +29,5 @@ export function autoSwitchProviderOf(preset, { provider, configuredProviders = [
   if (local.downloaded && configured.has('local-gpu') && !candidates.includes('local-gpu')) candidates.push('local-gpu')
   if (session && !['absent', 'error'].includes(session.state) && candidates.includes(session.provider)) return session.provider
   if (local.downloaded && candidates.includes('local-gpu')) return 'local-gpu'
-  return ['vast', 'private-worker', 'salad', 'colab', 'kaggle', 'local-gpu'].find(id => candidates.includes(id)) || candidates[0] || ''
+  return AUTO_SWITCH_PROVIDER_ORDER.find(id => candidates.includes(id)) || candidates[0] || ''
 }

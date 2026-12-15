@@ -2,7 +2,12 @@
 import assert from 'node:assert/strict'
 import { JobQueue } from '../server/jobs/queue.js'
 import { SessionManager } from '../server/session.js'
+import { createProvider } from '../server/providers/index.js'
 import { createLocalGpuProvider } from '../server/providers/local-gpu.js'
+import { sessionPolicyOf } from '../server/providers/provider.js'
+import { PROVIDER_IDS, PROVIDERS } from '../shared/contract.js'
+import { providerDisplayName } from '../shared/models-guide.js'
+import { WORKSHOP_CLOUD_PROVIDER_IDS } from '../shared/workshop-compute.js'
 import { createCheckRunner } from './helpers/check.mjs'
 
 const { check, summary } = createCheckRunner()
@@ -128,6 +133,21 @@ await check('任务运行中不能手动重排拆掉它正在使用的会话', a
 await check('本机未下载模型使用独立 local_model_missing 错误码', async () => {
   const provider = createLocalGpuProvider({ options: { getLocalGpuConfig: () => ({ ok: true, config: { models: {} } }) } })
   await assert.rejects(provider.provision({ isCurrent: () => true }, { presetId: 'flux2-klein-4b', variantId: 'local-q8' }), error => error.code === 'local_model_missing')
+})
+
+await check('单源能力表驱动展示名、工坊云端集合与全量 Provider sessionPolicy', () => {
+  for (const id of PROVIDER_IDS) {
+    assert.equal(providerDisplayName(id), PROVIDERS[id].label)
+    const provider = createProvider(id)
+    const policy = sessionPolicyOf(provider)
+    assert.equal(typeof policy.restorePolicy, 'string')
+    assert.equal(typeof policy.recoveryMode, 'string')
+  }
+  assert.equal(WORKSHOP_CLOUD_PROVIDER_IDS.includes('vast'), true, '工坊云端列表由 PROVIDERS.workshopCloud 单源生成，包含 vast')
+  assert.equal(sessionPolicyOf(createProvider('salad')).warmingLossRecoverable, true)
+  assert.equal(sessionPolicyOf(createProvider('vast')).maxHealthMissesBeforeReconnect, 10)
+  assert.equal(sessionPolicyOf(createProvider('colab')).startsBootImmediately, true)
+  assert.equal(sessionPolicyOf(createProvider('kaggle')).ownsProvisionTimeout, true)
 })
 
 summary()

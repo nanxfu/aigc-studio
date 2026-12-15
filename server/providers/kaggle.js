@@ -41,6 +41,12 @@ export class KaggleProvider {
     this.deps = deps
     this.log = log
     this.manager = manager
+    this.sessionPolicy = Object.freeze({
+      handlesShutdownInTeardown: true,
+      ownsProvisionTimeout: true,
+      enforceRemoteStartTimeout: true,
+      restorePolicy: 'rendezvous',
+    })
     // 单次 /job 轮询的超时：Kaggle 隧道下行快，沿用契约默认值。
     this.jobRequestTimeoutMs = TIMEOUTS.remoteJobRequestMs
   }

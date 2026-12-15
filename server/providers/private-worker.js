@@ -76,6 +76,11 @@ export function createPrivateWorkerProvider({
     id,
     kind: 'worker',
     label: '私有 Worker',
+    sessionPolicy: Object.freeze({
+      restorePolicy: 'worker-persistent',
+      workerLabel: '私有',
+      heartbeatLostRetryDetail: '私有 Worker 心跳丢失，正在重试',
+    }),
 
     /**
      * 连接并校验协议；返回 `{ handle, token }`（token 不进 handle / 快照）。

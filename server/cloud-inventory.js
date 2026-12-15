@@ -2,16 +2,18 @@
  * 云端付费算力控制面账本（Cloud Inventory / Control Plane Reconciliation）。
  *
  * 设计目标：
- *  - 以云厂商控制面 API（SaladCloud / Vast.ai）为唯一事实源，而不是依赖本地
- *    `session.state` 或 `pending-cleanup.json` 的假设态；
+ *  - 以云厂商控制面 API 为唯一事实源，而不是依赖本地 `session.state` 或
+ *    `pending-cleanup.json` 的假设态；
+ *  - 受管来源由 `shared/contract.js` 的 `CLOUD_INVENTORY_PROVIDER_IDS` 单源驱动，
+ *    具体平台只提供适配器（readConfig / list / normalize / destroy），巡检、指纹对比、
+ *    销毁二次复核与退出门禁共用同一套骨架；
  *  - 即使生图遇到 503、心跳超时、会话进入 error、软件崩溃或重启，只要云端仍存在
- *    `aigc-studio-*` 受管付费实例，控制面就能主动发现、接管展示并支持一键销毁；
- *  - 为 Electron 窗口关闭保护、托盘状态与退出硬门禁提供真实的云端计费信号。
+ *    受管付费实例，控制面就能主动发现、接管展示并支持一键销毁。
  *
  * @module server/cloud-inventory
  */
 
-import { SALAD } from '../shared/contract.js'
+import { CLOUD_INVENTORY_PROVIDER_IDS, SALAD } from '../shared/contract.js'
 import { SALAD_GROUP_PREFIX, createSaladApi, saladIdOf } from './providers/salad.js'
 import { createVastApi } from './providers/vast-api.js'
 import { VAST_INSTANCE_LABEL } from './providers/vast.js'
@@ -119,6 +121,105 @@ function emptyProviderState(consoleUrl) {
   }
 }
 
+function createBuiltinInventoryAdapters({ appConfig, saladClient, vastClient }) {
+  return {
+    salad: {
+      id: 'salad',
+      defaultConsoleUrl: 'https://portal.salad.com/',
+      unconfiguredError: '未配置 SaladCloud API Key 或组织',
+      stillExistsError: '删除请求已发出，但控制面仍显示该容器组运行中',
+      unverifiedError: '无法向控制面确认删除结果',
+      readConfig() {
+        const stored = appConfig?.getSaladConfig?.() ?? null
+        const apiKey = stringOf(stored?.apiKey)
+        const org = saladIdOf(stored?.org)
+        const project = saladIdOf(stored?.project, 'project') || SALAD.defaultProject
+        return {
+          configured: Boolean(apiKey && org),
+          apiKey,
+          org,
+          project,
+          consoleUrl: saladConsoleUrl(org, project),
+        }
+      },
+      async list(cfg, signal) {
+        return saladClient.listContainers({
+          org: cfg.org,
+          project: cfg.project,
+          apiKey: cfg.apiKey,
+          signal,
+        })
+      },
+      normalize(payload, cfg) {
+        return normalizeSaladContainers(payload, { org: cfg.org, project: cfg.project })
+      },
+      parseResourceId(rawId) {
+        const id = stringOf(rawId)
+        if (!id || !id.startsWith(SALAD_GROUP_PREFIX)) {
+          return { ok: false, resourceId: id, error: '非法或非受管的 Salad 容器组名' }
+        }
+        return { ok: true, resourceId: id }
+      },
+      async destroy(cfg, resourceId, signal) {
+        await saladClient.deleteContainer({
+          org: cfg.org,
+          project: cfg.project,
+          name: resourceId,
+          apiKey: cfg.apiKey,
+          signal,
+          allow404: true,
+        })
+      },
+      isStillActive(item, resourceId) {
+        return item.resourceId === resourceId && item.billing !== false
+      },
+    },
+    vast: {
+      id: 'vast',
+      defaultConsoleUrl: vastConsoleUrl(),
+      unconfiguredError: '未配置 Vast.ai API Key',
+      stillExistsError: '销毁请求已发出，但控制面仍显示该实例存在',
+      unverifiedError: '无法向控制面确认销毁结果',
+      readConfig() {
+        const stored = appConfig?.getVastConfig?.() ?? null
+        const apiKey = stringOf(stored?.apiKey)
+        return {
+          configured: Boolean(apiKey),
+          apiKey,
+          consoleUrl: vastConsoleUrl(),
+        }
+      },
+      async list(cfg, signal) {
+        return vastClient.listInstances({
+          apiKey: cfg.apiKey,
+          signal,
+        })
+      },
+      normalize(payload) {
+        return normalizeVastInstances(payload)
+      },
+      parseResourceId(rawId) {
+        const id = stringOf(rawId)
+        const numericId = Number(id)
+        if (!Number.isFinite(numericId) || numericId <= 0) {
+          return { ok: false, resourceId: id, error: '非法的 Vast.ai 实例 ID' }
+        }
+        return { ok: true, resourceId: String(Math.trunc(numericId)), numericId: Math.trunc(numericId) }
+      },
+      async destroy(cfg, resourceId, signal) {
+        await vastClient.destroyInstance({
+          id: Number(resourceId),
+          apiKey: cfg.apiKey,
+          signal,
+        })
+      },
+      isStillActive(item, resourceId) {
+        return item.resourceId === resourceId
+      },
+    },
+  }
+}
+
 /**
  * 创建云端付费算力控制面账本。
  *
@@ -129,6 +230,7 @@ function emptyProviderState(consoleUrl) {
  * @param {object} [options.eventBus] SSE 事件总线（变化时广播 state.changed）
  * @param {object} [options.saladApi] 注入的 Salad API 客户端（测试替身用）
  * @param {object} [options.vastApi] 注入的 Vast API 客户端（测试替身用）
+ * @param {Record<string, object>} [options.adapters] 额外或覆写的云厂商控制面适配器
  * @param {function} [options.onResourceDestroyed] 销毁成功后的回调（用于同步清理会话句柄）
  * @param {number} [options.syncIntervalMs] 常规同步间隔（默认 45s）
  * @param {number} [options.activeSyncIntervalMs] 有活跃计费实例时的加密同步间隔（默认 15s）
@@ -141,6 +243,7 @@ export function createCloudInventory({
   eventBus = null,
   saladApi = null,
   vastApi = null,
+  adapters: customAdapters = null,
   onResourceDestroyed = null,
   syncIntervalMs = DEFAULT_SYNC_INTERVAL_MS,
   activeSyncIntervalMs = DEFAULT_ACTIVE_SYNC_INTERVAL_MS,
@@ -148,6 +251,16 @@ export function createCloudInventory({
 } = {}) {
   const saladClient = saladApi ?? createSaladApi({ ctx, log })
   const vastClient = vastApi ?? createVastApi({ ctx, log })
+  const adapters = {
+    ...createBuiltinInventoryAdapters({ appConfig, saladClient, vastClient }),
+    ...(customAdapters ?? {}),
+  }
+  const providerIds = [
+    ...new Set([
+      ...CLOUD_INVENTORY_PROVIDER_IDS.filter((id) => Boolean(adapters[id])),
+      ...Object.keys(adapters),
+    ]),
+  ]
 
   let disposed = false
   let syncing = false
@@ -156,54 +269,26 @@ export function createCloudInventory({
   let checkedAt = null
   let lastFingerprint = ''
 
-  const itemsByProvider = {
-    salad: [],
-    vast: [],
-  }
-  const providerStates = {
-    salad: emptyProviderState('https://portal.salad.com/'),
-    vast: emptyProviderState(vastConsoleUrl()),
-  }
-
-  function readSaladConfig() {
-    const stored = appConfig?.getSaladConfig?.() ?? null
-    const apiKey = stringOf(stored?.apiKey)
-    const org = saladIdOf(stored?.org)
-    const project = saladIdOf(stored?.project, 'project') || SALAD.defaultProject
-    return {
-      configured: Boolean(apiKey && org),
-      apiKey,
-      org,
-      project,
-      consoleUrl: saladConsoleUrl(org, project),
-    }
-  }
-
-  function readVastConfig() {
-    const stored = appConfig?.getVastConfig?.() ?? null
-    const apiKey = stringOf(stored?.apiKey)
-    return {
-      configured: Boolean(apiKey),
-      apiKey,
-      consoleUrl: vastConsoleUrl(),
-    }
-  }
+  const itemsByProvider = Object.fromEntries(providerIds.map((id) => [id, []]))
+  const providerStates = Object.fromEntries(
+    providerIds.map((id) => [id, emptyProviderState(adapters[id]?.defaultConsoleUrl ?? '')]),
+  )
 
   function buildSnapshot() {
-    const items = [...itemsByProvider.salad, ...itemsByProvider.vast]
+    const items = providerIds.flatMap((id) => itemsByProvider[id] ?? [])
     const activeCount = items.filter((item) => item.billing !== false).length
     const unverifiedProviders = Object.entries(providerStates)
       .filter(([, state]) => state.configured && state.ok === false)
       .map(([id]) => id)
+    const providers = Object.fromEntries(
+      providerIds.map((id) => [id, { ...providerStates[id] }]),
+    )
     return {
       checkedAt,
       syncing,
       activeCount,
       items: items.map((item) => ({ ...item })),
-      providers: {
-        salad: { ...providerStates.salad },
-        vast: { ...providerStates.vast },
-      },
+      providers,
       unverifiedProviders,
     }
   }
@@ -213,10 +298,12 @@ export function createCloudInventory({
       activeCount: snap.activeCount,
       unverifiedProviders: snap.unverifiedProviders,
       items: snap.items.map((item) => [item.id, item.status, item.billing, item.gpuName]),
-      providers: {
-        salad: [snap.providers.salad.configured, snap.providers.salad.ok, snap.providers.salad.activeCount, snap.providers.salad.error],
-        vast: [snap.providers.vast.configured, snap.providers.vast.ok, snap.providers.vast.activeCount, snap.providers.vast.error],
-      },
+      providers: Object.fromEntries(
+        providerIds.map((id) => {
+          const state = snap.providers[id]
+          return [id, [state.configured, state.ok, state.activeCount, state.error]]
+        }),
+      ),
     })
   }
 
@@ -226,9 +313,8 @@ export function createCloudInventory({
       clearTimeout(timer)
       timer = null
     }
-    const saladCfg = readSaladConfig()
-    const vastCfg = readVastConfig()
-    if (!saladCfg.configured && !vastCfg.configured) return
+    const anyConfigured = providerIds.some((id) => adapters[id]?.readConfig?.()?.configured)
+    if (!anyConfigured) return
     const snap = buildSnapshot()
     const delayMs = snap.activeCount > 0 || snap.unverifiedProviders.length > 0
       ? activeSyncIntervalMs
@@ -241,24 +327,21 @@ export function createCloudInventory({
     timer.unref?.()
   }
 
-  async function syncSalad(signal) {
-    const cfg = readSaladConfig()
+  async function syncProvider(id, signal) {
+    const adapter = adapters[id]
+    if (!adapter) return
+    const cfg = adapter.readConfig()
     const stamp = new Date(now()).toISOString()
     if (!cfg.configured) {
-      itemsByProvider.salad = []
-      providerStates.salad = emptyProviderState(cfg.consoleUrl)
+      itemsByProvider[id] = []
+      providerStates[id] = emptyProviderState(cfg.consoleUrl)
       return
     }
     try {
-      const payload = await saladClient.listContainers({
-        org: cfg.org,
-        project: cfg.project,
-        apiKey: cfg.apiKey,
-        signal,
-      })
-      const items = normalizeSaladContainers(payload, { org: cfg.org, project: cfg.project })
-      itemsByProvider.salad = items
-      providerStates.salad = {
+      const payload = await adapter.list(cfg, signal)
+      const items = adapter.normalize(payload, cfg)
+      itemsByProvider[id] = items
+      providerStates[id] = {
         configured: true,
         ok: true,
         checkedAt: stamp,
@@ -268,51 +351,14 @@ export function createCloudInventory({
       }
     } catch (error) {
       const message = logText(error?.message ?? error, 240)
-      log?.warn?.(`cloud_inventory_sync_failed provider=salad detail=${message}`)
+      log?.warn?.(`cloud_inventory_sync_failed provider=${id} detail=${message}`)
       // 同步失败时不清空已知运行中的条目，防止断网把正在计费的实例“隐藏”掉。
-      providerStates.salad = {
+      providerStates[id] = {
         configured: true,
         ok: false,
         checkedAt: stamp,
         error: message,
-        activeCount: itemsByProvider.salad.filter((item) => item.billing !== false).length,
-        consoleUrl: cfg.consoleUrl,
-      }
-    }
-  }
-
-  async function syncVast(signal) {
-    const cfg = readVastConfig()
-    const stamp = new Date(now()).toISOString()
-    if (!cfg.configured) {
-      itemsByProvider.vast = []
-      providerStates.vast = emptyProviderState(cfg.consoleUrl)
-      return
-    }
-    try {
-      const payload = await vastClient.listInstances({
-        apiKey: cfg.apiKey,
-        signal,
-      })
-      const items = normalizeVastInstances(payload)
-      itemsByProvider.vast = items
-      providerStates.vast = {
-        configured: true,
-        ok: true,
-        checkedAt: stamp,
-        error: null,
-        activeCount: items.filter((item) => item.billing !== false).length,
-        consoleUrl: cfg.consoleUrl,
-      }
-    } catch (error) {
-      const message = logText(error?.message ?? error, 240)
-      log?.warn?.(`cloud_inventory_sync_failed provider=vast detail=${message}`)
-      providerStates.vast = {
-        configured: true,
-        ok: false,
-        checkedAt: stamp,
-        error: message,
-        activeCount: itemsByProvider.vast.filter((item) => item.billing !== false).length,
+        activeCount: (itemsByProvider[id] ?? []).filter((item) => item.billing !== false).length,
         consoleUrl: cfg.consoleUrl,
       }
     }
@@ -322,16 +368,13 @@ export function createCloudInventory({
     if (disposed) return buildSnapshot()
     if (inflight && !force) return inflight
     const targets = Array.isArray(providers) && providers.length > 0
-      ? new Set(providers)
-      : new Set(['salad', 'vast'])
+      ? providerIds.filter((id) => providers.includes(id))
+      : providerIds
 
     const run = (async () => {
       syncing = true
       try {
-        const tasks = []
-        if (targets.has('salad')) tasks.push(syncSalad(signal))
-        if (targets.has('vast')) tasks.push(syncVast(signal))
-        await Promise.allSettled(tasks)
+        await Promise.allSettled(targets.map((id) => syncProvider(id, signal)))
         checkedAt = new Date(now()).toISOString()
       } finally {
         syncing = false
@@ -353,86 +396,51 @@ export function createCloudInventory({
 
   async function destroyResource({ provider, resourceId, signal } = {}) {
     const normalizedProvider = stringOf(provider).toLowerCase()
-    const id = stringOf(resourceId)
-    if (normalizedProvider === 'salad') {
-      if (!id || !id.startsWith(SALAD_GROUP_PREFIX)) {
-        return { ok: false, provider: 'salad', resourceId: id, error: '非法或非受管的 Salad 容器组名', inventory: buildSnapshot() }
-      }
-      const cfg = readSaladConfig()
-      if (!cfg.configured) {
-        return { ok: false, provider: 'salad', resourceId: id, error: '未配置 SaladCloud API Key 或组织', inventory: buildSnapshot() }
-      }
-      try {
-        await saladClient.deleteContainer({
-          org: cfg.org,
-          project: cfg.project,
-          name: id,
-          apiKey: cfg.apiKey,
-          signal,
-          allow404: true,
-        })
-        itemsByProvider.salad = itemsByProvider.salad.filter((item) => item.resourceId !== id)
-        await Promise.resolve(onResourceDestroyed?.({ provider: 'salad', resourceId: id })).catch(() => {})
-        const inventory = await sync({ force: true, providers: ['salad'], signal })
-        const stillExists = inventory.items.some((item) => item.provider === 'salad' && item.resourceId === id && item.billing !== false)
-        const ok = !stillExists && inventory.providers.salad.ok !== false
-        log?.info?.(`cloud_inventory_destroy provider=salad resource=${id} ok=${ok}`)
-        return {
-          ok,
-          provider: 'salad',
-          resourceId: id,
-          error: ok ? null : (stillExists ? '删除请求已发出，但控制面仍显示该容器组运行中' : (inventory.providers.salad.error || '无法向控制面确认删除结果')),
-          inventory,
-        }
-      } catch (error) {
-        const message = logText(error?.message ?? error, 240)
-        log?.warn?.(`cloud_inventory_destroy_failed provider=salad resource=${id} detail=${message}`)
-        const inventory = await sync({ force: true, providers: ['salad'], signal }).catch(() => buildSnapshot())
-        return { ok: false, provider: 'salad', resourceId: id, error: message, inventory }
-      }
+    const rawId = stringOf(resourceId)
+    const adapter = adapters[normalizedProvider]
+    if (!adapter) {
+      return { ok: false, provider: normalizedProvider, resourceId: rawId, error: '不支持的云端算力提供方', inventory: buildSnapshot() }
     }
-
-    if (normalizedProvider === 'vast') {
-      const numericId = Number(id)
-      if (!Number.isFinite(numericId) || numericId <= 0) {
-        return { ok: false, provider: 'vast', resourceId: id, error: '非法的 Vast.ai 实例 ID', inventory: buildSnapshot() }
-      }
-      const cfg = readVastConfig()
-      if (!cfg.configured) {
-        return { ok: false, provider: 'vast', resourceId: id, error: '未配置 Vast.ai API Key', inventory: buildSnapshot() }
-      }
-      try {
-        await vastClient.destroyInstance({
-          id: Math.trunc(numericId),
-          apiKey: cfg.apiKey,
-          signal,
-        })
-        itemsByProvider.vast = itemsByProvider.vast.filter((item) => item.resourceId !== String(Math.trunc(numericId)))
-        await Promise.resolve(onResourceDestroyed?.({ provider: 'vast', resourceId: String(Math.trunc(numericId)) })).catch(() => {})
-        const inventory = await sync({ force: true, providers: ['vast'], signal })
-        const stillExists = inventory.items.some((item) => item.provider === 'vast' && item.resourceId === String(Math.trunc(numericId)))
-        const ok = !stillExists && inventory.providers.vast.ok !== false
-        log?.info?.(`cloud_inventory_destroy provider=vast resource=${Math.trunc(numericId)} ok=${ok}`)
-        return {
-          ok,
-          provider: 'vast',
-          resourceId: String(Math.trunc(numericId)),
-          error: ok ? null : (stillExists ? '销毁请求已发出，但控制面仍显示该实例存在' : (inventory.providers.vast.error || '无法向控制面确认销毁结果')),
-          inventory,
-        }
-      } catch (error) {
-        const message = logText(error?.message ?? error, 240)
-        log?.warn?.(`cloud_inventory_destroy_failed provider=vast resource=${Math.trunc(numericId)} detail=${message}`)
-        const inventory = await sync({ force: true, providers: ['vast'], signal }).catch(() => buildSnapshot())
-        return { ok: false, provider: 'vast', resourceId: String(Math.trunc(numericId)), error: message, inventory }
-      }
+    const parsed = adapter.parseResourceId(rawId)
+    if (!parsed.ok) {
+      return { ok: false, provider: normalizedProvider, resourceId: parsed.resourceId, error: parsed.error, inventory: buildSnapshot() }
     }
-
-    return { ok: false, provider: normalizedProvider, resourceId: id, error: '不支持的云端算力提供方', inventory: buildSnapshot() }
+    const targetId = parsed.resourceId
+    const cfg = adapter.readConfig()
+    if (!cfg.configured) {
+      return { ok: false, provider: normalizedProvider, resourceId: targetId, error: adapter.unconfiguredError, inventory: buildSnapshot() }
+    }
+    try {
+      await adapter.destroy(cfg, targetId, signal)
+      itemsByProvider[normalizedProvider] = (itemsByProvider[normalizedProvider] ?? []).filter(
+        (item) => item.resourceId !== targetId,
+      )
+      await Promise.resolve(onResourceDestroyed?.({ provider: normalizedProvider, resourceId: targetId })).catch(() => {})
+      const inventory = await sync({ force: true, providers: [normalizedProvider], signal })
+      const stillExists = inventory.items.some(
+        (item) => item.provider === normalizedProvider && adapter.isStillActive(item, targetId),
+      )
+      const ok = !stillExists && inventory.providers[normalizedProvider]?.ok !== false
+      log?.info?.(`cloud_inventory_destroy provider=${normalizedProvider} resource=${targetId} ok=${ok}`)
+      return {
+        ok,
+        provider: normalizedProvider,
+        resourceId: targetId,
+        error: ok
+          ? null
+          : (stillExists ? adapter.stillExistsError : (inventory.providers[normalizedProvider]?.error || adapter.unverifiedError)),
+        inventory,
+      }
+    } catch (error) {
+      const message = logText(error?.message ?? error, 240)
+      log?.warn?.(`cloud_inventory_destroy_failed provider=${normalizedProvider} resource=${targetId} detail=${message}`)
+      const inventory = await sync({ force: true, providers: [normalizedProvider], signal }).catch(() => buildSnapshot())
+      return { ok: false, provider: normalizedProvider, resourceId: targetId, error: message, inventory }
+    }
   }
 
   async function destroyAll({ provider = null, signal } = {}) {
-    const providers = provider ? [stringOf(provider).toLowerCase()] : ['salad', 'vast']
+    const providers = provider ? [stringOf(provider).toLowerCase()] : [...providerIds]
     const before = await sync({ force: true, providers, signal })
     const targets = before.items.filter((item) => item.billing !== false && providers.includes(item.provider))
     const destroyed = []

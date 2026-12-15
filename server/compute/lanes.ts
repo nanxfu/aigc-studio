@@ -8,6 +8,7 @@
  *  - `CloudApiLane`：商业生图 / 视频 API
  */
 
+import { PROVIDER_IDS, PROVIDERS } from '../../shared/contract.js'
 import {
   type ComputeCapabilities,
   type ComputeJobPollResult,
@@ -105,13 +106,14 @@ abstract class BaseManagerLane implements ComputeLane {
   capabilities(): ComputeCapabilities {
     const manager = this.getManager()
     const raw = manager && typeof manager.capabilities === 'function' ? manager.capabilities() : null
+    const meta = (PROVIDERS as Record<string, { logs?: boolean }>)[this.provider]
     return {
       supportsImage: true,
       supportsVideo: this.kind !== 'local-sdcpp',
       supportsMesh3d: this.kind === 'ephemeral-notebook' || this.kind === 'remote-worker',
       supportsWorkshop: this.kind !== 'cloud-api',
       supportsCancel: true,
-      supportsLogs: this.kind !== 'cloud-api',
+      supportsLogs: typeof meta?.logs === 'boolean' ? meta.logs : this.kind !== 'cloud-api',
       maxConcurrentJobs: 1,
       raw: raw && typeof raw === 'object' ? raw : undefined,
     }
@@ -135,38 +137,43 @@ abstract class BaseManagerLane implements ComputeLane {
 }
 
 export class LocalSdCppLane extends BaseManagerLane {
-  constructor(getLocalManager: () => any) {
-    super('local-gpu', 'local-sdcpp', getLocalManager)
+  constructor(getLocalManager: () => any, provider = 'local-gpu') {
+    super(provider, 'local-sdcpp', getLocalManager)
   }
 }
 
 export class EphemeralNotebookLane extends BaseManagerLane {
-  constructor(provider: 'kaggle' | 'colab', getRemoteManager: () => any) {
+  constructor(provider: string, getRemoteManager: () => any) {
     super(provider, 'ephemeral-notebook', getRemoteManager)
   }
 }
 
 export class RemoteWorkerLane extends BaseManagerLane {
-  constructor(provider: 'salad' | 'vast' | 'private-worker', getRemoteManager: () => any) {
+  constructor(provider: string, getRemoteManager: () => any) {
     super(provider, 'remote-worker', getRemoteManager)
   }
 }
 
 export class CloudApiLane extends BaseManagerLane {
-  constructor(getRemoteManager: () => any) {
-    super('cloud-api', 'cloud-api', getRemoteManager)
+  constructor(getRemoteManager: () => any, provider = 'cloud-api') {
+    super(provider, 'cloud-api', getRemoteManager)
   }
 }
 
 export function createDefaultLaneRegistry(deps: { getRemote: () => any; getLocal: () => any }): ComputeLaneRegistry {
   const registry = new ComputeLaneRegistry()
-  registry.register(new LocalSdCppLane(deps.getLocal))
-  registry.register(new EphemeralNotebookLane('kaggle', deps.getRemote))
-  registry.register(new EphemeralNotebookLane('colab', deps.getRemote))
-  registry.register(new RemoteWorkerLane('salad', deps.getRemote))
-  registry.register(new RemoteWorkerLane('vast', deps.getRemote))
-  registry.register(new RemoteWorkerLane('private-worker', deps.getRemote))
-  registry.register(new CloudApiLane(deps.getRemote))
+  for (const id of PROVIDER_IDS) {
+    const laneKind = resolveLaneKind(id)
+    if (laneKind === 'local-sdcpp') {
+      registry.register(new LocalSdCppLane(deps.getLocal, id))
+    } else if (laneKind === 'ephemeral-notebook') {
+      registry.register(new EphemeralNotebookLane(id, deps.getRemote))
+    } else if (laneKind === 'cloud-api') {
+      registry.register(new CloudApiLane(deps.getRemote, id))
+    } else {
+      registry.register(new RemoteWorkerLane(id, deps.getRemote))
+    }
+  }
   return registry
 }
 

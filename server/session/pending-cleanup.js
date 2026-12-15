@@ -71,22 +71,11 @@ export function buildPendingCleanupRecord(session = {}, secret = {}, now = Date.
   }
 }
 
-/**
- * 校验并归一化一条记录：版本不符、缺 token / endpoint / 合法 savedAt 都返回 null。
- * 只做内存校验，不碰磁盘。
- */
-function normalizeRecord(value) {
-  if (!isPlainObject(value)) return null
-  // v1 只有 Kaggle 一种形态；读到时迁移成 v2，调用方只看归一后的结果。
-  const legacy = value.version === PENDING_CLEANUP_VERSION_LEGACY
-  if (!legacy && value.version !== PENDING_CLEANUP_VERSION) return null
-  const savedAt = stringOrNull(value.savedAt)
-  if (!savedAt || Number.isNaN(Date.parse(savedAt))) return null
-  const rawAttempts = Number(value.attempts)
-  const attempts = Number.isFinite(rawAttempts) ? Math.max(0, Math.round(rawAttempts)) : 0
-  // Vast.ai 的补清理只需要实例 id（DELETE /instances/{id}/ 会销毁并停止计费）；
-  // API Key 从当前加密配置读取，不复制进记录。
-  if (!legacy && value.provider === 'vast') {
+/** 各算力来源的待清理记录归一化表：新增平台通过 registerPendingCleanupNormalizer 注册。 */
+const PENDING_CLEANUP_NORMALIZERS = {
+  vast(value, { savedAt, attempts }) {
+    // Vast.ai 的补清理只需要实例 id（DELETE /instances/{id}/ 会销毁并停止计费）；
+    // API Key 从当前加密配置读取，不复制进记录。
     const instanceId =
       Number.isFinite(Number(value.instanceId)) && Number(value.instanceId) > 0
         ? Math.trunc(Number(value.instanceId))
@@ -101,9 +90,9 @@ function normalizeRecord(value) {
       hostId,
       attempts,
     }
-  }
-  // Salad 的补清理只需要容器组名；API Key 从当前加密配置读取，不复制进记录。
-  if (!legacy && value.provider === 'salad') {
+  },
+  salad(value, { savedAt, attempts }) {
+    // Salad 的补清理只需要容器组名；API Key 从当前加密配置读取，不复制进记录。
     const groupName = stringOrNull(value.groupName) ?? stringOrNull(value.handle?.groupName)
     if (!groupName || !/^aigc-studio-[a-z0-9-]+$/.test(groupName)) return null
     return {
@@ -115,9 +104,8 @@ function normalizeRecord(value) {
       handle: { groupName },
       attempts,
     }
-  }
-  const provider = legacy ? 'kaggle' : value.provider === 'colab' ? 'colab' : 'kaggle'
-  if (provider === 'colab') {
+  },
+  colab(value, { savedAt, attempts }) {
     // Colab 的补清理只需要 assignment endpoint：释放实例靠 OAuth，不依赖 daemon token，
     // 也不要求 cloudflared 地址已经拿到（assign 成功后立刻卸载同样要能回收）。
     const assignmentEndpoint =
@@ -136,21 +124,51 @@ function normalizeRecord(value) {
       kernelId: stringOrNull(value.handle?.kernelId) ?? stringOrNull(value.kernelId),
       attempts,
     }
+  },
+  kaggle(value, { savedAt, attempts }) {
+    const endpointUrl = stringOrNull(value.endpointUrl)
+    const token = stringOrNull(value.token)
+    if (!endpointUrl || !token) return null
+    return {
+      version: PENDING_CLEANUP_VERSION,
+      provider: 'kaggle',
+      savedAt,
+      endpointUrl,
+      token,
+      kernelId: stringOrNull(value.kernelId),
+      topic: stringOrNull(value.topic),
+      presetId: stringOrNull(value.presetId),
+      attempts,
+    }
+  },
+}
+
+/** 注册或覆盖某个 Provider 的待清理记录归一化器。 */
+export function registerPendingCleanupNormalizer(providerId, normalizer) {
+  if (typeof providerId === 'string' && providerId && typeof normalizer === 'function') {
+    PENDING_CLEANUP_NORMALIZERS[providerId] = normalizer
   }
-  const endpointUrl = stringOrNull(value.endpointUrl)
-  const token = stringOrNull(value.token)
-  if (!endpointUrl || !token) return null
-  return {
-    version: PENDING_CLEANUP_VERSION,
-    provider: 'kaggle',
-    savedAt,
-    endpointUrl,
-    token,
-    kernelId: stringOrNull(value.kernelId),
-    topic: stringOrNull(value.topic),
-    presetId: stringOrNull(value.presetId),
-    attempts,
-  }
+}
+
+/**
+ * 校验并归一化一条记录：版本不符、缺关键字段 / 非法 savedAt 都返回 null。
+ * 只做内存校验，不碰磁盘。
+ */
+function normalizeRecord(value) {
+  if (!isPlainObject(value)) return null
+  // v1 只有 Kaggle 一种形态；读到时迁移成 v2，调用方只看归一后的结果。
+  const legacy = value.version === PENDING_CLEANUP_VERSION_LEGACY
+  if (!legacy && value.version !== PENDING_CLEANUP_VERSION) return null
+  const savedAt = stringOrNull(value.savedAt)
+  if (!savedAt || Number.isNaN(Date.parse(savedAt))) return null
+  const rawAttempts = Number(value.attempts)
+  const attempts = Number.isFinite(rawAttempts) ? Math.max(0, Math.round(rawAttempts)) : 0
+  const provider = legacy
+    ? 'kaggle'
+    : (typeof value.provider === 'string' && Object.hasOwn(PENDING_CLEANUP_NORMALIZERS, value.provider)
+      ? value.provider
+      : 'kaggle')
+  return PENDING_CLEANUP_NORMALIZERS[provider](value, { savedAt, attempts })
 }
 
 /**

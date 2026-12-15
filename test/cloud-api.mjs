@@ -794,5 +794,33 @@ await check('队列：ModelScope 扩图提交绿边画布 + Outpaint LoRA，并�
   }
 })
 
+await check('单源驱动：OpenAI dall-e-3 带 response_format，Kolors 按 sizeVariants 命中 720x1440', async () => {
+  const seen = []
+  const mock = await startMock((req, res, rawBody) => {
+    seen.push(JSON.parse(rawBody))
+    const png = pngOf(720, 1440)
+    jsonReply(res, 200, { data: [{ b64_json: png.toString('base64') }] })
+  })
+  try {
+    await generateCloudImage({
+      config: { vendor: 'openai', model: 'dall-e-3', baseUrl: `${mock.baseUrl}/v1`, apiKey: 'sk-test' },
+      request: { ...baseRequest, width: 1400, height: 800, capabilities: cloudPresetOf('openai', 'dall-e-3').cloud },
+      fetchImpl: fetch,
+    })
+    assert.equal(seen[0].response_format, 'b64_json')
+    assert.equal(seen[0].size, '1792x1024')
+
+    await generateCloudImage({
+      config: { vendor: 'siliconflow', model: 'Kwai-Kolors/Kolors', baseUrl: `${mock.baseUrl}/v1`, apiKey: 'sf-test' },
+      request: { ...baseRequest, width: 720, height: 1440, capabilities: cloudPresetOf('siliconflow', 'Kwai-Kolors/Kolors').cloud },
+      fetchImpl: fetch,
+    })
+    assert.equal(seen[1].image_size, '720x1440')
+    assert.equal(Object.hasOwn(seen[1], 'response_format'), false)
+  } finally {
+    await mock.close()
+  }
+})
+
 summary()
 for (const dir of tempDirs) await rm(dir, { recursive: true, force: true }).catch(() => {})

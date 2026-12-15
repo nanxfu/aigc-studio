@@ -39,12 +39,14 @@ import {
   PROTOCOL,
   LIMITS,
   PIPELINE_ACCEL_KEYS,
+  PROVIDER_GROUPS,
   PROVIDER_IDS,
   PROVIDERS,
   SETTINGS,
   daemonContract,
   hostErrorCodes,
 } from '../shared/contract.js'
+import { IMAGE_API_VENDOR_IDS, IMAGE_API_VENDORS } from '../shared/image-providers.js'
 import { PRESETS } from '../shared/models.js'
 import { PUBLIC_PRESETS } from '../shared/models.generated.js'
 import { loadModels, renderGenerated, readGenerated } from '../tools/build-assets.mjs'
@@ -840,8 +842,30 @@ async function checkProviderDomain() {
     if (!['notebook', 'worker', 'cloud-api'].includes(item.kind)) {
       details.push(`${id}.kind 必须是 notebook / worker / cloud-api`)
     }
-    for (const key of ['enabled', 'reattach', 'pendingCleanup', 'remoteShutdown', 'idleTimeout', 'logs', 'binary', 'events']) {
+    if (!['ephemeral-notebook', 'remote-worker', 'local-sdcpp', 'cloud-api'].includes(item.laneKind)) {
+      details.push(`${id}.laneKind 必须是 ephemeral-notebook / remote-worker / local-sdcpp / cloud-api`)
+    }
+    if (typeof item.label !== 'string' || !item.label.trim()) {
+      details.push(`${id}.label 必须是非空字符串`)
+    }
+    for (const key of [
+      'enabled',
+      'reattach',
+      'pendingCleanup',
+      'remoteShutdown',
+      'idleTimeout',
+      'logs',
+      'binary',
+      'events',
+      'defaultModels',
+      'workshopCloud',
+      'cloudInventory',
+    ]) {
       if (typeof item[key] !== 'boolean') details.push(`${id}.${key} 必须是布尔值`)
+    }
+    if (!Number.isFinite(item.autoSwitchRank)) details.push(`${id}.autoSwitchRank 必须是数字`)
+    if (!['configured', 'colab', 'none'].includes(item.authPrecheck)) {
+      details.push(`${id}.authPrecheck 必须是 configured / colab / none`)
     }
   }
   const enabled = PROVIDER_IDS.filter((id) => PROVIDERS[id]?.enabled === true)
@@ -850,6 +874,22 @@ async function checkProviderDomain() {
   }
   if (!enabled.includes(SETTINGS.defaultProvider)) {
     details.push(`SETTINGS.defaultProvider=${SETTINGS.defaultProvider} 不在已启用来源内`)
+  }
+
+  // PROVIDER_GROUPS 必须覆盖全部已启用来源且分组归属与 PROVIDERS[id].group 一致。
+  const grouped = []
+  for (const group of PROVIDER_GROUPS) {
+    for (const id of group.providers) {
+      grouped.push(id)
+      if (!PROVIDERS[id]) details.push(`PROVIDER_GROUPS[${group.id}] 含未登记来源 ${id}`)
+      else if (PROVIDERS[id].group !== group.id) {
+        details.push(`PROVIDER_GROUPS[${group.id}] 里的 ${id} 与 PROVIDERS.${id}.group=${PROVIDERS[id].group} 不一致`)
+      }
+    }
+  }
+  if (new Set(grouped).size !== grouped.length) details.push('PROVIDER_GROUPS 存在重复来源')
+  for (const id of enabled) {
+    if (!grouped.includes(id)) details.push(`PROVIDER_GROUPS 遗漏已启用来源 ${id}`)
   }
 
   // 注册表必须覆盖全部已知 id（静态扫描构造分支的字面量）。
@@ -865,6 +905,25 @@ async function checkProviderDomain() {
         details.push(`server/providers/index.js 未登记来源 ${id}`)
       }
     }
+  }
+
+  // 前端图标与中英文字典必须覆盖全部已知算力来源。
+  try {
+    const [iconsText, zhText, enText] = await Promise.all([
+      readText('web/studio/settings/providerIcons.jsx'),
+      readText('web/dict/zh.js'),
+      readText('web/dict/en.js'),
+    ])
+    for (const id of PROVIDER_IDS) {
+      if (!iconsText.includes(`'${id}'`) && !iconsText.includes(`${id}:`)) {
+        details.push(`web/studio/settings/providerIcons.jsx 缺少 ${id} 图标`)
+      }
+      const hintKey = `studio.settings.provider.${id}.hint`
+      if (!zhText.includes(`'${hintKey}'`)) details.push(`web/dict/zh.js 缺少文案 ${hintKey}`)
+      if (!enText.includes(`'${hintKey}'`)) details.push(`web/dict/en.js 缺少文案 ${hintKey}`)
+    }
+  } catch (error) {
+    details.push(`读取前端 Provider 资源失败：${String(error?.message ?? error)}`)
   }
 
   // 模型资产只能声明已知来源（能力位来自同一张表，不能出现第三种拼写）。
@@ -883,8 +942,50 @@ async function checkProviderDomain() {
   pass(
     'o',
     '算力来源能力域齐备',
-    `${PROVIDER_IDS.length} 个来源（可选 ${enabled.join(' / ')}）、注册表与契约同源`,
+    `${PROVIDER_IDS.length} 个来源（可选 ${enabled.join(' / ')}）、分组/字典/图标/注册表与契约同源`,
   )
+}
+
+// ── p. 商业生图 / 视频 API 厂商契约域（IMAGE_API_VENDORS ↔ 协议 / 字典）──────
+async function checkImageApiVendorDomain() {
+  const details = []
+  const keys = Object.keys(IMAGE_API_VENDORS)
+  if (keys.length !== IMAGE_API_VENDOR_IDS.length || IMAGE_API_VENDOR_IDS.some((id) => !IMAGE_API_VENDORS[id])) {
+    details.push('IMAGE_API_VENDOR_IDS 与 IMAGE_API_VENDORS 键集合不一致')
+  }
+  const knownImageProtocols = new Set(['openai-images', 'fal-queue', 'modelscope-async'])
+  const knownVideoProtocols = new Set(['siliconflow-video'])
+  try {
+    const [zhText, enText] = await Promise.all([
+      readText('web/dict/zh.js'),
+      readText('web/dict/en.js'),
+    ])
+    for (const id of IMAGE_API_VENDOR_IDS) {
+      const vendor = IMAGE_API_VENDORS[id]
+      if (!vendor) continue
+      if (!knownImageProtocols.has(vendor.protocol)) {
+        details.push(`${id}.protocol=${String(vendor.protocol)} 未登记`)
+      }
+      if (vendor.videoProtocol !== undefined && !knownVideoProtocols.has(vendor.videoProtocol)) {
+        details.push(`${id}.videoProtocol=${String(vendor.videoProtocol)} 未登记`)
+      }
+      if (typeof vendor.label !== 'string' || !vendor.label.trim()) details.push(`${id}.label 缺失`)
+      if (typeof vendor.sizeField !== 'string' || !vendor.sizeField) details.push(`${id}.sizeField 缺失`)
+      if (typeof vendor.countField !== 'string' || !vendor.countField) details.push(`${id}.countField 缺失`)
+      if (!Array.isArray(vendor.models)) details.push(`${id}.models 必须是数组`)
+      if (vendor.videos !== undefined && !Array.isArray(vendor.videos)) details.push(`${id}.videos 必须是数组`)
+      if (Array.isArray(vendor.videos) && vendor.videos.length > 0 && !vendor.videoProtocol) {
+        details.push(`${id} 声明了 videos 但未声明 videoProtocol`)
+      }
+      const key = `studio.settings.cloudApi.vendorName.${id}`
+      if (!zhText.includes(`'${key}'`)) details.push(`web/dict/zh.js 缺少文案 ${key}`)
+      if (!enText.includes(`'${key}'`)) details.push(`web/dict/en.js 缺少文案 ${key}`)
+    }
+  } catch (error) {
+    details.push(`检查商业 API 厂商失败：${String(error?.message ?? error)}`)
+  }
+  if (details.length) return fail('p', '商业 API 厂商契约域未闭环', details)
+  pass('p', '商业 API 厂商契约域齐备', `${IMAGE_API_VENDOR_IDS.length} 家厂商协议与字典对齐`)
 }
 
 // ── main ──────────────────────────────────────────────────────────────────
@@ -904,6 +1005,7 @@ const CHECKS = [
   checkReferenceImagesContract,
   checkModelCapabilityAssets,
   checkProviderDomain,
+  checkImageApiVendorDomain,
 ]
 
 async function main() {

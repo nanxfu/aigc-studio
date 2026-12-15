@@ -8,7 +8,7 @@
 
 import React from 'react'
 
-import { SETTINGS, VAST } from '../../../shared/contract.js'
+import { PROVIDERS, SETTINGS, VAST } from '../../../shared/contract.js'
 import { useVastSessionModeMutation, useSwitchProviderMutation } from '../../query/useComputeMutations.ts'
 import { normalizeError } from '../../query/errors.ts'
 
@@ -62,9 +62,12 @@ export function useProviderSelection({ host, ui }: ProviderSelectionDeps): Provi
         ['provisioning', 'connecting', 'warming', 'ready'].includes(state.session.state)
       const configured = Array.isArray(state?.configuredProviders)
         ? state.configuredProviders.includes(provider) : null
-      const missing = provider === 'kaggle'
+      const precheck = Object.hasOwn(PROVIDERS, provider)
+        ? PROVIDERS[provider as keyof typeof PROVIDERS].authPrecheck
+        : 'none'
+      const missing = precheck === 'configured'
         ? configured === false && state?.probe?.auth?.ok !== true
-        : provider === 'colab' && state?.colabAuth?.authorized === false
+        : precheck === 'colab' && state?.colabAuth?.authorized === false
       if (!active && missing) {
         ui.openSettings(null, 'compute', { provider })
         return ''

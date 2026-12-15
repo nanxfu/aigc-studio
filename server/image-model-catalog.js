@@ -1,28 +1,47 @@
-/** 项目维护模型能力；官方接口只核验账号可用性，不引入未适配模型。 */
+/** 项目维护模型能力；官方接口只核验账号可用性，不引入未适配模型（按厂商 catalogProbe 能力驱动）。 */
 import { createHash } from 'node:crypto'
-import { imageApiVendorOf } from '../shared/image-providers.js'
+import { IMAGE_API_VENDOR_IDS, IMAGE_API_VENDORS, imageApiVendorOf } from '../shared/image-providers.js'
 
 const TTL_MS = 5 * 60_000
 const RETRY_MS = 30_000
 
+const CATALOG_VENDORS = IMAGE_API_VENDOR_IDS.filter(
+  (id) => IMAGE_API_VENDORS[id]?.catalogProbe === 'openai-models',
+)
+
 export function createImageModelCatalog({ getConfig, fetchImpl = fetch, now = Date.now } = {}) {
-  let entry = null
-  function current() {
+  const entries = new Map()
+
+  function currentFor(vendorId) {
+    const vendor = imageApiVendorOf(vendorId)
+    if (!vendor?.catalogProbe) return null
     const config = getConfig?.() ?? {}
-    const apiKey = config.keys?.siliconflow || (config.vendor === 'siliconflow' ? config.apiKey : '') || ''
-    const baseUrl = config.vendor === 'siliconflow' && config.baseUrl
-      ? config.baseUrl.replace(/\/+$/, '') : imageApiVendorOf('siliconflow').baseUrl
+    const apiKey = config.keys?.[vendorId] || (config.vendor === vendorId ? config.apiKey : '') || ''
+    const baseUrl = config.vendor === vendorId && config.baseUrl
+      ? config.baseUrl.replace(/\/+$/, '') : vendor.baseUrl
     const fingerprint = createHash('sha256').update(`${baseUrl}\0${apiKey}`).digest('hex')
+    let entry = entries.get(vendorId)
     if (entry?.fingerprint !== fingerprint) {
-      entry = { fingerprint, apiKey, baseUrl, ids: null, checkedAt: null, expiresAt: 0, pending: null,
-        status: 'unknown', reason: apiKey ? 'not_checked' : 'not_configured', rejected: new Set() }
+      entry = {
+        fingerprint,
+        apiKey,
+        baseUrl,
+        ids: null,
+        checkedAt: null,
+        expiresAt: 0,
+        pending: null,
+        status: 'unknown',
+        reason: apiKey ? 'not_checked' : 'not_configured',
+        rejected: new Set(),
+      }
+      entries.set(vendorId, entry)
     }
     return entry
   }
 
-  async function refresh({ force = false } = {}) {
-    const target = current()
-    if (!target.apiKey) return
+  async function refreshVendor(vendorId, { force = false } = {}) {
+    const target = currentFor(vendorId)
+    if (!target || !target.apiKey) return
     if (target.pending) return target.pending
     if (!force && target.expiresAt > now()) return
     target.status = 'checking'
@@ -61,9 +80,15 @@ export function createImageModelCatalog({ getConfig, fetchImpl = fetch, now = Da
     return target.pending
   }
 
+  async function refresh({ force = false } = {}) {
+    await Promise.all(CATALOG_VENDORS.map((vendorId) => refreshVendor(vendorId, { force })))
+  }
+
   function availability(preset) {
-    if (preset?.cloud?.vendor !== 'siliconflow') return null
-    const target = current()
+    const vendorId = preset?.cloud?.vendor
+    if (!vendorId || !imageApiVendorOf(vendorId)?.catalogProbe) return null
+    const target = currentFor(vendorId)
+    if (!target) return null
     const model = preset.cloud.model
     const rejected = target.rejected.has(model)
     const fresh = target.status === 'ready' && target.expiresAt > now()
@@ -85,10 +110,12 @@ export function createImageModelCatalog({ getConfig, fetchImpl = fetch, now = Da
   }
 
   function observeFailure(preset, error) {
-    if (preset?.cloud?.vendor !== 'siliconflow') return
+    const vendorId = preset?.cloud?.vendor
+    if (!vendorId || !imageApiVendorOf(vendorId)?.catalogProbe) return
     if (/\bmodel\b[^\n]*\b(?:disabled|deactivated|discontinued)\b/i.test(error?.message ?? '')) {
-      current().rejected.add(preset.cloud.model)
+      currentFor(vendorId)?.rejected.add(preset.cloud.model)
     }
   }
+
   return { refresh, availability, decorate, observeFailure }
 }

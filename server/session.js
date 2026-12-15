@@ -42,7 +42,7 @@ import { createLogger } from './log.js'
 import { presetById } from './presets.js'
 import { resolveHostRuntimePlan, runtimePlanIdentity, validateRuntimePlanBinding } from './runtime-plans.js'
 import { createProvider, instanceLostMessage, isCloudApiProvider, isWorkerProvider, providerMetaOf } from './providers/index.js'
-import { ProviderError, providerIdOf } from './providers/provider.js'
+import { ProviderError, providerIdOf, sessionPolicyOf } from './providers/provider.js'
 import { publicCapabilitiesOf } from './providers/worker-connection.js'
 import { logText } from './redact.js'
 import { isTrustedEndpoint, requestShutdown } from './remote.js'
@@ -680,8 +680,7 @@ export class SessionManager {
       generationTier,
       runtimePlan,
       runtimePlanBinding,
-      vastSelection = null,
-      saladSelection = null,
+      ...providerArgs
     } = {},
   ) {
     // 设置里换了算力来源时，下一次启动必须换到新来源：活跃会话仍属于旧来源，
@@ -765,8 +764,7 @@ export class SessionManager {
         provider: desiredProvider,
         variantId: resolvedVariantId,
         runtimePlanBinding: binding,
-        vastSelection,
-        saladSelection,
+        ...providerArgs,
       })
     })().finally(() => {
       if (this.startingEpoch === epoch) {
@@ -831,7 +829,8 @@ export class SessionManager {
     // `remoteShutdown === false`（共享私有 Worker）绝不能发 /shutdown：那是别人的长驻服务，
     // 断开只应释放本地连接。Kaggle 由下面 teardown 统一发关机通知，这里保持原样跳过。
     const remoteShutdown = providerMetaOf(oldProvider?.id)?.remoteShutdown !== false
-    if (remoteShutdown && endpoint && token && (oldProvider?.id !== 'kaggle' || typeof oldProvider?.teardown !== 'function')) {
+    const handlesShutdownInTeardown = sessionPolicyOf(oldProvider).handlesShutdownInTeardown === true
+    if (remoteShutdown && endpoint && token && (!handlesShutdownInTeardown || typeof oldProvider?.teardown !== 'function')) {
       const ok = await this.deps
         .requestShutdown(endpoint, token, TIMEOUTS.remoteShutdownMs, this.ctx)
         .catch((error) => {
@@ -985,7 +984,7 @@ export class SessionManager {
   async provision(
     presetId,
     epoch,
-    { forceNew = false, provider, variantId, runtimePlanBinding = null, vastSelection = null, saladSelection = null } = {},
+    { forceNew = false, provider, variantId, runtimePlanBinding = null, ...providerArgs } = {},
   ) {
     try {
       // 启动前先读最新设置：工作台切换算力来源后（哪怕上一轮停在 error 态，不走 abandonActiveSession），
@@ -1087,8 +1086,7 @@ export class SessionManager {
           presetId,
           variantId,
           runtimePlanBinding,
-          vastSelection,
-          saladSelection,
+          ...providerArgs,
           onProgress: (event) => this.applyProvisionProgress(event),
         })
         const handle = provisioned?.handle ?? provisioned
@@ -1179,7 +1177,7 @@ export class SessionManager {
       }
       this.handle = handle
       this.kernelFolder = handle?.folderDir ?? null
-      if (this.provider.id === 'colab') this.session.remoteStartedAt = Date.now()
+      if (sessionPolicyOf(this.provider).startsBootImmediately) this.session.remoteStartedAt = Date.now()
 
       this.watch()
       return this.snapshot()
@@ -1324,15 +1322,16 @@ export class SessionManager {
   /** 会合轮询的一拍：具体协议由 provider 决定（Kaggle=ntfy，Colab=Jupyter 通道）。 */
   pollTunnel() {
     const epoch = this.epoch
-    // Kaggle 的超时收敛与日志尾在 tunnel-watcher 里；其它 provider 只在这里做通用超时判定。
+    const policy = sessionPolicyOf(this.provider)
+    // 由 provider 自管超时的来源（如 Kaggle 的 tunnel-watcher）跳过状态机通用超时判定。
     if (
-      this.provider.id !== 'kaggle' &&
+      !policy.ownsProvisionTimeout &&
       !this.session.readyAt &&
       (this.session.state === 'provisioning' || this.session.state === 'connecting') &&
       this.elapsedMs() > this.options.provisionTimeoutMs
     ) {
       const minutes = Math.round(this.options.provisionTimeoutMs / 60000)
-      this.fail(this.provider.id === 'colab' ? 'remote_start_timeout' : 'queue_timeout', `等待远端实例超时（${minutes} 分钟），点「唤醒」重试`)
+      this.fail(policy.provisionTimeoutCode ?? 'queue_timeout', `等待远端实例超时（${minutes} 分钟），点「唤醒」重试`)
       return Promise.resolve(null)
     }
     return Promise.resolve(this.provider.pollEndpoint(this, this.handle))

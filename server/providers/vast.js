@@ -445,6 +445,12 @@ export function createVastProvider({
     id: 'vast',
     kind: 'worker',
     label: 'Vast.ai',
+    sessionPolicy: Object.freeze({
+      maxHealthMissesBeforeReconnect: 10,
+      recoveryMode: 'window',
+      restorePolicy: 'destroy',
+      workerLabel: 'Vast',
+    }),
     sessionLabels: {
       provisioning: '正在按预算挑选 Vast 主机',
       handshake: 'Vast 实例已就绪，正在通过 SSH 隧道连接 Worker',

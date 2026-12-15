@@ -23,46 +23,17 @@ import {
   normalizeImageApiConfig,
   videoApiModelOf,
 } from '../shared/image-providers.js'
-import { ImageApiError, mapImageApiError } from './image-api.js'
+import {
+  ImageApiError,
+  mapImageApiError,
+  readApiPayload,
+  sleepWithAbort,
+  withApiTimeout,
+} from './image-api.js'
 
-/** 读取 JSON 响应体；非 JSON 时返回原文，交给错误映射展示。 */
-async function readPayload(response) {
-  const text = await response.text()
-  if (!text) return null
-  try {
-    return JSON.parse(text)
-  } catch {
-    return text.slice(0, 600)
-  }
-}
-
-/** 合并取消信号与超时信号（Node 20+ 支持 AbortSignal.any）。 */
-function withTimeout(signal, timeoutMs) {
-  const timeout = AbortSignal.timeout(Math.max(1000, Number(timeoutMs) || VIDEO.requestTimeoutMs))
-  return signal ? AbortSignal.any([signal, timeout]) : timeout
-}
-
-function sleep(ms, signal) {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      const error = new Error('aborted')
-      error.name = 'AbortError'
-      reject(error)
-      return
-    }
-    const timer = setTimeout(() => {
-      signal?.removeEventListener?.('abort', onAbort)
-      resolve()
-    }, ms)
-    function onAbort() {
-      clearTimeout(timer)
-      const error = new Error('aborted')
-      error.name = 'AbortError'
-      reject(error)
-    }
-    signal?.addEventListener?.('abort', onAbort, { once: true })
-  })
-}
+const readPayload = readApiPayload
+const withTimeout = (signal, timeoutMs) => withApiTimeout(signal, timeoutMs, VIDEO.requestTimeoutMs)
+const sleep = sleepWithAbort
 
 /** 把 base64 图片补成 data URL；按文件头识别 PNG / JPEG / WebP。 */
 function dataUrlOfImage(base64) {
@@ -175,6 +146,36 @@ export function probeMp4Size(buffer) {
   return found
 }
 
+const VIDEO_BODY_BUILDERS = Object.freeze({
+  wan({ model, request, frames, body }) {
+    const ratio = request.ratio || pickVideoRatio(model.ratios, request.width, request.height, model.defaultRatio)
+    body.image_size = wanImageSizeOf(ratio)
+    if (frames[0]) body.image = frames[0]
+    return body
+  },
+  minimax({ model, request, frames, body }) {
+    const duration = model.duration
+      ? Math.min(model.duration.max, Math.max(model.duration.min, Math.round(Number(request.duration) || model.duration.default)))
+      : null
+    if (duration !== null) body.duration = duration
+    if (Array.isArray(model.resolutions) && model.resolutions.length > 0) {
+      body.resolution = model.resolutions.includes(request.resolution)
+        ? request.resolution
+        : model.defaultResolution || model.resolutions[0]
+    }
+    body.ratio = Array.isArray(model.ratios) && model.ratios.includes(request.ratio)
+      ? request.ratio
+      : pickVideoRatio(model.ratios, request.width, request.height, model.defaultRatio)
+    if (frames.length > 0) {
+      body.images = frames.slice(0, 2).map((url, index) => ({
+        url,
+        role: index === 0 ? 'first_frame' : 'last_frame',
+      }))
+    }
+    return body
+  },
+})
+
 /**
  * 统一请求 → 视频提交体。
  *
@@ -195,34 +196,8 @@ export function buildVideoSubmitBody({ model, request }) {
   if (model.supportsSeed === true && Number.isFinite(Number(request.seed))) {
     body.seed = Math.round(Number(request.seed)) % 2147483647
   }
-
-  if (model.bodyStyle === 'wan') {
-    const ratio = request.ratio || pickVideoRatio(model.ratios, request.width, request.height, model.defaultRatio)
-    body.image_size = wanImageSizeOf(ratio)
-    if (frames[0]) body.image = frames[0]
-    return body
-  }
-
-  // MiniMax H3：时长 / 分辨率 / 画幅 + 首尾帧。
-  const duration = model.duration
-    ? Math.min(model.duration.max, Math.max(model.duration.min, Math.round(Number(request.duration) || model.duration.default)))
-    : null
-  if (duration !== null) body.duration = duration
-  if (Array.isArray(model.resolutions) && model.resolutions.length > 0) {
-    body.resolution = model.resolutions.includes(request.resolution)
-      ? request.resolution
-      : model.defaultResolution || model.resolutions[0]
-  }
-  body.ratio = Array.isArray(model.ratios) && model.ratios.includes(request.ratio)
-    ? request.ratio
-    : pickVideoRatio(model.ratios, request.width, request.height, model.defaultRatio)
-  if (frames.length > 0) {
-    body.images = frames.slice(0, 2).map((url, index) => ({
-      url,
-      role: index === 0 ? 'first_frame' : 'last_frame',
-    }))
-  }
-  return body
+  const builder = VIDEO_BODY_BUILDERS[model.bodyStyle] ?? VIDEO_BODY_BUILDERS.minimax
+  return builder({ model, request, frames, body })
 }
 
 /** 下载视频到临时文件，带体积与 content-type 护栏。 */
@@ -273,25 +248,19 @@ export async function downloadVideo(source, { signal, fetchImpl = fetch, tempDir
  * @param {Function} [input.onProgress] 阶段回调：`{ phase, elapsedMs }`
  * @returns {Promise<{ tempPath: string, bytes: number, ext: 'mp4', mediaType: 'video', width: number, height: number, duration: number|null, seed: number|null, seconds: number, requestId: string, modelId: string }>}
  */
-export async function generateCloudVideo({
+/** 硅基流动视频异步队列（/video/submit → /video/status）。 */
+async function requestSiliconFlowVideo({
+  vendor,
+  model,
   config,
+  normalized,
   request,
   tempDir,
   signal,
-  fetchImpl = fetch,
-  log = null,
-  onProgress = null,
+  fetchImpl,
+  log,
+  onProgress,
 }) {
-  const vendor = imageApiVendorOf(config?.vendor)
-  if (!vendor) {
-    throw new ImageApiError('video_api_unsupported', `未知的视频 API 服务商：${String(config?.vendor ?? '')}`)
-  }
-  const normalized = normalizeImageApiConfig(config, { allowInsecure: true })
-  const model = videoApiModelOf(vendor.id, config.model) ?? videoApiModelOf(vendor.id, normalized.model)
-  if (!model) {
-    throw new ImageApiError('video_api_unsupported', `${vendor.label} 不支持视频模型「${String(config.model ?? '')}」`)
-  }
-
   const baseUrl = (normalized.baseUrl || vendor.baseUrl).replace(/\/+$/, '')
   const headers = {
     Authorization: `Bearer ${config.apiKey}`,
@@ -410,4 +379,45 @@ export async function generateCloudVideo({
     requestId,
     modelId: model.id,
   }
+}
+
+const VIDEO_PROTOCOL_HANDLERS = Object.freeze({
+  'siliconflow-video': requestSiliconFlowVideo,
+})
+
+/**
+ * 提交视频任务并轮询到完成（按 `vendor.videoProtocol` 分派）。
+ *
+ * @param {object} input
+ * @param {{ vendor: string, model: string, baseUrl?: string, apiKey: string }} input.config
+ * @param {object} input.request `{ prompt, negativePrompt, width, height, duration, resolution, seed, frames }`
+ * @param {string} input.tempDir 结果视频落盘目录（JobQueue 的任务级临时目录）
+ * @param {AbortSignal} [input.signal]
+ * @param {Function} [input.fetchImpl] 测试注入
+ * @param {Function} [input.onProgress] 阶段回调：`{ phase, elapsedMs }`
+ * @returns {Promise<{ tempPath: string, bytes: number, ext: 'mp4', mediaType: 'video', width: number, height: number, duration: number|null, seed: number|null, seconds: number, requestId: string, modelId: string }>}
+ */
+export async function generateCloudVideo({
+  config,
+  request,
+  tempDir,
+  signal,
+  fetchImpl = fetch,
+  log = null,
+  onProgress = null,
+}) {
+  const vendor = imageApiVendorOf(config?.vendor)
+  if (!vendor) {
+    throw new ImageApiError('video_api_unsupported', `未知的视频 API 服务商：${String(config?.vendor ?? '')}`)
+  }
+  const normalized = normalizeImageApiConfig(config, { allowInsecure: true })
+  const model = videoApiModelOf(vendor.id, config.model) ?? videoApiModelOf(vendor.id, normalized.model)
+  if (!model) {
+    throw new ImageApiError('video_api_unsupported', `${vendor.label} 不支持视频模型「${String(config.model ?? '')}」`)
+  }
+  const handler = VIDEO_PROTOCOL_HANDLERS[vendor.videoProtocol]
+  if (!handler) {
+    throw new ImageApiError('video_api_unsupported', `${vendor.label} 未声明支持的视频协议：${String(vendor.videoProtocol ?? '')}`)
+  }
+  return handler({ vendor, model, config, normalized, request, tempDir, signal, fetchImpl, log, onProgress })
 }

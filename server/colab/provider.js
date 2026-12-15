@@ -116,6 +116,12 @@ export class ColabProvider {
     this.log = log
     this.manager = manager
     this.options = options
+    this.sessionPolicy = Object.freeze({
+      startsBootImmediately: true,
+      provisionTimeoutCode: 'remote_start_timeout',
+      enforceRemoteStartTimeout: true,
+      restorePolicy: 'attach',
+    })
     this.sessions = new Map()
     this.lastHandle = null
     this.keepAliveInFlight = null
@@ -672,6 +678,13 @@ export class ColabProvider {
       return '上次 Colab 申请状态尚未确认，请检查网络或到 Colab 网页确认无残留实例后重试'
     }
     return '旧 Colab 实例尚未释放，请检查网络或原账号后重试'
+  }
+
+  /** 启动前孤儿资源清理：只清理未登记到当前待恢复会话的残留 assignment。 */
+  async cleanupOrphans({ session = null } = {}) {
+    return this.cleanupAssignments({
+      preserveEndpoint: session?.provider === 'colab' ? session.handle?.assignmentEndpoint : null,
+    })
   }
 
   /** 启动时清理无恢复记录的 VM；每个实例独立记录，失败不会覆盖其它清理责任。 */

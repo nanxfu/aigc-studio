@@ -88,7 +88,7 @@ export function mapImageApiError(status, payload, vendorLabel = '生图 API', { 
   if (vendorCode === 30001 || /balance|insufficient|quota|余额|欠费/i.test(text)) {
     return new ImageApiError(
       code('insufficient_balance'),
-      `${vendorLabel} 账户余额不足或额度已用尽：请充值，或切换回 Kaggle / 私有 Worker`,
+      `${vendorLabel} 账户余额不足或额度已用尽：请充值，或切换其他可用算力来源`,
       { status },
     )
   }
@@ -123,7 +123,7 @@ export function mapImageApiError(status, payload, vendorLabel = '生图 API', { 
   if (status === 402) {
     return new ImageApiError(
       code('insufficient_balance'),
-      `${vendorLabel} 账户余额不足：请充值，或切换回 Kaggle / 私有 Worker`,
+      `${vendorLabel} 账户余额不足：请充值，或切换其他可用算力来源`,
       { status },
     )
   }
@@ -144,7 +144,7 @@ export function mapImageApiError(status, payload, vendorLabel = '生图 API', { 
 }
 
 /** 解析 JSON 响应体；非 JSON 时返回原文，交给错误映射展示。 */
-async function readPayload(response) {
+export async function readApiPayload(response) {
   const text = await response.text()
   if (!text) return null
   try {
@@ -155,10 +155,36 @@ async function readPayload(response) {
 }
 
 /** 合并取消信号与超时信号（Node 20+ 支持 AbortSignal.any）。 */
-function withTimeout(signal, timeoutMs) {
-  const timeout = AbortSignal.timeout(Math.max(1000, Number(timeoutMs) || IMAGE_API.requestTimeoutMs))
+export function withApiTimeout(signal, timeoutMs, fallbackMs = IMAGE_API.requestTimeoutMs) {
+  const timeout = AbortSignal.timeout(Math.max(1000, Number(timeoutMs) || fallbackMs))
   return signal ? AbortSignal.any([signal, timeout]) : timeout
 }
+
+/** 支持 AbortSignal 的异步等待。 */
+export function sleepWithAbort(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      const error = new Error('aborted')
+      error.name = 'AbortError'
+      reject(error)
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', onAbort)
+      resolve()
+    }, ms)
+    function onAbort() {
+      clearTimeout(timer)
+      const error = new Error('aborted')
+      error.name = 'AbortError'
+      reject(error)
+    }
+    signal?.addEventListener?.('abort', onAbort, { once: true })
+  })
+}
+
+const readPayload = readApiPayload
+const withTimeout = withApiTimeout
 
 /** 下载成图（URL 或 data URL），带体积与 content-type 护栏。 */
 export async function downloadImage(source, { signal, fetchImpl = fetch } = {}) {
@@ -245,26 +271,6 @@ function firstImageOf(payload) {
   }
 }
 
-/** SiliconFlow 各模型的推荐画幅（按比例就近选择，避免 API 拒绝任意尺寸）。 */
-const SILICONFLOW_SIZES = Object.freeze({
-  'Kwai-Kolors/Kolors': [
-    [1024, 1024],
-    [960, 1280],
-    [768, 1024],
-    [720, 1440],
-    [720, 1280],
-  ],
-  'Qwen/Qwen-Image': [
-    [1328, 1328],
-    [1664, 928],
-    [928, 1664],
-    [1472, 1140],
-    [1140, 1472],
-    [1584, 1056],
-    [1056, 1584],
-  ],
-})
-
 /** 从候选尺寸里挑长宽比最接近的一张；没有候选时返回 null。 */
 function pickSizeByRatio(candidates, width, height) {
   if (!Array.isArray(candidates) || candidates.length === 0) return null
@@ -272,64 +278,50 @@ function pickSizeByRatio(candidates, width, height) {
   let best = candidates[0]
   let bestDelta = Number.POSITIVE_INFINITY
   for (const item of candidates) {
-    const ratio = item[0] / item[1]
+    const w = Array.isArray(item) ? item[0] : item?.width
+    const h = Array.isArray(item) ? item[1] : item?.height
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) continue
+    const ratio = w / h
     const delta = Math.abs(Math.log(ratio / target))
     if (delta < bestDelta) {
-      best = item
+      best = [w, h]
       bestDelta = delta
     }
   }
-  return `${best[0]}x${best[1]}`
+  return Array.isArray(best) ? `${best[0]}x${best[1]}` : null
 }
 
-/** OpenAI 只接受固定画幅：按比例映射到最接近的合法尺寸。 */
-function openAiSizeOf(model, width, height) {
-  const ratio = Math.max(1, width) / Math.max(1, height)
-  if (String(model).startsWith('dall-e-3')) {
-    if (ratio > 1.2) return '1792x1024'
-    if (ratio < 0.83) return '1024x1792'
-    return '1024x1024'
-  }
-  if (ratio > 1.2) return '1536x1024'
-  if (ratio < 0.83) return '1024x1536'
-  return '1024x1024'
-}
-
-/** 统一请求 → OpenAI Images 兼容请求体。 */
-function openAiImagesBody({ vendor, model, request }) {
+/** 统一请求 → OpenAI Images 兼容请求体（尺寸、引导字段与响应格式均由共享清单驱动）。 */
+function openAiImagesBody({ vendor, modelMeta, model, request }) {
   const { prompt, negativePrompt, width, height, steps, cfg, seed } = request
   const body = {
     model,
     prompt,
     [vendor.countField]: 1,
   }
-  const size =
-    vendor.id === 'siliconflow'
-      ? pickSizeByRatio(SILICONFLOW_SIZES[model], width, height) ?? `${width}x${height}`
-      : vendor.id === 'openai'
-        ? openAiSizeOf(model, width, height)
-        : `${width}x${height}`
+  const size = Array.isArray(modelMeta?.sizeVariants) && modelMeta.sizeVariants.length > 0
+    ? pickSizeByRatio(modelMeta.sizeVariants, width, height) ?? `${width}x${height}`
+    : `${width}x${height}`
   body[vendor.sizeField] = size
   if (request.capabilities.supportsNegative && negativePrompt) body.negative_prompt = negativePrompt
   if (request.capabilities.supportsSteps && Number(steps) > 0) body.num_inference_steps = Math.round(Number(steps))
   if (request.capabilities.supportsGuidance && Number(cfg) > 0) {
-    // 硅基流动 Qwen-Image 用 cfg；Kolors 等模型仍用 guidance_scale。
-    const guidanceField = vendor.id === 'siliconflow' && model === 'Qwen/Qwen-Image' ? 'cfg' : 'guidance_scale'
+    const guidanceField = modelMeta?.guidanceField || 'guidance_scale'
     body[guidanceField] = Number(cfg)
   }
   if (request.capabilities.supportsSeed && Number.isFinite(Number(seed))) body.seed = Math.round(Number(seed)) % 2147483647
-  // gpt-image-1 恒返回 b64；DALL·E 3 需要显式要求，否则只有一小时有效的 URL。
-  if (vendor.responseFormat && vendor.id === 'openai' && String(model).startsWith('dall-e')) {
-    body.response_format = 'b64_json'
+  const responseFormat = modelMeta?.responseFormat ?? (typeof vendor.responseFormat === 'string' ? vendor.responseFormat : '')
+  if (responseFormat) {
+    body.response_format = responseFormat
   }
   return body
 }
 
 /** 提交 OpenAI Images 兼容请求并取回成图。 */
-async function requestOpenAiImages({ config, vendor, model, request, signal, fetchImpl }) {
+async function requestOpenAiImages({ config, vendor, modelMeta, model, request, signal, fetchImpl }) {
   const baseUrl = config.baseUrl || vendor.baseUrl
   const url = `${baseUrl.replace(/\/+$/, '')}/images/generations`
-  const body = openAiImagesBody({ vendor, model, request })
+  const body = openAiImagesBody({ vendor, modelMeta, model, request })
   const startedAt = Date.now()
   let response
   try {
@@ -657,6 +649,12 @@ async function requestModelScopeAsync({ config, vendor, model, request, signal, 
   }
 }
 
+const IMAGE_PROTOCOL_HANDLERS = Object.freeze({
+  'fal-queue': requestFalQueue,
+  'modelscope-async': requestModelScopeAsync,
+  'openai-images': requestOpenAiImages,
+})
+
 export async function generateCloudImage({ config, request, signal, fetchImpl = fetch, log = null }) {
   const vendor = imageApiVendorOf(config?.vendor)
   if (!vendor) throw new ImageApiError('image_api_unsupported', `未知的生图 API 服务商：${String(config?.vendor ?? '')}`)
@@ -664,6 +662,10 @@ export async function generateCloudImage({ config, request, signal, fetchImpl = 
   const model = imageApiModelOf(vendor.id, config.model) ?? imageApiModelOf(vendor.id, normalized.model)
   if (!model) {
     throw new ImageApiError('image_api_unsupported', `${vendor.label} 不支持模型「${String(config.model ?? '')}」`)
+  }
+  const handler = IMAGE_PROTOCOL_HANDLERS[vendor.protocol]
+  if (!handler) {
+    throw new ImageApiError('image_api_unsupported', `${vendor.label} 声明了未实现的协议：${String(vendor.protocol)}`)
   }
   const resolved = {
     vendor: vendor.id,
@@ -680,12 +682,7 @@ export async function generateCloudImage({ config, request, signal, fetchImpl = 
       supportsSteps: model.supportsSteps === true,
       supportsGuidance: model.supportsGuidance === true,
       supportsSeed: model.supportsSeed === true,
-    },  }
-  if (vendor.protocol === 'fal-queue') {
-    return requestFalQueue({ config: resolved, vendor, model: model.id, request: payload, signal, fetchImpl, log })
+    },
   }
-  if (vendor.protocol === 'modelscope-async') {
-    return requestModelScopeAsync({ config: resolved, vendor, model: model.id, request: payload, signal, fetchImpl, log })
-  }
-  return requestOpenAiImages({ config: resolved, vendor, model: model.id, request: payload, signal, fetchImpl })
+  return handler({ config: resolved, vendor, modelMeta: model, model: model.id, request: payload, signal, fetchImpl, log })
 }

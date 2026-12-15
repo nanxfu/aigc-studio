@@ -6,7 +6,7 @@
 import { TIMEOUTS } from '../../shared/contract.js'
 import { instanceLostMessage, isWorkerProvider } from '../providers/index.js'
 import { logText } from '../redact.js'
-import { remoteBootFailureCode } from '../providers/provider.js'
+import { remoteBootFailureCode, sessionPolicyOf } from '../providers/provider.js'
 import { fetchHealth } from '../remote.js'
 import { decideReadyHealthLoss, describeHealthPhase, isKernelEnded, remoteErrorCodeOf } from './health.js'
 import { formatDuration, isoNow, normalizeTunnelProvider } from './state.js'
@@ -90,7 +90,8 @@ function renewRecoveryWindow(mgr) {
 /** 执行一次 `/health` 检查并驱动健康/掉线状态推进。 */
 export async function checkHealth(mgr) {
   if (mgr.disposed || !mgr.session.endpointUrl) return
-  if (!mgr.session.readyAt && ['kaggle', 'colab'].includes(mgr.provider.id) &&
+  const policy = sessionPolicyOf(mgr.provider)
+  if (!mgr.session.readyAt && policy.enforceRemoteStartTimeout &&
     mgr.session.remoteStartedAt > 0 && Date.now() - mgr.session.remoteStartedAt > mgr.options.remoteStartTimeoutMs) {
     mgr.fail('remote_start_timeout', '远端已启动，但安装依赖或加载模型超时；请查看远端日志后重试')
     return
@@ -113,11 +114,11 @@ export async function checkHealth(mgr) {
     // 心跳失败是预期内的网络事件，按 debug 记录，避免代理抖动时刷屏。
     mgr.log.debug('健康检查失败', logText(error?.message ?? error, 200))
     mgr.healthMisses += 1
-    if (mgr.provider.id === 'salad' && mgr.session.readyAt) {
+    if (policy.warmingLossRecoverable && mgr.session.readyAt) {
       // 下载、CPU 卸载推理和网关切换都可能暂时阻塞 /health。按失联时长恢复，
       // 不以几次快速重试判死，更不能在 warming 时退回冷启动/reallocate 路径。
       mgr.healthLossStartedAt ||= Date.now()
-      mgr.session.detail = 'Salad Worker 心跳丢失，正在确认容器状态并重试'
+      mgr.session.detail = policy.heartbeatLostDetail
       if (mgr.healthMisses >= TIMEOUTS.readyHealthMissesBeforeCheck) {
         void handleReadyHealthLoss(mgr, epoch, mgr.healthEpoch)
       }
@@ -153,7 +154,7 @@ export async function checkHealth(mgr) {
         return
       }
       mgr.session.detail = '重新获取隧道地址后仍在重试握手'
-    } else if (mgr.healthMisses >= (mgr.provider.id === 'vast' ? 10 : 5)) {
+    } else if (mgr.healthMisses >= policy.maxHealthMissesBeforeReconnect) {
       // 隧道可能重建：记录当前失效地址冷却时间，回到等待上报状态重新取地址。
       // Vast SSH 隧道 ConnectTimeout=15s 且容器 Worker 启动需数秒，给足 10 次（~25s）避免 12s 误判打断。
       const lostUrl = mgr.session.endpointUrl
@@ -194,8 +195,9 @@ export async function checkHealth(mgr) {
 export async function handleReadyHealthLoss(mgr, expectedEpoch = mgr.epoch, healthToken = mgr.healthEpoch) {
   if (mgr.livenessCheck) return mgr.livenessCheck
   const epoch = expectedEpoch
+  const policy = sessionPolicyOf(mgr.provider)
   const recoverable = () => mgr.session.state === 'ready'
-    || (mgr.provider.id === 'salad' && mgr.session.state === 'warming' && Boolean(mgr.session.readyAt))
+    || (policy.warmingLossRecoverable && mgr.session.state === 'warming' && Boolean(mgr.session.readyAt))
   if (!mgr.canPoll(epoch) || !recoverable() || healthToken !== mgr.healthEpoch) return null
   mgr.livenessCheck = (async () => {
     try {
@@ -214,11 +216,8 @@ export async function handleReadyHealthLoss(mgr, expectedEpoch = mgr.epoch, heal
           // 长驻 Worker 没有「实例被回收」这一说：连不上或 Token 失效都是连接层问题，
           // 用 worker_unreachable / worker_unauthorized 让界面给出可执行的修复动作。
           const code = result.status === 'worker_unauthorized' ? 'worker_unauthorized' : 'worker_unreachable'
-          const salad = mgr.provider.id === 'salad'
           const message = code === 'worker_unauthorized'
-            ? (salad
-              ? 'Salad Worker 鉴权失败：容器已创建但 Token 不匹配，请停止后重新连接'
-              : '私有 Worker 鉴权失败：请在设置里重新填写 Token 后点「连接」重试')
+            ? policy.unauthorizedMessage
             : instanceLostMessage(mgr.provider.id)
           mgr.fail(code, message)
           return
@@ -250,8 +249,8 @@ export async function handleReadyHealthLoss(mgr, expectedEpoch = mgr.epoch, heal
             return
           }
         }
-        if (mgr.provider.id === 'salad' || mgr.provider.id === 'vast') {
-          const label = mgr.provider.id === 'vast' ? 'Vast' : 'Salad'
+        if (policy.recoveryMode === 'window') {
+          const label = policy.workerLabel
           mgr.healthLossStartedAt ||= Date.now()
           const lostForMs = Date.now() - mgr.healthLossStartedAt
           if (lostForMs >= mgr.options.recoveryTimeoutMs) {
@@ -270,16 +269,14 @@ export async function handleReadyHealthLoss(mgr, expectedEpoch = mgr.epoch, heal
           mgr.log.warn(`worker_heartbeat_giveup attempts=${mgr.reconnectAttempts} status=${status ?? 'unknown'}`)
           mgr.fail(
             'health_failed',
-            mgr.provider.id === 'salad'
-              ? 'Salad Worker 心跳连续丢失：容器可能被抢占或网关仍在切换；请点「连接」重新创建实例'
+            policy.warmingLossRecoverable
+              ? `${policy.workerLabel} Worker 心跳连续丢失：容器可能被抢占或网关仍在切换；请点「连接」重新创建实例`
               : `私有 Worker 心跳连续丢失（地址仍为 ${mgr.session.endpointUrl ?? '未知'}）：请检查 Worker 日志与网络后点「连接」重试`,
           )
           return
         }
         mgr.healthMisses = 0
-        mgr.session.detail = mgr.provider.id === 'salad'
-          ? 'Salad Worker 心跳丢失，正在重试'
-          : '私有 Worker 心跳丢失，正在重试'
+        mgr.session.detail = policy.heartbeatLostRetryDetail
         mgr.startHealthLoop()
         return
       }
