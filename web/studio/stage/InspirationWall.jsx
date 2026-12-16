@@ -1951,17 +1951,21 @@ export function InspirationWall({
         ) : error && items.length === 0 ? (
           <div className="ofs-inspire-fallback" role="status">
             <div className="ofs-inspire-error-box">
-              <Icon name="alert" size={18} />
-              <p className="ofs-inspire-error-title">{t('studio.inspire.loadFailedTitle')}</p>
+              <span className="ofs-inspire-state-icon is-error" aria-hidden="true">
+                <Icon name="alert" size={20} />
+              </span>
+              <h3 className="ofs-inspire-error-title">{t('studio.inspire.loadFailedTitle')}</h3>
               <p className="ofs-inspire-error-msg">{error}</p>
-              <button
-                type="button"
-                className="ofs-inspire-retry-btn"
-                onClick={() => reload({ force: true })}
-              >
-                <Icon name="refresh" size={13} />
-                <span>{t('studio.inspire.retry')}</span>
-              </button>
+              <div className="ofs-inspire-empty-actions">
+                <button
+                  type="button"
+                  className="ofs-inspire-retry-btn is-primary"
+                  onClick={() => reload({ force: true })}
+                >
+                  <Icon name="refresh" size={13} />
+                  <span>{t('studio.inspire.retry')}</span>
+                </button>
+              </div>
             </div>
             {fallbackKeys.length > 0 && typeof onUseText === 'function' ? (
               <div className="ofs-inspire-local-wrap">
@@ -1972,20 +1976,27 @@ export function InspirationWall({
         ) : !loading && items.length === 0 ? (
           <div className="ofs-inspire-fallback" role="status">
             <div className="ofs-inspire-error-box">
-              <Icon name={isBookmarksView ? 'bookmark' : (feedType === 'video' ? 'film' : 'image')} size={24} />
-              <p className="ofs-inspire-error-title">
-                {t(isBookmarksView && activeFilterCount === 0 ? 'studio.inspire.bookmarksEmptyTitle' : 'studio.inspire.emptyTitle')}
-              </p>
+              <span className="ofs-inspire-state-icon" aria-hidden="true">
+                <Icon
+                  name={activeFilterCount > 0 ? 'search' : isBookmarksView ? 'bookmark' : (feedType === 'video' ? 'film' : 'image')}
+                  size={20}
+                />
+              </span>
+              <h3 className="ofs-inspire-error-title">
+                {t(activeFilterCount > 0
+                  ? 'studio.inspire.emptyFilteredTitle'
+                  : (isBookmarksView ? 'studio.inspire.bookmarksEmptyTitle' : 'studio.inspire.emptyTitle'))}
+              </h3>
               <p className="ofs-inspire-error-msg">
-                {t(isBookmarksView
-                  ? (activeFilterCount > 0 ? 'studio.inspire.emptyFilteredHint' : 'studio.inspire.bookmarksEmptyHint')
-                  : (activeFilterCount > 0 ? 'studio.inspire.emptyFilteredHint' : 'studio.inspire.emptyHint'))}
+                {t(activeFilterCount > 0
+                  ? 'studio.inspire.emptyFilteredHint'
+                  : (isBookmarksView ? 'studio.inspire.bookmarksEmptyHint' : 'studio.inspire.emptyHint'))}
               </p>
               <div className="ofs-inspire-empty-actions">
                 {activeFilterCount > 0 ? (
                   <button
                     type="button"
-                    className="ofs-inspire-retry-btn"
+                    className="ofs-inspire-retry-btn is-primary"
                     onClick={clearAllFilterTerms}
                   >
                     <Icon name="close" size={12} />
@@ -1995,24 +2006,48 @@ export function InspirationWall({
                 {isBookmarksView ? (
                   <button
                     type="button"
-                    className="ofs-inspire-retry-btn"
+                    className={`ofs-inspire-retry-btn${activeFilterCount === 0 ? ' is-primary' : ''}`}
                     onClick={() => setViewMode('feed')}
                   >
                     <Icon name="sparkles" size={13} />
                     <span>{t('studio.inspire.bookmarksBackToFeed')}</span>
                   </button>
-                ) : null}
-                {nextCursor ? (
-                  <button
-                    type="button"
-                    className="ofs-inspire-retry-btn"
-                    disabled={loadingMore}
-                    onClick={() => { if (!feed.isFetchingNextPage) void feed.fetchNextPage() }}
-                  >
-                    <Icon name="refresh" size={13} />
-                    <span>{t(loadingMore ? 'studio.inspire.loadingMore' : 'studio.inspire.scanNextPage')}</span>
-                  </button>
-                ) : null}
+                ) : (
+                  <>
+                    {period !== 'AllTime' && (activeFilterCount === 0 || !nextCursor) ? (
+                      <button
+                        type="button"
+                        className={`ofs-inspire-retry-btn${activeFilterCount === 0 ? ' is-primary' : ''}`}
+                        onClick={() => setPeriod('AllTime')}
+                      >
+                        <Icon name="clock" size={13} />
+                        <span>{t('studio.inspire.showAllTime')}</span>
+                      </button>
+                    ) : null}
+                    {nextCursor ? (
+                      <button
+                        type="button"
+                        className={`ofs-inspire-retry-btn${activeFilterCount === 0 && period === 'AllTime' ? ' is-primary' : ''}`}
+                        disabled={loadingMore}
+                        onClick={() => { if (!feed.isFetchingNextPage) void feed.fetchNextPage() }}
+                      >
+                        <Icon name="refresh" size={13} className={loadingMore ? 'is-spinning' : undefined} />
+                        <span>{t(loadingMore ? 'studio.inspire.loadingMore' : 'studio.inspire.scanNextPage')}</span>
+                      </button>
+                    ) : null}
+                    {activeFilterCount === 0 && period === 'AllTime' && !nextCursor ? (
+                      <button
+                        type="button"
+                        className="ofs-inspire-retry-btn is-primary"
+                        disabled={busy}
+                        onClick={() => reload({ force: true })}
+                      >
+                        <Icon name="refresh" size={13} />
+                        <span>{t('studio.inspire.refresh')}</span>
+                      </button>
+                    ) : null}
+                  </>
+                )}
               </div>
             </div>
             {!isBookmarksView && fallbackKeys.length > 0 && typeof onUseText === 'function' ? (

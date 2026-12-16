@@ -3951,6 +3951,8 @@
 .ofs-inspire-scroll {
   flex: 1 1 auto;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 22px 24px 24px;
@@ -4310,7 +4312,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  margin-top: 4px;
+  margin-top: 16px;
 }
 
 .ofs-inspire-footer-error {
@@ -4326,60 +4328,197 @@
   appearance: none;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 7px 14px;
+  min-height: 34px;
+  padding: 6px 14px;
   border-radius: 999px;
   border: 1px solid var(--ofs-card-border);
   background: var(--ofs-card-solid);
-  color: var(--ofs-ink);
+  color: var(--ofs-ink-2);
   font-size: 12px;
   font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
-  transition: border-color 140ms ease, transform 120ms ease;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease,
+    color 140ms ease,
+    transform 100ms var(--ofs-ease-press);
 }
 
-.ofs-inspire-more-btn:hover,
-.ofs-inspire-retry-btn:hover {
-  border-color: color-mix(in oklab, var(--ofs-ink) 32%, transparent);
+.ofs-inspire-more-btn:hover:not(:disabled),
+.ofs-inspire-retry-btn:hover:not(:disabled) {
+  color: var(--ofs-ink);
+  border-color: color-mix(in oklab, var(--ofs-ink) 28%, transparent);
+  background: var(--ofs-sunken);
+}
+
+.ofs-inspire-more-btn:active:not(:disabled),
+.ofs-inspire-retry-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.ofs-inspire-more-btn:focus-visible,
+.ofs-inspire-retry-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
+}
+
+.ofs-inspire-more-btn:disabled,
+.ofs-inspire-retry-btn:disabled {
+  opacity: 0.56;
+  cursor: default;
+}
+
+.ofs-inspire-retry-btn.is-primary {
+  border-color: color-mix(in oklab, var(--ofs-ink) 22%, transparent);
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-ink);
+  font-weight: 600;
+}
+
+.ofs-inspire-retry-btn.is-primary:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--ofs-ink) 36%, transparent);
+  background: color-mix(in oklab, var(--ofs-ink) 11%, var(--ofs-card-solid));
+}
+
+.ofs-inspire-retry-btn .ofs-icon.is-spinning {
+  animation: ofs-spin 0.85s linear infinite;
 }
 
 .ofs-inspire-fallback {
-  max-width: 560px;
-  margin: clamp(24px, 6vh, 64px) auto;
+  width: 100%;
+  max-width: 480px;
+  margin: auto;
+  padding: clamp(12px, 3vh, 32px) 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 28px;
+  gap: 24px;
 }
 
 .ofs-inspire-error-box {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
   text-align: center;
   padding: 0;
-  max-width: 420px;
+  width: 100%;
+  max-width: 440px;
   color: var(--ofs-ink-2);
 }
 
+.ofs-inspire-state-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 14px;
+  border-radius: var(--ofs-r-md);
+  border: 1px solid var(--ofs-card-border);
+  background: var(--ofs-card-solid);
+  color: var(--ofs-ink-2);
+}
+
+.ofs-inspire-state-icon.is-error {
+  border-color: color-mix(in oklab, var(--ofs-error) 28%, transparent);
+  background: var(--ofs-error-soft);
+  color: var(--ofs-error);
+}
+
 .ofs-inspire-error-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
   color: var(--ofs-ink);
+  text-wrap: balance;
 }
 
 .ofs-inspire-error-msg {
-  margin: 0 0 6px;
-  font-size: 12px;
+  margin: 0;
+  max-width: 44ch;
+  font-size: 12.5px;
+  line-height: 1.55;
   color: var(--ofs-ink-3);
+  text-wrap: pretty;
 }
 
 .ofs-inspire-local-wrap {
   width: 100%;
-  padding-top: 24px;
-  border-top: 1px solid var(--ofs-hairline);
+  padding: 18px 20px 16px;
+  border-radius: var(--ofs-r-md);
+  border: 1px solid var(--ofs-card-border);
+  background: color-mix(in oklab, var(--ofs-card-solid) 72%, transparent);
+  text-align: center;
+}
+
+.ofs-inspire-local-wrap .ofs-examples {
+  margin-top: 0;
+  gap: 8px;
+}
+
+.ofs-inspire-local-wrap .ofs-examples-label {
+  margin-bottom: 2px;
+  font-size: 11.5px;
+  font-weight: 550;
+  letter-spacing: 0.02em;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-inspire-local-wrap .ofs-example {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 5px 12px;
+  background: var(--ofs-card-solid);
+  border-color: var(--ofs-card-border);
+  color: var(--ofs-ink-2);
+  font-weight: 500;
+}
+
+.ofs-inspire-local-wrap .ofs-example:hover {
+  border-color: color-mix(in oklab, var(--ofs-ink) 26%, transparent);
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-ink);
+}
+
+.ofs-inspire-local-wrap .ofs-example.is-chosen {
+  border-color: color-mix(in oklab, var(--ofs-ink) 28%, transparent);
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-ink);
+  font-weight: 600;
+}
+
+.ofs-inspire-local-wrap .ofs-example:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
+}
+
+.ofs-inspire-local-wrap .ofs-inspiration-preview {
+  min-height: 3.1em;
+  max-width: 44ch;
+  margin: 12px auto 0;
+  padding: 0 4px;
+  color: var(--ofs-ink-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.ofs-inspire-local-wrap .ofs-inspiration-status {
+  min-height: 1.4em;
+  margin: 6px 0 0;
+  color: var(--ofs-ink-2);
+  font-size: 11.5px;
+}
+
+.ofs-inspire-local-wrap .ofs-inspiration-status:empty {
+  min-height: 0;
+  margin-top: 0;
 }
 
 /* ── 沉浸式灵感大图预览弹窗 ───────────────────────────────────────── */
@@ -5247,12 +5386,16 @@
   .ofs-inspire-card-prompt { display: none; }
   .ofs-inspire-model-pill { max-width: 100%; padding: 3px 6px; font-size: 10px; }
   .ofs-inspire-stat { display: none; }
+  .ofs-inspire-fallback { gap: 18px; }
+  .ofs-inspire-local-wrap { padding: 14px; }
 }
 @media (hover: none) {
   .ofs-inspire-applied-pill { display: none; }
   .ofs-inspire-suggest-exc { opacity: 0.78; }
   .ofs-inspire-card-overlay { opacity: 1; background: linear-gradient(180deg, rgb(0 0 0 / 28%), transparent 35%, transparent 65%, rgb(0 0 0 / 40%)); }
-  .ofs-inspire-quick-btn { min-height: 44px; }
+  .ofs-inspire-quick-btn,
+  .ofs-inspire-retry-btn,
+  .ofs-inspire-local-wrap .ofs-example { min-height: 44px; }
 }
 @media (max-width: 860px) {
   .ofs-inspire-modal-backdrop { padding: 12px; }

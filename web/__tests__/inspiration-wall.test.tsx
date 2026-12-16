@@ -122,7 +122,11 @@ const LABELS: Record<string, string> = {
   'studio.inspire.loadFailed': '请检查网络连接后重试',
   'studio.inspire.emptyTitle': '这个范围内还没有灵感',
   'studio.inspire.emptyHint': '试试其他时间范围',
+  'studio.inspire.emptyFilteredTitle': '没有找到匹配的灵感',
   'studio.inspire.emptyFilteredHint': '当前筛选条件下没有匹配作品，可以清空或调整筛选标签。',
+  'studio.inspire.showAllTime': '查看全部时间',
+  'studio.inspire.scanNextPage': '继续向后查找',
+  'studio.inspire.loadFailedTitle': '灵感流暂时无法加载',
   'studio.inspire.retry': '重试',
   'studio.inspire.imageFailed': '图片暂时无法显示',
   'studio.inspire.imageLoading': '正在加载画面…',
@@ -631,5 +635,73 @@ describe('InspirationWall interactions', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '清空筛选' }))
     expect(container.querySelector('.ofs-inspire-active-strip')).toBeNull()
+  })
+
+  it('renders dedicated 404 filtered title and recovery actions for empty states', async () => {
+    api.fetchInspirations
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { items: [], nextCursor: 'page-2', stale: false },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { items: [makeItem('all-1')], nextCursor: null, stale: false },
+      })
+
+    const { container } = renderWithQuery(
+      <InspirationWall
+        t={t}
+        fallbackKeys={['studio.inspire.1']}
+        onUseText={vi.fn()}
+        onApplyItem={vi.fn()}
+      />,
+    )
+
+    // Unfiltered empty on default period (Week) offers "查看全部时间" and "继续向后查找".
+    await screen.findByRole('heading', { name: '这个范围内还没有灵感' })
+    expect(container.querySelector('.ofs-inspire-state-icon')).not.toBeNull()
+    expect(container.querySelector('.ofs-inspire-local-wrap')).not.toBeNull()
+    expect(screen.getByRole('button', { name: '继续向后查找' })).toBeInTheDocument()
+
+    // Switch to AllTime via quick recovery action.
+    fireEvent.click(screen.getByRole('button', { name: '查看全部时间' }))
+    await waitFor(() => expect(container.querySelectorAll('.ofs-inspire-card')).toHaveLength(1))
+
+    // Filtered empty shows dedicated 404 heading and primary Clear action.
+    api.fetchInspirations
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { items: [], nextCursor: null, stale: false },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { items: [makeItem('all-1')], nextCursor: null, stale: false },
+      })
+    fireEvent.click(screen.getByRole('button', { name: '标签与关键词筛选' }))
+    const includeInput = screen.getByRole('combobox', { name: '包含' })
+    fireEvent.change(includeInput, { target: { value: 'missing-tag' } })
+    fireEvent.keyDown(includeInput, { key: 'Enter' })
+
+    await screen.findByRole('heading', { name: '没有找到匹配的灵感' })
+    const emptyClearButtons = screen.getAllByRole('button', { name: '清空筛选' })
+    expect(emptyClearButtons.at(-1)).toHaveClass('is-primary')
+    fireEvent.click(emptyClearButtons.at(-1)!)
+    await waitFor(() => expect(container.querySelectorAll('.ofs-inspire-card')).toHaveLength(1))
+
+    // Error state with empty feed shows error icon badge and retry action.
+    api.fetchInspirations.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      message: 'Network down',
+    })
+    fireEvent.change(includeInput, { target: { value: 'err-tag' } })
+    fireEvent.keyDown(includeInput, { key: 'Enter' })
+    await screen.findByRole('heading', { name: '灵感流暂时无法加载' })
+    expect(container.querySelector('.ofs-inspire-state-icon.is-error')).not.toBeNull()
+    expect(screen.getByRole('button', { name: '重试' })).toHaveClass('is-primary')
   })
 })
