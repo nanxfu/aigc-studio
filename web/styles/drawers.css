@@ -4759,6 +4759,73 @@ progress.ofs-shelf-progress-bar::-moz-progress-bar { background: var(--ofs-ink);
 }
 
 /* ── 设置弹窗 → MCP 接入中心 & 队列来源徽标 ─────────────────── */
+.ofs-mcp-settings .ofs-settings-status-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+
+.ofs-mcp-settings .ofs-settings-status.is-warn {
+  border-color: color-mix(in oklab, var(--ofs-warn) 28%, transparent);
+  background: var(--ofs-warn-soft);
+  color: var(--ofs-warn-ink);
+}
+
+.ofs-mcp-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.ofs-mcp-refresh-icon.is-spinning {
+  animation: ofs-mcp-spin 850ms linear infinite;
+}
+
+@keyframes ofs-mcp-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.ofs-mcp-skeleton {
+  gap: 14px;
+}
+
+.ofs-mcp-skeleton-bar,
+.ofs-mcp-skeleton-line,
+.ofs-mcp-skeleton-row,
+.ofs-mcp-skeleton-block {
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-sunken);
+  border: 1px solid var(--ofs-hairline);
+}
+
+.ofs-mcp-skeleton-bar {
+  height: 38px;
+}
+
+.ofs-mcp-skeleton-line {
+  height: 14px;
+  width: 72%;
+  border-radius: 6px;
+}
+
+.ofs-mcp-skeleton-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ofs-mcp-skeleton-row {
+  height: 54px;
+}
+
+.ofs-mcp-skeleton-block {
+  height: 108px;
+}
+
 .ofs-mcp-client-list {
   display: flex;
   flex-direction: column;
@@ -4772,8 +4839,17 @@ progress.ofs-shelf-progress-bar::-moz-progress-bar { background: var(--ofs-ink);
   gap: 12px;
   padding: 10px 12px;
   border: 1px solid var(--ofs-hairline);
-  border-radius: 10px;
+  border-radius: var(--ofs-r-sm);
   background: var(--ofs-sunken);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.ofs-mcp-client-row.is-state-outdated {
+  border-color: color-mix(in oklab, var(--ofs-warn) 28%, transparent);
+}
+
+.ofs-mcp-client-row.is-state-invalid_json {
+  border-color: color-mix(in oklab, var(--ofs-error) 28%, transparent);
 }
 
 .ofs-mcp-client-info {
@@ -4801,7 +4877,7 @@ progress.ofs-shelf-progress-bar::-moz-progress-bar { background: var(--ofs-ink);
   display: inline-flex;
   align-items: center;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--ofs-r-pill);
   border: 1px solid var(--ofs-hairline);
   font-size: 10.5px;
   line-height: 1.5;
@@ -4824,6 +4900,13 @@ progress.ofs-shelf-progress-bar::-moz-progress-bar { background: var(--ofs-ink);
   color: var(--ofs-error);
 }
 
+.ofs-mcp-client-path-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .ofs-mcp-client-path {
   font-family: var(--ofs-font-mono);
   font-size: 11px;
@@ -4833,9 +4916,45 @@ progress.ofs-shelf-progress-bar::-moz-progress-bar { background: var(--ofs-ink);
   white-space: nowrap;
 }
 
+.ofs-mcp-path-copy {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ofs-ink-3);
+  cursor: pointer;
+  transition: color 140ms ease, background-color 140ms ease, border-color 140ms ease;
+}
+
+.ofs-mcp-path-copy:hover {
+  color: var(--ofs-ink);
+  background: var(--ofs-card-solid);
+  border-color: var(--ofs-hairline);
+}
+
+.ofs-mcp-path-copy:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus);
+}
+
+.ofs-mcp-path-copy[data-copied="true"] {
+  color: var(--ofs-ok);
+  border-color: color-mix(in oklab, var(--ofs-ok) 35%, transparent);
+  background: var(--ofs-card-solid);
+}
+
 .ofs-mcp-client-err {
   margin: 0;
   font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .ofs-mcp-client-actions {
@@ -4845,18 +4964,26 @@ progress.ofs-shelf-progress-bar::-moz-progress-bar { background: var(--ofs-ink);
   flex-shrink: 0;
 }
 
+.ofs-mcp-client-actions .ofs-chip.is-warn-action {
+  border-color: color-mix(in oklab, var(--ofs-warn) 42%, transparent);
+  color: var(--ofs-warn-ink);
+}
+
 .ofs-mcp-snippet {
   margin: 0;
   padding: 10px 12px;
   border: 1px solid var(--ofs-hairline);
-  border-radius: 10px;
+  border-radius: var(--ofs-r-sm);
   background: var(--ofs-sunken);
   font-family: var(--ofs-font-mono);
   font-size: 11px;
   line-height: 1.55;
+  tab-size: 2;
   color: var(--ofs-ink);
   overflow-x: auto;
   white-space: pre;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ofs-ink-4) transparent;
 }
 
 .ofs-mcp-copy-btn[data-copied="true"] {
@@ -4870,15 +4997,25 @@ progress.ofs-shelf-progress-bar::-moz-progress-bar { background: var(--ofs-ink);
 
 .ofs-mcp-env-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 12px;
   font-size: 11.5px;
 }
 
 .ofs-mcp-env-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   color: var(--ofs-ink-2);
   flex-shrink: 0;
+}
+
+.ofs-mcp-env-val-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
 .ofs-mcp-env-val {
@@ -4899,6 +5036,21 @@ progress.ofs-shelf-progress-bar::-moz-progress-bar { background: var(--ofs-ink);
   color: var(--ofs-warn-ink);
 }
 
+.ofs-mcp-activity-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.ofs-mcp-empty {
+  margin: 0;
+  padding: 12px;
+  border: 1px dashed var(--ofs-hairline);
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink-2);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
 .ofs-mcp-activity-list {
   display: flex;
   flex-direction: column;
@@ -4907,23 +5059,45 @@ progress.ofs-shelf-progress-bar::-moz-progress-bar { background: var(--ofs-ink);
 
 .ofs-mcp-activity-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
-  padding: 6px 10px;
+  padding: 7px 10px;
   border: 1px solid var(--ofs-hairline);
   border-radius: 8px;
   background: var(--ofs-sunken);
   font-size: 11.5px;
 }
 
+.ofs-mcp-activity-row > .ofs-dot {
+  margin-top: 5px;
+  flex-shrink: 0;
+}
+
+.ofs-mcp-activity-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ofs-mcp-activity-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .ofs-mcp-activity-tool {
   font-family: var(--ofs-font-mono);
   font-weight: 500;
   color: var(--ofs-ink);
+  flex-shrink: 0;
 }
 
 .ofs-mcp-activity-meta {
   color: var(--ofs-ink-2);
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4932,8 +5106,50 @@ progress.ofs-shelf-progress-bar::-moz-progress-bar { background: var(--ofs-ink);
 .ofs-mcp-activity-time {
   font-family: var(--ofs-font-mono);
   font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
   color: var(--ofs-ink-2);
   flex-shrink: 0;
+}
+
+.ofs-mcp-activity-error {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ofs-error);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 660px) {
+  .ofs-mcp-client-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .ofs-mcp-client-actions {
+    justify-content: flex-end;
+  }
+
+  .ofs-mcp-env-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+  }
+
+  .ofs-mcp-env-val-wrap {
+    max-width: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .ofs-mcp-settings .ofs-settings-text-btn {
+    min-height: 44px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ofs-mcp-refresh-icon.is-spinning {
+    animation: none;
+  }
 }
 
 .ofs-queue-mcp-badge {

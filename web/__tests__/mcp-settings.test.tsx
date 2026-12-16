@@ -9,6 +9,7 @@ const DICT: Record<string, string> = {
   'settings.mcp.loadFailed': '读取 MCP 接入状态失败',
   'settings.mcp.refresh': '重新检测',
   'settings.mcp.refreshing': '检测中…',
+  'settings.mcp.refreshFailed': '重新检测 MCP 状态失败',
   'settings.mcp.working': '写入中…',
   'settings.mcp.intro': '暴露工作室能力给外部客户端',
   'settings.mcp.status.ready': 'MCP 环境就绪，等待外部客户端连接',
@@ -26,19 +27,29 @@ const DICT: Record<string, string> = {
   'settings.mcp.client.update': '更新配置',
   'settings.mcp.client.reinstall': '重新写入',
   'settings.mcp.client.remove': '移除',
-  'settings.mcp.manual.title': '标准配置 JSON 与环境检查',
+  'settings.mcp.client.copyPath': '复制路径',
+  'settings.mcp.client.pathCopied': '已复制配置路径',
+  'settings.mcp.env.title': '运行环境自检',
+  'settings.mcp.manual.title': '手动配置 JSON',
   'settings.mcp.snippet.copy': '复制 JSON',
   'settings.mcp.snippet.copied': '已复制 MCP 配置',
   'settings.mcp.env.node': 'Node.js 运行时',
   'settings.mcp.env.nodeTooOld': '需 ≥ 20',
   'settings.mcp.env.nodeMissing': '未检测到',
   'settings.mcp.env.script': 'MCP 入口脚本',
+  'settings.mcp.env.scriptMissing': '未找到脚本文件',
   'settings.mcp.env.runtime': '本地发现文件',
   'settings.mcp.env.runtimeReady': 'runtime.json 已就绪',
   'settings.mcp.env.runtimeMissing': 'runtime.json 未生成',
   'settings.mcp.activity.title': '最近外部联动动态',
   'settings.mcp.activity.count': '本次运行累计 {count} 次 MCP 请求',
   'settings.mcp.activity.empty': '暂无外部调用记录',
+  'settings.mcp.job.done': '已完成',
+  'settings.mcp.job.failed': '失败',
+  'settings.mcp.job.cancelled': '已取消',
+  'settings.mcp.job.running': '运行中',
+  'settings.mcp.job.outputs': '{count} 个输出',
+  'studio.settings.retry': '重试',
 }
 
 function t(key: string) {
@@ -56,7 +67,9 @@ const SAMPLE_DATA: McpStatusPayload = {
     runtimeReason: 'ready',
     node: { available: true, version: '24.0.0', major: 24, ok: true },
   },
-  snippet: { mcpServers: { 'aigc-studio': { command: 'node', args: ['D:\\aigc-studio\\mcp\\server.mjs'] } } },
+  snippet: {
+    mcpServers: { 'aigc-studio': { command: 'node', args: ['D:\\aigc-studio\\mcp\\server.mjs'] } },
+  },
   snippetText: '{\n  "mcpServers": {}\n}',
   clients: [
     {
@@ -174,5 +187,50 @@ describe('SettingsMcpView', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '重新检测' }))
     expect(onRefresh).toHaveBeenCalledTimes(1)
+
+    // 复制单个客户端配置路径
+    fireEvent.click(screen.getByRole('button', { name: '复制路径 · Cursor' }))
+    expect(copyText).toHaveBeenCalledWith('C:\\Users\\demo\\.cursor\\mcp.json')
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('已复制配置路径'))
+  })
+
+  it('渲染加载骨架屏、错误重试状态与失败任务详情', () => {
+    const onRetry = vi.fn()
+    const { rerender } = render(<SettingsMcpView t={t} status="loading" />)
+    expect(screen.getByLabelText('正在检查 MCP 环境与客户端配置…')).toHaveAttribute(
+      'aria-busy',
+      'true',
+    )
+
+    rerender(<SettingsMcpView t={t} status="error" errorMessage="ECONNREFUSED" onRetry={onRetry} />)
+    expect(screen.getByRole('alert').textContent).toContain('ECONNREFUSED')
+    fireEvent.click(screen.getByRole('button', { name: '重试' }))
+    expect(onRetry).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <SettingsMcpView
+        t={t}
+        status="ready"
+        data={{
+          ...SAMPLE_DATA,
+          activity: {
+            ...SAMPLE_DATA.activity,
+            recentJobs: [
+              {
+                id: 'j_fail',
+                status: 'failed',
+                tool: 'generate',
+                presetId: 'sdxl-lightning',
+                createdAt: '2026-12-15T12:28:00.000Z',
+                seconds: 1.5,
+                error: { code: 'oom', message: 'CUDA out of memory' },
+                outputCount: 0,
+              },
+            ],
+          },
+        }}
+      />,
+    )
+    expect(screen.getByText('CUDA out of memory')).toBeInTheDocument()
   })
 })

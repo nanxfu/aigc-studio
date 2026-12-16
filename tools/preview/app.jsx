@@ -265,6 +265,23 @@ function installApiMock(scenario, library) {
     if (url.pathname === '/api/traces' && init?.method === 'DELETE') {
       return jsonResponse({ ok: true, removed: 2 })
     }
+    if (url.pathname === '/api/mcp/status' && scenario.mcpStatus) {
+      return jsonResponse(scenario.mcpStatus)
+    }
+    if (url.pathname === '/api/mcp/install' && scenario.mcpStatus) {
+      const { clientId = '', action = 'install' } = JSON.parse(init?.body || '{}')
+      const nextClients = (scenario.mcpStatus.clients || []).map((c) => {
+        if (c.id !== clientId) return c
+        return {
+          ...c,
+          configExists: action === 'install' ? true : c.configExists,
+          status: action === 'remove' ? 'not_configured' : 'configured',
+          error: undefined,
+        }
+      })
+      scenario.mcpStatus = { ...scenario.mcpStatus, clients: nextClients }
+      return jsonResponse(scenario.mcpStatus)
+    }
     // 运行设置（云端算力页）：场景自带脱敏视图，未提供时回空对象让页面停在加载态。
     if (url.pathname === '/api/settings') {
       if (init?.method === 'POST')

@@ -11,6 +11,7 @@ import { formatText } from '../../logic/format.js'
 import { normalizeError } from '../../query/errors.ts'
 import {
   type McpClientEntry,
+  type McpRecentJob,
   type McpStatusPayload,
   useConfigureMcpClientMutation,
   useMcpStatusQuery,
@@ -51,6 +52,48 @@ function clientStatusBadgeKey(status: McpClientEntry['status']): string {
   return 'settings.mcp.client.status.notConfigured'
 }
 
+function jobStatusLabelKey(status: string): string {
+  if (status === 'done') return 'settings.mcp.job.done'
+  if (status === 'failed') return 'settings.mcp.job.failed'
+  if (status === 'cancelled') return 'settings.mcp.job.cancelled'
+  return 'settings.mcp.job.running'
+}
+
+function formatJobMeta(
+  job: McpRecentJob,
+  t: (key: string, vars?: Record<string, unknown>) => string,
+): string {
+  const parts: string[] = []
+  if (job.presetId) parts.push(job.presetId)
+  parts.push(t(jobStatusLabelKey(job.status)))
+  if (typeof job.seconds === 'number' && Number.isFinite(job.seconds) && job.seconds > 0) {
+    parts.push(`${job.seconds.toFixed(1)}s`)
+  }
+  if (job.outputCount > 0) {
+    parts.push(formatText(t('settings.mcp.job.outputs'), { count: job.outputCount }))
+  }
+  return parts.join(' · ')
+}
+
+async function writeToClipboard(
+  text: string,
+  copyText?: ((text: string) => Promise<boolean> | boolean) | null,
+): Promise<boolean> {
+  if (!text) return false
+  if (typeof copyText === 'function') {
+    return Boolean(await Promise.resolve(copyText(text)))
+  }
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      return false
+    }
+  }
+  return false
+}
+
 export function SettingsMcpView({
   t,
   status,
@@ -65,7 +108,7 @@ export function SettingsMcpView({
   onRefresh,
   onConfigure,
 }: SettingsMcpViewProps) {
-  const [copied, setCopied] = React.useState(false)
+  const [copiedKey, setCopiedKey] = React.useState('')
   const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
 
   React.useEffect(
@@ -75,25 +118,13 @@ export function SettingsMcpView({
     [],
   )
 
-  async function handleCopy() {
-    const text = data?.snippetText || ''
-    if (!text) return
-    let ok = false
-    if (typeof copyText === 'function') {
-      ok = Boolean(await Promise.resolve(copyText(text)))
-    } else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(text)
-        ok = true
-      } catch {
-        ok = false
-      }
-    }
+  async function handleCopy(key: string, text: string, toastKey: string) {
+    const ok = await writeToClipboard(text, copyText)
     if (!ok) return
-    setCopied(true)
-    showToast?.(t('settings.mcp.snippet.copied'))
+    setCopiedKey(key)
+    showToast?.(t(toastKey))
     if (copyTimerRef.current) clearTimeout(copyTimerRef.current)
-    copyTimerRef.current = setTimeout(() => setCopied(false), 1800)
+    copyTimerRef.current = setTimeout(() => setCopiedKey(''), 1800)
   }
 
   if (status === 'error') {
@@ -113,17 +144,35 @@ export function SettingsMcpView({
   }
 
   if (status !== 'ready' || !data) {
-    return <p className="ofs-settings-note">{t('settings.mcp.loading')}</p>
+    return (
+      <div
+        className="ofs-settings-pane ofs-mcp-settings ofs-mcp-skeleton"
+        aria-busy="true"
+        aria-label={t('settings.mcp.loading')}
+      >
+        <div className="ofs-mcp-skeleton-bar" />
+        <div className="ofs-mcp-skeleton-line" />
+        <div className="ofs-mcp-skeleton-rows">
+          <div className="ofs-mcp-skeleton-row" />
+          <div className="ofs-mcp-skeleton-row" />
+          <div className="ofs-mcp-skeleton-row" />
+        </div>
+        <div className="ofs-mcp-skeleton-block" />
+      </div>
+    )
   }
 
   const { environment, clients, activity, snippetText } = data
-  const envHealthy = Boolean(environment.node?.ok && environment.serverScriptExists && environment.runtimeReady)
+  const envHealthy = Boolean(
+    environment.node?.ok && environment.serverScriptExists && environment.runtimeReady,
+  )
   const connected = Boolean(activity?.connectedRecently)
+  const lastTime = formatActivityTime(activity?.lastSeenAt)
 
   const summaryText = connected
     ? formatText(t('settings.mcp.status.connected'), {
         tool: activity.lastTool || 'MCP',
-        time: formatActivityTime(activity.lastSeenAt),
+        time: lastTime || '—',
       })
     : envHealthy
       ? t('settings.mcp.status.ready')
@@ -133,7 +182,7 @@ export function SettingsMcpView({
 
   return (
     <div className="ofs-settings-pane ofs-mcp-settings">
-      <div className={`ofs-settings-status${envHealthy ? ' is-ready' : ' is-error'}`} role="status">
+      <div className={`ofs-settings-status ${envHealthy ? 'is-ready' : 'is-warn'}`} role="status">
         <span
           className={`ofs-dot ${connected ? 'is-ok is-live' : envHealthy ? 'is-ok' : 'is-warn'}`}
           aria-hidden="true"
@@ -144,11 +193,17 @@ export function SettingsMcpView({
         <span className="ofs-grow" />
         <button
           type="button"
-          className="ofs-settings-text-btn"
+          className="ofs-settings-text-btn ofs-mcp-refresh-btn"
           disabled={refreshing}
+          aria-busy={refreshing || undefined}
           onClick={() => onRefresh?.()}
         >
-          {refreshing ? t('settings.mcp.refreshing') : t('settings.mcp.refresh')}
+          <Icon
+            name="reroll"
+            size={12}
+            className={`ofs-mcp-refresh-icon${refreshing ? ' is-spinning' : ''}`}
+          />
+          <span>{refreshing ? t('settings.mcp.refreshing') : t('settings.mcp.refresh')}</span>
         </button>
       </div>
 
@@ -172,21 +227,50 @@ export function SettingsMcpView({
             const configured = client.status === 'configured'
             const outdated = client.status === 'outdated'
             const invalid = client.status === 'invalid_json'
+            const showDetected = client.status === 'not_configured' && client.appDetected
+            const pathCopied = copiedKey === `path:${client.id}`
+
             return (
-              <div key={client.id} role="listitem" className="ofs-mcp-client-row">
+              <div
+                key={client.id}
+                role="listitem"
+                className={`ofs-mcp-client-row is-state-${client.status}`}
+              >
                 <div className="ofs-mcp-client-info">
                   <div className="ofs-mcp-client-head">
                     <span className="ofs-mcp-client-name">{client.label}</span>
                     <span className={`ofs-mcp-badge is-${client.status}`}>
                       {t(clientStatusBadgeKey(client.status))}
                     </span>
-                    {client.appDetected ? (
-                      <span className="ofs-mcp-badge is-detected">{t('settings.mcp.client.detected')}</span>
+                    {showDetected ? (
+                      <span className="ofs-mcp-badge is-detected">
+                        {t('settings.mcp.client.detected')}
+                      </span>
                     ) : null}
                   </div>
-                  <span className="ofs-mcp-client-path" title={client.configPath}>
-                    {client.configPath}
-                  </span>
+                  <div className="ofs-mcp-client-path-row">
+                    <span className="ofs-mcp-client-path" title={client.configPath}>
+                      {client.configPath}
+                    </span>
+                    {client.configPath ? (
+                      <button
+                        type="button"
+                        className="ofs-mcp-path-copy"
+                        data-copied={pathCopied ? 'true' : undefined}
+                        aria-label={`${t('settings.mcp.client.copyPath')} · ${client.label}`}
+                        title={t('settings.mcp.client.copyPath')}
+                        onClick={() =>
+                          void handleCopy(
+                            `path:${client.id}`,
+                            client.configPath,
+                            'settings.mcp.client.pathCopied',
+                          )
+                        }
+                      >
+                        <Icon name={pathCopied ? 'check' : 'copy'} size={11} />
+                      </button>
+                    ) : null}
+                  </div>
                   {client.error ? (
                     <span className="ofs-settings-error ofs-mcp-client-err">{client.error}</span>
                   ) : null}
@@ -199,6 +283,7 @@ export function SettingsMcpView({
                         type="button"
                         className="ofs-chip"
                         disabled={Boolean(busyClientId)}
+                        aria-busy={busy || undefined}
                         onClick={() => onConfigure?.(client.id, 'install')}
                       >
                         {busy ? t('settings.mcp.working') : t('settings.mcp.client.reinstall')}
@@ -215,8 +300,9 @@ export function SettingsMcpView({
                   ) : (
                     <button
                       type="button"
-                      className="ofs-chip"
+                      className={`ofs-chip${outdated ? ' is-warn-action' : ''}`}
                       disabled={Boolean(busyClientId) || invalid}
+                      aria-busy={busy || undefined}
                       onClick={() => onConfigure?.(client.id, 'install')}
                     >
                       {busy
@@ -233,41 +319,77 @@ export function SettingsMcpView({
         </div>
       </section>
 
-      <section className="ofs-settings-section" aria-label={t('settings.mcp.manual.title')}>
+      <section className="ofs-settings-section" aria-label={t('settings.mcp.env.title')}>
         <div className="ofs-settings-label-row">
-          <span className="ofs-settings-label">{t('settings.mcp.manual.title')}</span>
-          <button
-            type="button"
-            className="ofs-chip ofs-mcp-copy-btn"
-            data-copied={copied ? 'true' : undefined}
-            onClick={() => void handleCopy()}
-          >
-            <Icon name={copied ? 'check' : 'copy'} size={12} />
-            <span>{copied ? t('settings.mcp.snippet.copied') : t('settings.mcp.snippet.copy')}</span>
-          </button>
+          <span className="ofs-settings-label">{t('settings.mcp.env.title')}</span>
         </div>
-        <pre className="ofs-mcp-snippet">
-          <code>{snippetText}</code>
-        </pre>
 
         <div className="ofs-settings-subpanel ofs-mcp-env-grid">
           <div className="ofs-mcp-env-row">
-            <span className="ofs-mcp-env-key">{t('settings.mcp.env.node')}</span>
+            <span className="ofs-mcp-env-key">
+              <span
+                className={`ofs-dot ${environment.node?.ok ? 'is-ok' : 'is-warn'}`}
+                aria-hidden="true"
+              />
+              <span>{t('settings.mcp.env.node')}</span>
+            </span>
             <span className={`ofs-mcp-env-val${environment.node?.ok ? ' is-ok' : ' is-warn'}`}>
               {environment.node?.available
                 ? `v${environment.node.version}${environment.node.ok ? '' : ` (${t('settings.mcp.env.nodeTooOld')})`}`
                 : t('settings.mcp.env.nodeMissing')}
             </span>
           </div>
+
           <div className="ofs-mcp-env-row">
-            <span className="ofs-mcp-env-key">{t('settings.mcp.env.script')}</span>
-            <span className="ofs-mcp-env-val" title={environment.serverScript}>
-              {environment.serverScript}
+            <span className="ofs-mcp-env-key">
+              <span
+                className={`ofs-dot ${environment.serverScriptExists ? 'is-ok' : 'is-warn'}`}
+                aria-hidden="true"
+              />
+              <span>{t('settings.mcp.env.script')}</span>
+            </span>
+            <span className="ofs-mcp-env-val-wrap">
+              <span
+                className={`ofs-mcp-env-val${environment.serverScriptExists ? '' : ' is-warn'}`}
+                title={environment.serverScript}
+              >
+                {environment.serverScriptExists
+                  ? environment.serverScript
+                  : t('settings.mcp.env.scriptMissing')}
+              </span>
+              {environment.serverScript ? (
+                <button
+                  type="button"
+                  className="ofs-mcp-path-copy"
+                  data-copied={copiedKey === 'script' ? 'true' : undefined}
+                  aria-label={`${t('settings.mcp.client.copyPath')} · ${t('settings.mcp.env.script')}`}
+                  title={t('settings.mcp.client.copyPath')}
+                  onClick={() =>
+                    void handleCopy(
+                      'script',
+                      environment.serverScript,
+                      'settings.mcp.client.pathCopied',
+                    )
+                  }
+                >
+                  <Icon name={copiedKey === 'script' ? 'check' : 'copy'} size={11} />
+                </button>
+              ) : null}
             </span>
           </div>
+
           <div className="ofs-mcp-env-row">
-            <span className="ofs-mcp-env-key">{t('settings.mcp.env.runtime')}</span>
-            <span className="ofs-mcp-env-val" title={environment.runtimeFile}>
+            <span className="ofs-mcp-env-key">
+              <span
+                className={`ofs-dot ${environment.runtimeReady ? 'is-ok' : 'is-warn'}`}
+                aria-hidden="true"
+              />
+              <span>{t('settings.mcp.env.runtime')}</span>
+            </span>
+            <span
+              className={`ofs-mcp-env-val${environment.runtimeReady ? ' is-ok' : ' is-warn'}`}
+              title={environment.runtimeFile}
+            >
               {environment.runtimeReady
                 ? t('settings.mcp.env.runtimeReady')
                 : t('settings.mcp.env.runtimeMissing')}
@@ -276,18 +398,40 @@ export function SettingsMcpView({
         </div>
       </section>
 
+      <section className="ofs-settings-section" aria-label={t('settings.mcp.manual.title')}>
+        <div className="ofs-settings-label-row">
+          <span className="ofs-settings-label">{t('settings.mcp.manual.title')}</span>
+          <button
+            type="button"
+            className="ofs-chip ofs-mcp-copy-btn"
+            data-copied={copiedKey === 'snippet' ? 'true' : undefined}
+            onClick={() => void handleCopy('snippet', snippetText, 'settings.mcp.snippet.copied')}
+          >
+            <Icon name={copiedKey === 'snippet' ? 'check' : 'copy'} size={12} />
+            <span>
+              {copiedKey === 'snippet'
+                ? t('settings.mcp.snippet.copied')
+                : t('settings.mcp.snippet.copy')}
+            </span>
+          </button>
+        </div>
+        <pre className="ofs-mcp-snippet">
+          <code>{snippetText}</code>
+        </pre>
+      </section>
+
       <section className="ofs-settings-section" aria-label={t('settings.mcp.activity.title')}>
         <div className="ofs-settings-label-row">
           <span className="ofs-settings-label">{t('settings.mcp.activity.title')}</span>
           {activity.requestCount > 0 ? (
-            <span className="ofs-settings-muted">
+            <span className="ofs-settings-muted ofs-mcp-activity-count">
               {formatText(t('settings.mcp.activity.count'), { count: activity.requestCount })}
             </span>
           ) : null}
         </div>
 
         {activity.activities.length === 0 && activity.recentJobs.length === 0 ? (
-          <p className="ofs-settings-muted">{t('settings.mcp.activity.empty')}</p>
+          <p className="ofs-mcp-empty">{t('settings.mcp.activity.empty')}</p>
         ) : (
           <div className="ofs-mcp-activity-list">
             {activity.recentJobs.map((job) => (
@@ -304,25 +448,36 @@ export function SettingsMcpView({
                   }`}
                   aria-hidden="true"
                 />
-                <span className="ofs-mcp-activity-tool">{job.tool}</span>
-                <span className="ofs-mcp-activity-meta">
-                  {[job.presetId, job.status, job.outputCount > 0 ? `${job.outputCount}` : '']
-                    .filter(Boolean)
-                    .join(' · ')}
-                </span>
-                <span className="ofs-grow" />
-                <span className="ofs-mcp-activity-time">{formatActivityTime(job.createdAt)}</span>
+                <div className="ofs-mcp-activity-main">
+                  <div className="ofs-mcp-activity-line">
+                    <span className="ofs-mcp-activity-tool">{job.tool}</span>
+                    <span className="ofs-mcp-activity-meta">{formatJobMeta(job, t)}</span>
+                    <span className="ofs-grow" />
+                    <span className="ofs-mcp-activity-time">
+                      {formatActivityTime(job.createdAt)}
+                    </span>
+                  </div>
+                  {job.status === 'failed' && job.error?.message ? (
+                    <span className="ofs-mcp-activity-error">{job.error.message}</span>
+                  ) : null}
+                </div>
               </div>
             ))}
             {activity.activities.slice(0, 6).map((item) => (
               <div key={item.id} className="ofs-mcp-activity-row">
                 <span className="ofs-dot is-ok" aria-hidden="true" />
-                <span className="ofs-mcp-activity-tool">{item.tool}</span>
-                <span className="ofs-mcp-activity-meta">
-                  {item.method} {item.path}
-                </span>
-                <span className="ofs-grow" />
-                <span className="ofs-mcp-activity-time">{formatActivityTime(item.timestamp)}</span>
+                <div className="ofs-mcp-activity-main">
+                  <div className="ofs-mcp-activity-line">
+                    <span className="ofs-mcp-activity-tool">{item.tool}</span>
+                    <span className="ofs-mcp-activity-meta">
+                      {item.method} {item.path}
+                    </span>
+                    <span className="ofs-grow" />
+                    <span className="ofs-mcp-activity-time">
+                      {formatActivityTime(item.timestamp)}
+                    </span>
+                  </div>
+                </div>
               </div>
             ))}
           </div>
@@ -332,7 +487,11 @@ export function SettingsMcpView({
   )
 }
 
-export function SettingsMcpSection({ t, copyText = null, showToast = null }: SettingsMcpSectionProps) {
+export function SettingsMcpSection({
+  t,
+  copyText = null,
+  showToast = null,
+}: SettingsMcpSectionProps) {
   const statusQuery = useMcpStatusQuery()
   const refreshMutation = useRefreshMcpStatusMutation()
   const configureMutation = useConfigureMcpClientMutation()
@@ -344,12 +503,26 @@ export function SettingsMcpSection({ t, copyText = null, showToast = null }: Set
       ? 'error'
       : 'ready'
 
+  async function handleRefresh() {
+    setActionError('')
+    try {
+      await refreshMutation.mutateAsync()
+    } catch (cause) {
+      const failure = normalizeError(cause)
+      setActionError(failure.message || t('settings.mcp.refreshFailed'))
+    }
+  }
+
   async function handleConfigure(clientId: string, action: 'install' | 'remove') {
     setActionError('')
     try {
       await configureMutation.mutateAsync({ clientId, action })
       showToast?.(
-        t(action === 'remove' ? 'settings.mcp.client.removedToast' : 'settings.mcp.client.savedToast'),
+        t(
+          action === 'remove'
+            ? 'settings.mcp.client.removedToast'
+            : 'settings.mcp.client.savedToast',
+        ),
       )
     } catch (cause) {
       const failure = normalizeError(cause)
@@ -369,7 +542,7 @@ export function SettingsMcpSection({ t, copyText = null, showToast = null }: Set
       copyText={copyText}
       showToast={showToast}
       onRetry={() => void statusQuery.refetch()}
-      onRefresh={() => void refreshMutation.mutateAsync()}
+      onRefresh={() => void handleRefresh()}
       onConfigure={(clientId, action) => void handleConfigure(clientId, action)}
     />
   )

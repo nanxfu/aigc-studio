@@ -1184,8 +1184,136 @@ export function buildScenarios() {
       },
     ],
   }
+  const mcpSettings = {
+    kind: 'settings',
+    tab: 'mcp',
+    mcpStatus: {
+      ok: true,
+      environment: {
+        serverScript: 'D:\\document\\development\\aigc-studio\\mcp\\server.mjs',
+        serverScriptExists: true,
+        dataDir: 'C:\\Users\\demo\\AppData\\Roaming\\aigc-studio',
+        runtimeFile: 'C:\\Users\\demo\\AppData\\Roaming\\aigc-studio\\runtime.json',
+        runtimeReady: true,
+        runtimeReason: 'ready',
+        node: { available: true, version: '24.2.0', major: 24, ok: true },
+      },
+      snippet: {
+        mcpServers: {
+          'aigc-studio': {
+            command: 'node',
+            args: ['D:\\document\\development\\aigc-studio\\mcp\\server.mjs'],
+            env: { AIGC_STUDIO_DATA_DIR: 'C:\\Users\\demo\\AppData\\Roaming\\aigc-studio' },
+          },
+        },
+      },
+      snippetText: JSON.stringify(
+        {
+          mcpServers: {
+            'aigc-studio': {
+              command: 'node',
+              args: ['D:\\document\\development\\aigc-studio\\mcp\\server.mjs'],
+              env: { AIGC_STUDIO_DATA_DIR: 'C:\\Users\\demo\\AppData\\Roaming\\aigc-studio' },
+            },
+          },
+        },
+        null,
+        2,
+      ),
+      clients: [
+        {
+          id: 'cursor',
+          label: 'Cursor',
+          configPath: 'C:\\Users\\demo\\.cursor\\mcp.json',
+          appDetected: true,
+          configExists: true,
+          status: 'configured',
+        },
+        {
+          id: 'claude-code',
+          label: 'Claude Code',
+          configPath: 'C:\\Users\\demo\\.claude.json',
+          appDetected: true,
+          configExists: true,
+          status: 'outdated',
+        },
+        {
+          id: 'claude-desktop',
+          label: 'Claude Desktop',
+          configPath: 'C:\\Users\\demo\\AppData\\Roaming\\Claude\\claude_desktop_config.json',
+          appDetected: false,
+          configExists: false,
+          status: 'not_configured',
+        },
+        {
+          id: 'windsurf',
+          label: 'Windsurf',
+          configPath: 'C:\\Users\\demo\\.codeium\\windsurf\\mcp_config.json',
+          appDetected: true,
+          configExists: true,
+          status: 'invalid_json',
+          error: '配置文件不是合法 JSON，为避免破坏原有配置已停止修改',
+        },
+        {
+          id: 'antigravity',
+          label: 'Antigravity',
+          configPath: 'C:\\Users\\demo\\.gemini\\antigravity\\mcp_config.json',
+          appDetected: true,
+          configExists: false,
+          status: 'not_configured',
+        },
+      ],
+      activity: {
+        connectedRecently: true,
+        lastSeenAt: new Date(NOW - 45_000).toISOString(),
+        lastTool: 'imagen_pipeline',
+        requestCount: 6,
+        activities: [
+          {
+            id: 'mcp_1',
+            timestamp: new Date(NOW - 45_000).toISOString(),
+            method: 'POST',
+            path: '/api/workshop/op',
+            tool: 'imagen_pipeline',
+          },
+          {
+            id: 'mcp_2',
+            timestamp: new Date(NOW - 120_000).toISOString(),
+            method: 'GET',
+            path: '/api/models',
+            tool: 'list_models',
+          },
+        ],
+        recentJobs: [
+          {
+            id: 'j_mcp_9',
+            status: 'done',
+            tool: 'generate',
+            presetId: 'flux2-klein-4b',
+            createdAt: new Date(NOW - 90_000).toISOString(),
+            seconds: 3.4,
+            error: null,
+            outputCount: 1,
+          },
+          {
+            id: 'j_mcp_8',
+            status: 'failed',
+            tool: 'generate',
+            presetId: 'sdxl-lightning',
+            createdAt: new Date(NOW - 240_000).toISOString(),
+            seconds: 1.2,
+            error: { code: 'oom', message: 'CUDA out of memory' },
+            outputCount: 0,
+          },
+        ],
+      },
+    },
+  }
   return {
     'settings-assistant': assistantSettings,
+    'settings-mcp': mcpSettings,
+    'settings-mcp-dark': { ...mcpSettings, dark: true },
+    'settings-mcp-en': { ...mcpSettings, lang: 'en' },
     'settings-stats': statsSettings,
     'settings-stats-dark': { ...statsSettings, dark: true },
     'settings-stats-en': { ...statsSettings, lang: 'en' },
