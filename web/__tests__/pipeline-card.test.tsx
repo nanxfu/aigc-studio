@@ -36,9 +36,46 @@ describe('PipelineProposalCard', () => {
     fireEvent.click(checkboxes[1])
     fireEvent.click(checkboxes[2])
 
-    fireEvent.click(screen.getByRole('button', { name: /启动流水线/ }))
+    fireEvent.click(screen.getByRole('button', { name: /开始执行/ }))
     expect(onConfirm).toHaveBeenCalledTimes(1)
     expect(onConfirm.mock.calls[0][0].steps.map((s: { id: string }) => s.id)).toEqual(['s1', 's3'])
+  })
+
+  it('uses dictionary copy for English locale and renders started state without inline styles', () => {
+    const tEn = (k: string) => (enDict as Record<string, string>)[k] ?? k
+    const { container, rerender } = render(
+      <PipelineProposalCard
+        t={tEn}
+        locale="en"
+        pipeline={{
+          summaryZh: 'Batch icons and cutout',
+          steps: [
+            { id: 's1', kind: 'batch', label: 'Generate 4 icons', optional: false, enabled: true },
+            { id: 's2', kind: 'workshop', label: 'Cutout', optional: true, enabled: false },
+          ],
+        }}
+      />,
+    )
+
+    const card = container.querySelector('.ofs-pipeline-card') as HTMLElement
+    expect(card.getAttribute('style')).toBeNull()
+    expect(screen.getByText('1/2 steps')).toBeInTheDocument()
+    expect(screen.getByText('Batch')).toBeInTheDocument()
+    expect(screen.getByText('Workshop')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Run steps/ })).toBeInTheDocument()
+
+    rerender(
+      <PipelineProposalCard
+        t={tEn}
+        locale="en"
+        pipeline={{
+          summaryZh: 'Batch icons and cutout',
+          confirmed: true,
+          steps: [{ id: 's1', kind: 'generate', label: 'Generate', optional: false, enabled: true }],
+        }}
+      />,
+    )
+    expect(screen.getByRole('button', { name: /Started/ })).toBeDisabled()
   })
 
   it('serializes pipeline cards in agentThreadMessages and resolves readable tool labels', () => {

@@ -1589,6 +1589,24 @@
   border-bottom: 1px solid var(--ofs-hairline);
 }
 
+.ofs-vast-preflight-control-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ofs-vast-preflight-control-label {
+  font-size: 12px;
+  color: var(--ofs-ink-2);
+}
+
+.ofs-vast-preflight-tier-count {
+  margin-left: 5px;
+  opacity: 0.65;
+  font-variant-numeric: tabular-nums;
+}
+
 .ofs-vast-preflight-prefs {
   flex: 0 0 auto;
 }
@@ -2277,6 +2295,13 @@
 .ofs-vast-preflight-empty.is-error .ofs-vast-preflight-empty-icon {
   background: var(--ofs-error-soft);
   color: var(--ofs-error);
+}
+
+.ofs-vast-preflight-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
 }
 
 .ofs-vast-preflight-foot {
@@ -3180,6 +3205,10 @@
   animation: ofs-modal-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.ofs-prompt-compare[data-exiting="true"] .ofs-prompt-compare-panel {
+  animation: ofs-modal-out 170ms var(--ofs-ease-in) forwards;
+}
+
 .ofs-prompt-compare-head {
   flex: 0 0 auto;
   display: flex;
@@ -3274,6 +3303,13 @@
 
   .ofs-prompt-compare-textarea {
     min-height: 150px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ofs-prompt-compare-panel,
+  .ofs-prompt-compare[data-exiting="true"] .ofs-prompt-compare-panel {
+    animation: none;
   }
 }
 

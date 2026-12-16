@@ -132,6 +132,12 @@
   align-items: start;
   animation: ofs-onboarding-step-in 210ms var(--ofs-ease-out);
 }
+.ofs-onboarding-content[data-dir="forward"] {
+  animation-name: ofs-onboarding-step-forward;
+}
+.ofs-onboarding-content[data-dir="back"] {
+  animation-name: ofs-onboarding-step-back;
+}
 .ofs-onboarding-copy {
   min-width: 0;
 }
@@ -397,27 +403,6 @@
   opacity: 0.85;
   letter-spacing: 0.02em;
 }
-.ofs-onboarding-demo-cursor {
-  position: absolute;
-  right: -14px;
-  bottom: -14px;
-  color: var(--ofs-ink);
-  opacity: 0;
-  transform: translate(12px, 8px);
-  pointer-events: none;
-  transition: opacity 150ms var(--ofs-ease-out);
-}
-.ofs-onboarding-demo[data-phase="working"] .ofs-onboarding-demo-cursor {
-  opacity: 1;
-  transform: translate(0, 0);
-  transition:
-    transform 280ms var(--ofs-ease-out),
-    opacity 150ms var(--ofs-ease-out);
-}
-.ofs-onboarding-demo[data-phase="output"] .ofs-onboarding-demo-cursor {
-  opacity: 0;
-  transform: translate(0, 0);
-}
 .ofs-onboarding-demo-dots {
   display: flex;
   gap: 3px;
@@ -474,6 +459,13 @@
   line-height: 1.75;
   color: var(--ofs-ink);
   overflow-wrap: anywhere;
+}
+.ofs-onboarding-demo-fragment {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-ink);
+  font-weight: 500;
 }
 .ofs-onboarding-demo-result-note {
   display: flex;
@@ -1837,6 +1829,26 @@
     transform: none;
   }
 }
+@keyframes ofs-onboarding-step-forward {
+  from {
+    opacity: 0;
+    transform: translate3d(16px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes ofs-onboarding-step-back {
+  from {
+    opacity: 0;
+    transform: translate3d(-16px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
 @keyframes ofs-onboarding-fade-in {
   from {
     opacity: 0;
@@ -1942,9 +1954,6 @@
   .ofs-onboarding-path-panel,
   .ofs-onboarding-demo-print {
     animation: none;
-  }
-  .ofs-onboarding-demo-cursor {
-    display: none;
   }
   .ofs-onboarding-demo-result {
     transform: none;

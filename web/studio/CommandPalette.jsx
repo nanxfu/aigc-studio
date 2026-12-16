@@ -8,6 +8,7 @@ import { SETTINGS } from '../../shared/contract.js'
 import { formatText } from '../logic/format.js'
 import { providerLabelOf } from '../logic/status.js'
 import { useFocusTrap } from './hooks/useFocusTrap.js'
+import { usePresence } from './hooks/usePresence.js'
 
 function textOr(t, key, fallback) {
   if (typeof t !== 'function') return fallback
@@ -28,7 +29,14 @@ export function CommandPalette(props) {
   const [query, setQuery] = React.useState('')
   const [activeIndex, setActiveIndex] = React.useState(0)
 
-  useFocusTrap({ active: open, panelRef: dialogRef, initialFocusRef: inputRef, onClose })
+  const presence = usePresence(open, 170)
+
+  useFocusTrap({
+    active: open,
+    panelRef: dialogRef,
+    initialFocusRef: inputRef,
+    onClose: presence.exiting ? undefined : onClose,
+  })
 
   React.useEffect(() => {
     if (!open) return
@@ -235,7 +243,7 @@ export function CommandPalette(props) {
     })
   }, [commands, query])
 
-  if (!open) return null
+  if (!presence.mounted) return null
 
   const safeIndex = filtered.length > 0 ? Math.min(activeIndex, filtered.length - 1) : -1
 
@@ -267,8 +275,9 @@ export function CommandPalette(props) {
     <div
       className="ofs-cmd-backdrop"
       role="presentation"
+      data-exiting={presence.exiting ? 'true' : undefined}
       onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose?.()
+        if (!presence.exiting && event.target === event.currentTarget) onClose?.()
       }}
     >
       <div

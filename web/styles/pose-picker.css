@@ -511,6 +511,9 @@
   animation: ofs-modal-in 200ms var(--ofs-ease-out);
   overflow: hidden;
 }
+.ofs-pose-modal[data-exiting="true"] .ofs-pose-modal-panel {
+  animation: ofs-modal-out 170ms var(--ofs-ease-in) forwards;
+}
 .ofs-pose-modal-head {
   flex: 0 0 auto;
   display: flex;
@@ -1253,6 +1256,7 @@
     transform: none;
   }
   .ofs-pose-modal-panel,
+  .ofs-pose-modal[data-exiting="true"] .ofs-pose-modal-panel,
   .ofs-pose-tile.is-skeleton .ofs-pose-tile-thumb,
   .ofs-pose-card.is-skeleton .ofs-pose-card-thumb {
     animation: none;

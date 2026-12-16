@@ -31,6 +31,7 @@ import { modeSwitchPatch } from '../../../shared/variants.js'
 import { formatText } from '../../logic/format.js'
 import { desktop } from '../../runtime.js'
 import { useFocusTrap } from '../hooks/useFocusTrap.js'
+import { usePresence } from '../hooks/usePresence.js'
 import { Icon } from '../icons.jsx'
 import {
   builtinSampleUrl,
@@ -138,9 +139,9 @@ export function LoraPickerModal({
   setAllowRemoteLookup,
   inspectUrl = '',
   setInspectUrl,
-  inspectState = { busy: false, message: '' },
+  inspectState = { busy: false, message: '', authRequired: false },
   importState = { busy: false, message: '' },
-  downloadState = { busy: false, message: '' },
+  downloadState = { busy: false, message: '', authRequired: false },
   recipeName = '',
   setRecipeName,
   recipeState = { busy: false, message: '' },
@@ -155,7 +156,9 @@ export function LoraPickerModal({
   onRemoveCard,
   onSaveRecipe,
   onRemoveRecipe,
+  onOpenSettings = null,
 }) {
+  const presence = usePresence(open, 175)
   const closeButtonRef = React.useRef(null)
   const modalPanelRef = React.useRef(null)
   const [tab, setTab] = React.useState(() => (activeId === 'custom' ? 'custom' : 'gallery'))
@@ -203,7 +206,7 @@ export function LoraPickerModal({
     panelRef: modalPanelRef,
     initialFocusRef: closeButtonRef,
     returnFocusRef: openButtonRef,
-    onClose,
+    onClose: presence.exiting ? undefined : onClose,
   })
 
   const visibleBuiltins = React.useMemo(() => {
@@ -242,7 +245,7 @@ export function LoraPickerModal({
     })
   }, [cards, cardQuery, onlyCompatibleCards, family])
 
-  if (!open) return null
+  if (!presence.mounted) return null
 
   const activeBuiltin =
     activeId !== 'none' && activeId !== 'custom' ? styleLoraById(activeId) : null
@@ -327,7 +330,12 @@ export function LoraPickerModal({
   const heroKey = `${activeId}|${activePreviewUrl || activeTitle}|${styleLora?.source || ''}`
 
   const modal = (
-    <div className="ofs-settings ofs-lora-modal" role="presentation" onClick={onClose}>
+    <div
+      className="ofs-settings ofs-lora-modal"
+      role="presentation"
+      data-exiting={presence.exiting ? 'true' : undefined}
+      onClick={presence.exiting ? undefined : onClose}
+    >
       <div
         ref={modalPanelRef}
         className="ofs-lora-modal-panel"
@@ -588,9 +596,19 @@ export function LoraPickerModal({
                   ) : null}
 
                   {inspectState.message ? (
-                    <p className="ofs-hint ofs-style-warn" role="status">
-                      {inspectState.message}
-                    </p>
+                    <div className="ofs-lora-status-row" role="status">
+                      <p className="ofs-hint ofs-style-warn">{inspectState.message}</p>
+                      {inspectState.authRequired && typeof onOpenSettings === 'function' ? (
+                        <button
+                          type="button"
+                          className="ofs-chip"
+                          onClick={() => onOpenSettings(null, 'compute', { field: 'civitaiApiKey' })}
+                        >
+                          <Icon name="settings" size={12} />
+                          <span>{t('studio.style.openCivitaiSettings')}</span>
+                        </button>
+                      ) : null}
+                    </div>
                   ) : null}
 
                   {filteredCards.length > 0 ? (
@@ -935,6 +953,16 @@ export function LoraPickerModal({
                         <p className="ofs-hint" role="status">
                           {inspectState.message || t('studio.style.smartInspectHint')}
                         </p>
+                        {inspectState.authRequired && typeof onOpenSettings === 'function' ? (
+                          <button
+                            type="button"
+                            className="ofs-chip"
+                            onClick={() => onOpenSettings(null, 'compute', { field: 'civitaiApiKey' })}
+                          >
+                            <Icon name="settings" size={12} />
+                            <span>{t('studio.style.openCivitaiSettings')}</span>
+                          </button>
+                        ) : null}
                       </div>
 
                       {customSource === 'hf' ? (
@@ -1268,6 +1296,18 @@ export function LoraPickerModal({
                   <p className="ofs-hint" role="status">
                     {downloadState.message}
                   </p>
+                ) : null}
+                {downloadState.authRequired && typeof onOpenSettings === 'function' ? (
+                  <div className="ofs-lora-conflict-actions">
+                    <button
+                      type="button"
+                      className="ofs-chip"
+                      onClick={() => onOpenSettings(null, 'compute', { field: 'civitaiApiKey' })}
+                    >
+                      <Icon name="settings" size={12} />
+                      <span>{t('studio.style.openCivitaiSettings')}</span>
+                    </button>
+                  </div>
                 ) : null}
               </div>
             ) : null}

@@ -452,7 +452,7 @@
   padding: 10px 10px 7px;
   border: 1px solid var(--ofs-sunken-border);
   border-radius: var(--ofs-r-md);
-  background: linear-gradient(180deg, var(--ofs-card-solid) 0%, var(--ofs-sunken) 100%);
+  background: var(--ofs-card-solid);
   transition:
     border-color 160ms ease,
     box-shadow 160ms ease;

@@ -10,6 +10,12 @@
   padding-top: min(16vh, 132px);
   background: rgb(16 16 20 / 28%);
   backdrop-filter: blur(4px);
+  animation: ofs-fade-in 160ms ease;
+}
+
+.ofs-cmd-backdrop[data-exiting="true"] {
+  pointer-events: none;
+  animation: ofs-fade-out 170ms var(--ofs-ease-in) forwards;
 }
 
 .ofs-cmd-dialog {
@@ -23,6 +29,11 @@
   background: var(--ofs-card-solid);
   box-shadow: var(--ofs-shadow-window);
   color: var(--ofs-ink);
+  animation: ofs-modal-in 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ofs-cmd-backdrop[data-exiting="true"] .ofs-cmd-dialog {
+  animation: ofs-modal-out 170ms var(--ofs-ease-in) forwards;
 }
 
 .ofs-cmd-search {
@@ -113,4 +124,13 @@
   text-align: center;
   color: var(--ofs-ink-3);
   font-size: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ofs-cmd-backdrop,
+  .ofs-cmd-backdrop[data-exiting="true"],
+  .ofs-cmd-dialog,
+  .ofs-cmd-backdrop[data-exiting="true"] .ofs-cmd-dialog {
+    animation: none;
+  }
 }

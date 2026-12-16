@@ -267,8 +267,8 @@ export function SaladPreflightModal({
         </header>
 
         <div className="ofs-vast-preflight-controls">
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 12, color: 'var(--ofs-ink-2)' }}>{t('studio.saladPreflight.tier')}</span>
+          <div className="ofs-vast-preflight-control-group">
+            <span className="ofs-vast-preflight-control-label">{t('studio.saladPreflight.tier')}</span>
             <div
               ref={tierSegRef}
               className="ofs-seg ofs-vast-preflight-prefs"
@@ -291,7 +291,7 @@ export function SaladPreflightModal({
                   >
                     <span>{tierId.toUpperCase()}</span>
                     {count !== null && count !== undefined ? (
-                      <span style={{ marginLeft: 5, opacity: 0.65, fontVariantNumeric: 'tabular-nums' }}>{count}</span>
+                      <span className="ofs-vast-preflight-tier-count">{count}</span>
                     ) : null}
                   </button>
                 )
@@ -299,7 +299,7 @@ export function SaladPreflightModal({
             </div>
           </div>
 
-          <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className="ofs-vast-preflight-control-group">
             <div
               ref={regionSegRef}
               className="ofs-seg ofs-vast-preflight-prefs"
@@ -363,7 +363,7 @@ export function SaladPreflightModal({
               </span>
               <p>{preview?.hint?.message || t('studio.saladPreflight.empty')}</p>
               {preview?.hint?.reason === 'empty_supply' ? (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center' }}>
+                <div className="ofs-vast-preflight-empty-actions">
                   {preview.hint.canRelaxCountries ? (
                     <button
                       type="button"

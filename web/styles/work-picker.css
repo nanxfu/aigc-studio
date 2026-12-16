@@ -18,6 +18,10 @@
   overflow: hidden;
 }
 
+.ofs-work-picker-modal[data-exiting="true"] .ofs-work-picker-panel {
+  animation: ofs-modal-out 170ms var(--ofs-ease-in) forwards;
+}
+
 .ofs-work-picker-head {
   flex: 0 0 auto;
   display: flex;
@@ -464,6 +468,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ofs-work-picker-panel,
+  .ofs-work-picker-modal[data-exiting="true"] .ofs-work-picker-panel,
   .ofs-work-picker-card,
   .ofs-work-picker-thumb img {
     animation: none;

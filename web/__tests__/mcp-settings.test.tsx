@@ -233,4 +233,62 @@ describe('SettingsMcpView', () => {
     )
     expect(screen.getByText('CUDA out of memory')).toBeInTheDocument()
   })
+
+  it('环境正常时默认折叠环境自检并在异常时展开，且不叠放未配置与已检测到目录徽章', () => {
+    const { container, rerender } = render(
+      <SettingsMcpView
+        t={t}
+        status="ready"
+        data={{
+          ...SAMPLE_DATA,
+          clients: [
+            {
+              id: 'cursor',
+              label: 'Cursor',
+              configPath: 'C:\\Users\\demo\\.cursor\\mcp.json',
+              appDetected: true,
+              configExists: false,
+              status: 'not_configured',
+            },
+            {
+              id: 'claude-desktop',
+              label: 'Claude Desktop',
+              configPath: 'C:\\Users\\demo\\AppData\\Roaming\\Claude\\claude_desktop_config.json',
+              appDetected: false,
+              configExists: false,
+              status: 'not_configured',
+            },
+          ],
+        }}
+      />,
+    )
+
+    const envDetails = container.querySelector('.ofs-mcp-env-details') as HTMLDetailsElement
+    expect(envDetails).not.toBeNull()
+    expect(envDetails.open).toBe(false)
+
+    const rows = container.querySelectorAll('.ofs-mcp-client-row')
+    expect(rows[0].querySelectorAll('.ofs-mcp-badge')).toHaveLength(1)
+    expect(rows[0].textContent).toContain('已检测到目录')
+    expect(rows[0].textContent).not.toContain('未配置')
+    expect(rows[1].querySelectorAll('.ofs-mcp-badge')).toHaveLength(1)
+    expect(rows[1].textContent).toContain('未配置')
+
+    rerender(
+      <SettingsMcpView
+        t={t}
+        status="ready"
+        data={{
+          ...SAMPLE_DATA,
+          environment: {
+            ...SAMPLE_DATA.environment,
+            runtimeReady: false,
+          },
+        }}
+      />,
+    )
+
+    const warnDetails = container.querySelector('.ofs-mcp-env-details') as HTMLDetailsElement
+    expect(warnDetails.open).toBe(true)
+  })
 })

@@ -13,6 +13,7 @@ import { createPortal } from 'react-dom'
 
 import { formatText } from '../logic/format.js'
 import { useFocusTrap } from './hooks/useFocusTrap.js'
+import { usePresence } from './hooks/usePresence.js'
 import { Icon } from './icons.jsx'
 
 export interface WorkPickerImage {
@@ -128,6 +129,7 @@ export function WorkPickerModal({
   onSelect,
   returnFocusRef,
 }: WorkPickerModalProps) {
+  const presence = usePresence(open, 175)
   const titleId = React.useId()
   const panelRef = React.useRef<HTMLDivElement | null>(null)
   const searchInputRef = React.useRef<HTMLInputElement | null>(null)
@@ -151,7 +153,7 @@ export function WorkPickerModal({
     panelRef,
     initialFocusRef: searchInputRef,
     returnFocusRef,
-    onClose,
+    onClose: presence.exiting ? undefined : onClose,
   })
 
   const existingSet = React.useMemo(
@@ -216,7 +218,7 @@ export function WorkPickerModal({
     })
   }, [validWorks, filter, favoriteSet, activeCollectionSet, needle])
 
-  if (!open) return null
+  if (!presence.mounted) return null
 
   const draftSet = new Set(draftPaths)
   const draftLimitReached = !isSingle && draftPaths.length >= cap
@@ -278,7 +280,12 @@ export function WorkPickerModal({
     typeof document !== 'undefined' ? document.querySelector('.ofs-root') || document.body : null
 
   const modal = (
-    <div className="ofs-settings ofs-work-picker-modal" role="presentation" onClick={onClose}>
+    <div
+      className="ofs-settings ofs-work-picker-modal"
+      role="presentation"
+      data-exiting={presence.exiting ? 'true' : undefined}
+      onClick={presence.exiting ? undefined : onClose}
+    >
       <div
         ref={panelRef}
         className="ofs-work-picker-panel"

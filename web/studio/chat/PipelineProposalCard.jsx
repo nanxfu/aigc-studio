@@ -6,16 +6,44 @@
 
 import React from 'react'
 
+import { formatText } from '../../logic/format.js'
 import { Icon } from '../icons.jsx'
 
-const KIND_LABELS = {
-  generate: { zh: '生成', en: 'Generate' },
-  batch: { zh: '批量', en: 'Batch' },
-  workshop: { zh: '工坊', en: 'Workshop' },
-  upscale: { zh: '放大', en: 'Upscale' },
+const FALLBACK_COPY = {
+  zh: {
+    'studio.chat.pipeline.stepsSelected': '已选 {active}/{total} 步',
+    'studio.chat.pipeline.kind.generate': '生成',
+    'studio.chat.pipeline.kind.batch': '批量',
+    'studio.chat.pipeline.kind.workshop': '工坊',
+    'studio.chat.pipeline.kind.upscale': '放大',
+    'studio.chat.pipeline.run': '开始执行',
+    'studio.chat.pipeline.started': '已开始',
+  },
+  en: {
+    'studio.chat.pipeline.stepsSelected': '{active}/{total} steps',
+    'studio.chat.pipeline.kind.generate': 'Generate',
+    'studio.chat.pipeline.kind.batch': 'Batch',
+    'studio.chat.pipeline.kind.workshop': 'Workshop',
+    'studio.chat.pipeline.kind.upscale': 'Upscale',
+    'studio.chat.pipeline.run': 'Run steps',
+    'studio.chat.pipeline.started': 'Started',
+  },
 }
 
-export function PipelineProposalCard({ pipeline, disabled = false, locale = 'zh', onConfirm = null }) {
+function resolvePipelineText(t, locale, key, vars) {
+  const table = locale === 'en' ? FALLBACK_COPY.en : FALLBACK_COPY.zh
+  const raw = typeof t === 'function' ? t(key, vars) : ''
+  const template = raw && raw !== key ? raw : table[key] || key
+  return vars ? formatText(template, vars) : template
+}
+
+export function PipelineProposalCard({
+  pipeline,
+  disabled = false,
+  locale = 'zh',
+  t = null,
+  onConfirm = null,
+}) {
   const steps = Array.isArray(pipeline?.steps) ? pipeline.steps : []
   const stepsKey = steps.map((step) => `${step.id}:${step.enabled !== false ? '1' : '0'}`).join('|')
   const stepsRef = React.useRef(steps)
@@ -27,7 +55,6 @@ export function PipelineProposalCard({ pipeline, disabled = false, locale = 'zh'
     void stepsKey
     setCheckedMap(Object.fromEntries(stepsRef.current.map((step) => [step.id, step.enabled !== false])))
   }, [stepsKey])
-  const en = locale === 'en'
   const confirmed = Boolean(pipeline?.confirmed)
 
   if (!pipeline || steps.length === 0) return null
@@ -38,41 +65,40 @@ export function PipelineProposalCard({ pipeline, disabled = false, locale = 'zh'
   }
 
   const activeSteps = steps.filter((step) => checkedMap[step.id] !== false)
+  const countLabel = resolvePipelineText(t, locale, 'studio.chat.pipeline.stepsSelected', {
+    active: activeSteps.length,
+    total: steps.length,
+  })
+  const actionLabel = resolvePipelineText(
+    t,
+    locale,
+    confirmed ? 'studio.chat.pipeline.started' : 'studio.chat.pipeline.run',
+  )
 
   return (
-    <div
-      className="ofs-chat-card ofs-pipeline-card"
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '10px',
-        padding: '12px',
-        borderRadius: '10px',
-        border: '1px solid var(--ofs-hairline)',
-        background: 'var(--ofs-card-solid)',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-        <strong style={{ fontSize: '13px' }}>{pipeline.summaryZh}</strong>
-        <span style={{ fontSize: '11px', color: 'var(--ofs-ink-2)' }}>
-          {en ? `${activeSteps.length}/${steps.length} steps` : `已选 ${activeSteps.length}/${steps.length} 步`}
-        </span>
+    <div className="ofs-chat-card ofs-pipeline-card">
+      <div className="ofs-pipeline-head">
+        <strong className="ofs-pipeline-title">{pipeline.summaryZh}</strong>
+        <span className="ofs-pipeline-count">{countLabel}</span>
       </div>
 
-      <ol style={{ margin: 0, paddingLeft: '18px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+      <ol className="ofs-pipeline-steps">
         {steps.map((step) => {
           const checked = checkedMap[step.id] !== false
-          const badge = KIND_LABELS[step.kind]?.[en ? 'en' : 'zh'] || step.kind
+          const kindKey = `studio.chat.pipeline.kind.${step.kind}`
+          const fallbackTable = locale === 'en' ? FALLBACK_COPY.en : FALLBACK_COPY.zh
+          const hasKindCopy = Boolean(fallbackTable[kindKey]) || (typeof t === 'function' && t(kindKey) !== kindKey)
+          const badge = hasKindCopy ? resolvePipelineText(t, locale, kindKey) : step.kind
           return (
-            <li key={step.id} style={{ fontSize: '12px', opacity: checked ? 1 : 0.55 }}>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: step.optional ? 'pointer' : 'default' }}>
+            <li key={step.id} className={`ofs-pipeline-step${checked ? '' : ' is-unchecked'}`}>
+              <label className={`ofs-pipeline-step-label${step.optional ? ' is-optional' : ''}`}>
                 <input
                   type="checkbox"
                   checked={checked}
                   disabled={!step.optional || disabled}
                   onChange={() => toggleStep(step)}
                 />
-                <span className="ofs-chip" style={{ fontSize: '11px', padding: '1px 6px' }}>{badge}</span>
+                <span className="ofs-chip ofs-pipeline-badge">{badge}</span>
                 <span>{step.label}</span>
               </label>
             </li>
@@ -81,18 +107,18 @@ export function PipelineProposalCard({ pipeline, disabled = false, locale = 'zh'
       </ol>
 
       {pipeline.estimatedCostNote ? (
-        <p style={{ margin: 0, fontSize: '11px', color: 'var(--fg-muted, inherit)' }}>{pipeline.estimatedCostNote}</p>
+        <p className="ofs-pipeline-note">{pipeline.estimatedCostNote}</p>
       ) : null}
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+      <div className="ofs-pipeline-actions">
         <button
           type="button"
-          className="ofs-btn ofs-btn-primary"
+          className="ofs-btn is-primary ofs-pipeline-run"
           disabled={disabled || confirmed || activeSteps.length === 0}
           onClick={() => onConfirm?.({ ...pipeline, steps: activeSteps })}
         >
           <Icon name={confirmed ? 'check' : 'play'} size={12} />
-          {confirmed ? (en ? 'Pipeline Started' : '已启动流水线') : (en ? 'Run Pipeline' : '启动流水线')}
+          {actionLabel}
         </button>
       </div>
     </div>

@@ -7,6 +7,7 @@
 import React from 'react'
 import { createPortal } from 'react-dom'
 
+import { usePresence } from '../hooks/usePresence.js'
 import { Icon } from '../icons.jsx'
 
 export function PromptCompareModal({
@@ -19,6 +20,7 @@ export function PromptCompareModal({
   patchForm,
   onRestoreOrigin,
 }) {
+  const presence = usePresence(open, 175)
   const [copied, setCopied] = React.useState(false)
   const timerRef = React.useRef(null)
 
@@ -27,15 +29,15 @@ export function PromptCompareModal({
   }, [])
 
   React.useEffect(() => {
-    if (!open || typeof window === 'undefined') return undefined
+    if (!open || presence.exiting || typeof window === 'undefined') return undefined
     function handleKeyDown(event) {
       if (event.key === 'Escape') onClose()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [open, onClose])
+  }, [open, presence.exiting, onClose])
 
-  if (!open) return null
+  if (!presence.mounted) return null
 
   async function copyOrigin() {
     if (!originPrompt || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) return
@@ -53,7 +55,12 @@ export function PromptCompareModal({
   }
 
   const modal = (
-    <div className="ofs-settings ofs-prompt-compare" role="presentation" onClick={onClose}>
+    <div
+      className="ofs-settings ofs-prompt-compare"
+      role="presentation"
+      data-exiting={presence.exiting ? 'true' : undefined}
+      onClick={presence.exiting ? undefined : onClose}
+    >
       <div
         className="ofs-prompt-compare-panel"
         role="dialog"

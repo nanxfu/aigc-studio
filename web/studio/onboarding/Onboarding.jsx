@@ -39,7 +39,17 @@ export function Onboarding({
   compute = {},
   ui = {},
 }) {
-  const [step, setStep] = React.useState(defaultStep)
+  const [{ step, dir: stepDir }, setStepState] = React.useState(() => ({
+    step: defaultStep,
+    dir: 'forward',
+  }))
+  const setStep = React.useCallback((nextOrUpdater) => {
+    setStepState((prev) => {
+      const next = typeof nextOrUpdater === 'function' ? nextOrUpdater(prev.step) : nextOrUpdater
+      if (next === prev.step) return prev
+      return { step: next, dir: next < prev.step ? 'back' : 'forward' }
+    })
+  }, [])
   const [feature, setFeature] = React.useState(defaultFeature)
   const [view, setView] = React.useState(null)
   const [form, setForm] = React.useState(null)
@@ -55,7 +65,6 @@ export function Onboarding({
   const [selectedPath, setSelectedPath] = React.useState(compute.onboardingProvider || '')
   const [draftPath, setDraftPath] = React.useState(compute.onboardingProvider || '')
   const [computeBusy, setComputeBusy] = React.useState(false)
-  const [preparePromptBundle, setPreparePromptBundle] = React.useState(true)
   const [reducedMotion, setReducedMotion] = React.useState(
     () =>
       typeof window !== 'undefined' &&
@@ -205,7 +214,7 @@ export function Onboarding({
       if (!mounted.current) return
       // 新手引导完成时默认在后台静默准备提示词语义找词包（L2-A），
       // 生图时自动让路，不阻塞首图进入工作台。
-      if (!skipped && preparePromptBundle) {
+      if (!skipped) {
         void semanticTagsMutation.mutateAsync({ action: 'download' }).catch(() => {})
       }
       onClose?.({ settingsTab })
@@ -293,6 +302,7 @@ export function Onboarding({
 
           <main
             key={step}
+            data-dir={stepDir}
             className={`ofs-onboarding-content${step === 3 ? ' is-finish' : ''}${step === 1 ? ' is-compute' : ''}${step === 0 ? ' is-discover' : ''}`}
           >
             <div className="ofs-onboarding-copy">
@@ -537,29 +547,6 @@ export function Onboarding({
                     </div>
                   </li>
                 </ol>
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-start',
-                    gap: 8,
-                    marginTop: 14,
-                    fontSize: 12,
-                    lineHeight: 1.45,
-                    cursor: 'pointer',
-                  }}
-                >
-                  <input
-                    type="checkbox"
-                    checked={preparePromptBundle}
-                    onChange={(e) => setPreparePromptBundle(e.target.checked)}
-                    style={{ marginTop: 2 }}
-                  />
-                  <span>
-                    {t?.lang === 'en'
-                      ? 'Prepare Prompt Semantic Search in background (yields while generating)'
-                      : '后台静默准备提示词语义找词包（生图自动让路）'}
-                  </span>
-                </label>
               </aside>
             ) : null}
           </main>

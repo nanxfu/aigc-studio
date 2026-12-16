@@ -11,6 +11,7 @@ import React from 'react'
 import { createPortal } from 'react-dom'
 
 import { formatText } from '../../logic/format.js'
+import { usePresence } from '../hooks/usePresence.js'
 import { Icon } from '../icons.jsx'
 import { PoseImage } from './PoseImage.jsx'
 import { poseAssetUrl } from './poseCatalog.js'
@@ -43,6 +44,7 @@ export function PosePickerModal({
   onUploadCustom,
   busy = false,
 }) {
+  const presence = usePresence(open, 175)
   const [sfw, setSfw] = React.useState(true)
   const [reloadTick, setReloadTick] = React.useState(0)
   const catalogQuery = usePoseCatalogQuery(sfw, { enabled: open })
@@ -68,22 +70,22 @@ export function PosePickerModal({
   }, [open, inspectGroup, selectedSystem, selectedCategory])
 
   React.useEffect(() => {
-    if (!open) {
+    if (!presence.mounted) {
       setInspectGroup(null)
       setInspectAngle(null)
       return
     }
-    if (initialGroup) {
+    if (open && initialGroup) {
       const matched = selectedPoseId
         ? initialGroup.angles?.find((item) => item.id === selectedPoseId)
         : null
       setInspectGroup(initialGroup)
       setInspectAngle(matched || initialGroup.angles?.[0] || null)
     }
-  }, [open, initialGroup, selectedPoseId])
+  }, [open, presence.mounted, initialGroup, selectedPoseId])
 
   React.useEffect(() => {
-    if (!open || typeof window === 'undefined') return undefined
+    if (!open || presence.exiting || typeof window === 'undefined') return undefined
     function handleKeyDown(event) {
       if (event.key !== 'Escape') return
       if (inspectGroup) {
@@ -95,7 +97,7 @@ export function PosePickerModal({
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [open, inspectGroup, onClose])
+  }, [open, presence.exiting, inspectGroup, onClose])
 
   // 重试按钮只要求绕过缓存，因此用 reloadTick 触发一次 refetch，不再自己判断缓存命中。
   const refetchCatalogRef = React.useRef(catalogQuery.refetch)
@@ -163,7 +165,7 @@ export function PosePickerModal({
     })
   }, [catalog, selectedSystem, selectedCategory, needle])
 
-  if (!open) return null
+  if (!presence.mounted) return null
 
   function scrollGridTop() {
     if (gridWrapRef.current) {
@@ -224,7 +226,12 @@ export function PosePickerModal({
   const isAllActive = !selectedSystem && !selectedCategory
 
   const modal = (
-    <div className="ofs-settings ofs-pose-modal" role="presentation" onClick={onClose}>
+    <div
+      className="ofs-settings ofs-pose-modal"
+      role="presentation"
+      data-exiting={presence.exiting ? 'true' : undefined}
+      onClick={presence.exiting ? undefined : onClose}
+    >
       <div
         className="ofs-pose-modal-panel"
         role="dialog"

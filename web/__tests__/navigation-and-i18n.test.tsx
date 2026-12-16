@@ -1,11 +1,14 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import { en as enDict } from '../dict/en.js'
+import { zh as zhDict } from '../dict/zh.js'
 import { fallbackTranslate } from '../i18n.js'
 import { createStudioQueryClient } from '../query/client.ts'
 import { CommandPalette } from '../studio/CommandPalette.jsx'
+import { OnboardingDemo } from '../studio/onboarding/OnboardingDemo.jsx'
 import { PanelModeTabs } from '../studio/PanelModeTabs.jsx'
 import { VastPreflightModal } from '../studio/VastPreflightModal.jsx'
 
@@ -202,5 +205,35 @@ describe('VastPreflight risk badges', () => {
     expect(trap).toHaveClass('is-warn')
     expect(free).not.toHaveClass('is-warn')
     expect(badges.map((node) => node.textContent).join(' ')).not.toMatch(CJK)
+  })
+})
+
+describe('Dictionary key parity & OnboardingDemo responsiveness', () => {
+  it('keeps zh and en dictionaries with identical key sets', () => {
+    const zhKeys = Object.keys(zhDict).sort()
+    const enKeys = Object.keys(enDict).sort()
+    expect(zhKeys).toEqual(enKeys)
+  })
+
+  it('responds immediately to dimension toggles without a fake pointer and composes distinct outputs', () => {
+    const { container } = render(
+      <OnboardingDemo t={tZh} feature="polish" reducedMotion={false} settled={false} />,
+    )
+
+    expect(container.querySelector('.ofs-onboarding-demo-cursor')).toBeNull()
+
+    const lightBtn = screen.getByRole('button', { name: tZh('onboarding.demo.dimension.light') })
+    const moodBtn = screen.getByRole('button', { name: tZh('onboarding.demo.dimension.mood') })
+
+    // Click immediately before 4500ms playback completes
+    fireEvent.click(lightBtn)
+    const status = screen.getByRole('status')
+    const afterLight = status.textContent || ''
+    expect(afterLight).toContain('soft afternoon light from the side')
+
+    fireEvent.click(moodBtn)
+    const afterLightAndMood = status.textContent || ''
+    expect(afterLightAndMood).toContain('warm cozy atmosphere')
+    expect(afterLightAndMood).not.toEqual(afterLight)
   })
 })

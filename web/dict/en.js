@@ -26,7 +26,7 @@ export const en = {
   'studio.mesh3d.autoCutout': 'Remove background automatically',
   'studio.mesh3d.autoCutoutHint': 'Images that already have transparency are reused as-is.',
   'studio.mesh3d.autoCutoutWillRun':
-    'rmbg-1.4 will run locally before submission; the first use downloads the model.',
+    'Background removal runs locally before submission; the first run downloads a small cutout model.',
   'studio.mesh3d.autoCutoutOffHint':
     'Disabled: the source must be an RGBA PNG with a transparent background.',
   'studio.mesh3d.autoCutoutRunning': 'Removing background locally…',
@@ -35,13 +35,13 @@ export const en = {
   'studio.mesh3d.alphaReady': 'The source already has a transparent background.',
   'studio.mesh3d.badgePbr': 'PBR textures',
   'studio.mesh3d.badgeGeometry': 'Geometry only',
-  'studio.mesh3d.requires3dDevel': 'Requires 24GB+ · 3d-devel container',
-  'studio.mesh3d.requiresRuntime': 'Standard runtime container',
+  'studio.mesh3d.requires3dDevel': 'Requires 24GB+ VRAM',
+  'studio.mesh3d.requiresRuntime': 'Standard cloud GPU',
   'studio.mesh3d.triangles': 'triangles',
   'studio.mesh3d.cloudBorrow': 'The 3D task will use {provider} · {profile}',
   'studio.mesh3d.cloudConfigure': 'Configure cloud GPU',
   'studio.mesh3d.gateHint':
-    'This cloud node does not expose the selected PBR model. Switch nodes or use Hunyuan3D 2mini.',
+    'This cloud GPU does not support textured 3D. Switch compute or use Hunyuan3D 2mini.',
   'studio.mesh3d.description':
     'Generate a 3D asset (geometry or 24GB+ PBR textured mesh) from a transparent cutout.',
   'studio.mesh3d.model': '3D model',
@@ -49,19 +49,19 @@ export const en = {
   'studio.mesh3d.estimate':
     'Estimated 1–2 minutes. The first run downloads about 3.82 GB of weights.',
   'studio.mesh3d.estimatePbr':
-    'Requires 24 GB+ GPU and aigc-worker-3d:devel image; first run downloads ~14.9 GB of weights.',
+    'Requires 24GB+ VRAM. The first run downloads about 14.9 GB.',
   'studio.mesh3d.pbrUnsupported':
-    'Current cloud worker only supports geometry; switch to a 24GB+ 3d-devel container or use Hunyuan3D 2mini.',
+    'Current compute supports geometry only. Switch to a 24GB+ GPU with texture support, or use Hunyuan3D 2mini.',
   'studio.mesh3d.license': 'Model license: non-commercial use only.',
   'studio.mesh3d.licenseMitAuxiliary':
     'TRELLIS.2 uses MIT; its DINOv3 auxiliary weights have a separate license.',
   'studio.mesh3d.experimental': 'Experimental',
   'studio.mesh3d.estimateTrellis2':
-    '512 resolution · 2K textures. Requires a TRELLIS.2 worker with 24GB+ VRAM; the first run downloads about 11 GB of weights.',
+    '512 resolution · 2K textures. Requires 24GB+ VRAM; first run downloads about 11 GB.',
   'studio.mesh3d.modelUnsupported':
-    'This cloud worker does not provide the selected model. Connect a compatible worker or select an available model.',
+    'This cloud GPU does not include the selected model. Switch compute or choose another model.',
   'studio.mesh3d.cloudRequired':
-    'Configure an available cloud GPU; 3D tasks borrow the nearest available node automatically.',
+    'Configure a cloud GPU first. 3D tasks use available cloud compute automatically.',
   'studio.mesh3d.selectImage': 'Select an image of a single object first.',
   'studio.mesh3d.alphaRequired':
     'A transparent background is required. Enable automatic background removal, or select a saved cutout.',
@@ -109,8 +109,7 @@ export const en = {
   'studio.mesh3d.optimizeCompare': '{before} → {after} faces',
   'studio.mesh3d.optimizeNoDecimate': 'Face count already within target, nothing decimated.',
   'studio.mesh3d.optimizeOpen': 'Open new work',
-  'studio.mesh3d.optimizeSkippedTexture':
-    'Textured mesh kept at full detail: pymeshlab is missing, and preserving UVs wins. Install pymeshlab and retry to decimate.',
+  'studio.mesh3d.optimizeSkippedTexture': 'Face count kept as-is to preserve textures.',
   'studio.mesh3d.optimizeExplain':
     'Merges duplicate and degenerate faces, decimates to the target count, and drops the base onto the Y-up origin.',
   'studio.mesh3d.deliverFormat': 'Delivery format',
@@ -132,7 +131,7 @@ export const en = {
   'studio.mesh3d.upAxisY': 'Y-up',
   'studio.mesh3d.upAxisZ': 'Z-up',
   'studio.mesh3d.normalizePivot': 'Ground the base',
-  'studio.mesh3d.reflowTitle': 'Current view back to 2D',
+  'studio.mesh3d.reflowTitle': 'Send current view to 2D',
   'studio.mesh3d.reflowExplain':
     'Turn the model to the angle you want, then render it from the live camera into 2D creation.',
   'studio.mesh3d.reflowDepth': 'Depth → ControlNet',
@@ -175,8 +174,8 @@ export const en = {
   'studio.mesh3d.stepReady': 'Ready',
   'studio.mesh3d.stepPending': 'Pending',
   'studio.mesh3d.stepCutout': '2. Cutout',
-  'studio.mesh3d.stepCutoutReused': 'Reuse alpha',
-  'studio.mesh3d.stepCutoutPreflight': 'Preflight cutout',
+  'studio.mesh3d.stepCutoutReused': 'Already transparent',
+  'studio.mesh3d.stepCutoutPreflight': 'Cutout preview',
   'studio.mesh3d.stepCutoutManual': 'Manual PNG',
   'studio.mesh3d.stepReconstruct': '3. Reconstruct',
   'studio.mesh3d.faceTierLow': 'Light',
@@ -205,7 +204,7 @@ export const en = {
   'studio.mesh3d.cutoutGate': 'Run “Cut out & preview” and check the edges before submitting.',
   'studio.mesh3d.cutoutCoverage':
     'Foreground covers {percent}% (too high means background left in, too low means the subject was eaten).',
-  'studio.mesh3d.stageCutoutPendingShort': 'Awaiting cutout',
+  'studio.mesh3d.stageCutoutPendingShort': 'Needs cutout',
 
   // Iteration control: resolution tier and random seed.
   'studio.mesh3d.resolution': 'Resolution',
@@ -213,7 +212,7 @@ export const en = {
   'studio.mesh3d.resolutionStd': 'Standard',
   'studio.mesh3d.resolutionHigh': 'Fine',
   'studio.mesh3d.resolutionHighHint':
-    'The 1024 tier loads an extra flow model; 40GB+ VRAM only, not yet verified on 24GB cards.',
+    '1024 tier offers finer detail and requires 40GB+ VRAM.',
   'studio.mesh3d.seed': 'Seed',
   'studio.mesh3d.rollSeed': 'Roll a seed',
   'studio.mesh3d.seedHint':
@@ -238,9 +237,9 @@ export const en = {
   'studio.mesh3d.paintNoSource': 'No source image available for texturing.',
   'studio.mesh3d.paintMeshUnreadable':
     'Unable to read the model bytes. Retry or regenerate the mesh.',
-  'studio.mesh3d.paintFailed': 'Texture baking failed. Check the 3d-devel worker and retry.',
+  'studio.mesh3d.paintFailed': 'Texture generation failed. Check your cloud connection and retry.',
   'studio.mesh3d.paintUnavailable':
-    'This worker cannot bake textures; a 24GB+ 3d-devel node is required.',
+    'Current compute does not support texturing. A 24GB+ cloud GPU is required.',
   'studio.precision.prepareFirst':
     'This local variant is not downloaded yet. Open the top model picker or Settings -> Local Models to download it.',
   'studio.style.crossModelInline':
@@ -251,7 +250,7 @@ export const en = {
   'studio.precision.prepareLocal': 'Prepare selected local variant',
   'studio.precision.localReady': 'Selected variant is ready to generate.',
   'studio.precision.localShared':
-    'Downloads on demand. Verified VAE and text encoder files are reused.',
+    'Downloads on demand; shared components are reused automatically.',
   'studio.precision.localQualityNote':
     'Quality uses 20–50 steps. Integrated GPUs or limited memory may take longer; free memory before an unattended refinement.',
   'studio.style.source': 'LoRA source',
@@ -276,9 +275,9 @@ export const en = {
   'onboarding.step.discover': 'Overview',
   'onboarding.step.connect': 'Assistant',
   'onboarding.step.create': 'Get started',
-  'onboarding.discover.title': 'Take a look,\nthen make your first image.',
+  'onboarding.discover.title': 'See how the studio works',
   'onboarding.discover.description':
-    'See how the studio handles descriptions and image adjustments, then choose how you want to generate images.',
+    'Preview translation, refinement, and assistant generation, then pick how you want to create.',
   'onboarding.discover.action': 'Continue',
   'onboarding.step.compute': 'Compute',
   'onboarding.compute.title': 'Choose how to generate images.\nYou can change it later.',
@@ -324,9 +323,9 @@ export const en = {
   'onboarding.path.local-gpu.tag': 'Offline local',
   'onboarding.path.local-gpu.description':
     'Use your own computer with automatic hardware checks and setup.',
-  'onboarding.path.local-gpu.setupTitle': 'Make your computer a studio.',
+  'onboarding.path.local-gpu.setupTitle': 'Generate on this computer',
   'onboarding.path.local-gpu.setupDescription':
-    'Review fast models that fit your GPU, then prepare the engine and selected weights. Files stay on this PC; switch to cloud anytime.',
+    'Pick a model that fits your GPU to get started. You can switch to cloud anytime.',
   'onboarding.path.local-gpu.prepare': 'Prepare local model',
   'onboarding.path.local-gpu.cancel': 'Cancel setup',
   'onboarding.path.local-gpu.retry': 'Retry setup',
@@ -2655,7 +2654,7 @@ export const en = {
   'settings.mcp.refreshFailed': 'Failed to re-check MCP status',
   'settings.mcp.working': 'Writing…',
   'settings.mcp.intro':
-    'Expose generation, workshop cutout/vectorize, 3D mesh, and video tools to Cursor, Claude Code, Claude Desktop, and other MCP clients sharing this workbench queue.',
+    'Let tools like Cursor and Claude Code call local image, workshop, and 3D tools directly.',
   'settings.mcp.status.ready': 'MCP server ready, waiting for external client calls',
   'settings.mcp.status.connected': 'External client active · last tool {tool} ({time})',
   'settings.mcp.status.nodeMissing': 'Node.js ≥ 20 not found on PATH; external clients may fail to launch MCP',
@@ -2685,9 +2684,9 @@ export const en = {
   'settings.mcp.env.nodeMissing': 'Node.js not found on PATH',
   'settings.mcp.env.script': 'MCP entrypoint',
   'settings.mcp.env.scriptMissing': 'Entrypoint script missing',
-  'settings.mcp.env.runtime': 'Discovery file',
-  'settings.mcp.env.runtimeReady': 'runtime.json ready',
-  'settings.mcp.env.runtimeMissing': 'runtime.json missing',
+  'settings.mcp.env.runtime': 'Local connection',
+  'settings.mcp.env.runtimeReady': 'Ready',
+  'settings.mcp.env.runtimeMissing': 'Not ready',
   'settings.mcp.activity.title': 'Recent external activity',
   'settings.mcp.activity.count': '{count} MCP requests this session',
   'settings.mcp.activity.empty': 'No external MCP calls yet; trigger a generation in Cursor or Claude Code to see live activity.',
@@ -2715,7 +2714,7 @@ export const en = {
   'settings.ui.telemetry.on': 'Enabled',
   'settings.ui.telemetry.off': 'Disabled',
   'settings.ui.telemetry.hint':
-    'Reports only version, compute provider, feature counts, and error codes; never prompts, images, paths, or keys.',
+    'Collects version, compute type, and feature counts only. Never prompts, images, or keys.',
   'topbar.workspace.current': 'Current workspace',
   'topbar.workspace.recent': 'Recent',
   'topbar.workspace.none': 'No workspace selected',
@@ -4172,7 +4171,7 @@ export const en = {
   'studio.chat.running': 'Generating…',
   'studio.chat.done': 'Done. Click the thumbnail to enlarge.',
   'studio.chat.empty':
-    'Describe what you want in plain words. Enter to send, or drop/paste a reference image.',
+    'Describe what you want to make. Press Enter to send, or drop a reference image.',
   'studio.chat.empty.title': 'Creation Assistant',
   'studio.chat.empty.sceneDraftTitle': 'Draft a prompt',
   'studio.chat.empty.sceneDraftDesc': 'Describe your idea; get a model pick and English prompt',
@@ -4187,6 +4186,13 @@ export const en = {
   'studio.chat.empty.sceneExplorePrompt':
     'I want to try a minimalist monochrome architecture series — propose a 4–8 image plan first.',
   'studio.chat.empty.examplesLabel': 'Style inspiration',
+  'studio.chat.pipeline.stepsSelected': '{active}/{total} steps',
+  'studio.chat.pipeline.kind.generate': 'Generate',
+  'studio.chat.pipeline.kind.batch': 'Batch',
+  'studio.chat.pipeline.kind.workshop': 'Workshop',
+  'studio.chat.pipeline.kind.upscale': 'Upscale',
+  'studio.chat.pipeline.run': 'Run steps',
+  'studio.chat.pipeline.started': 'Started',
   'studio.chat.placeholder': 'Describe the image you want, or paste a reference image…',
   'studio.chat.newChat': 'Clear chat',
   'studio.chat.cleared': 'Chat cleared',

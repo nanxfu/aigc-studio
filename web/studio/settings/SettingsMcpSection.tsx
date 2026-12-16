@@ -239,14 +239,15 @@ export function SettingsMcpView({
                 <div className="ofs-mcp-client-info">
                   <div className="ofs-mcp-client-head">
                     <span className="ofs-mcp-client-name">{client.label}</span>
-                    <span className={`ofs-mcp-badge is-${client.status}`}>
-                      {t(clientStatusBadgeKey(client.status))}
-                    </span>
                     {showDetected ? (
                       <span className="ofs-mcp-badge is-detected">
                         {t('settings.mcp.client.detected')}
                       </span>
-                    ) : null}
+                    ) : (
+                      <span className={`ofs-mcp-badge is-${client.status}`}>
+                        {t(clientStatusBadgeKey(client.status))}
+                      </span>
+                    )}
                   </div>
                   <div className="ofs-mcp-client-path-row">
                     <span className="ofs-mcp-client-path" title={client.configPath}>
@@ -320,11 +321,16 @@ export function SettingsMcpView({
       </section>
 
       <section className="ofs-settings-section" aria-label={t('settings.mcp.env.title')}>
-        <div className="ofs-settings-label-row">
-          <span className="ofs-settings-label">{t('settings.mcp.env.title')}</span>
-        </div>
+        <details
+          key={envHealthy ? 'healthy' : 'warn'}
+          className="ofs-settings-details ofs-mcp-env-details"
+          open={!envHealthy}
+        >
+          <summary className="ofs-settings-label">
+            <span>{t('settings.mcp.env.title')}</span>
+          </summary>
 
-        <div className="ofs-settings-subpanel ofs-mcp-env-grid">
+          <div className="ofs-settings-subpanel ofs-mcp-env-grid">
           <div className="ofs-mcp-env-row">
             <span className="ofs-mcp-env-key">
               <span
@@ -396,6 +402,7 @@ export function SettingsMcpView({
             </span>
           </div>
         </div>
+        </details>
       </section>
 
       <section className="ofs-settings-section" aria-label={t('settings.mcp.manual.title')}>

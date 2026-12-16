@@ -93,6 +93,11 @@
   animation: ofs-lora-backdrop-in 180ms ease-out;
 }
 
+.ofs-lora-modal[data-exiting="true"] {
+  pointer-events: none;
+  animation: ofs-fade-out 170ms var(--ofs-ease-in) forwards;
+}
+
 .ofs-lora-modal-panel {
   display: flex;
   flex-direction: column;
@@ -104,6 +109,10 @@
   background: var(--ofs-card-solid);
   box-shadow: var(--ofs-shadow-window);
   animation: ofs-lora-panel-in 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ofs-lora-modal[data-exiting="true"] .ofs-lora-modal-panel {
+  animation: ofs-modal-out 170ms var(--ofs-ease-in) forwards;
 }
 
 .ofs-lora-modal .ofs-hint {
@@ -1496,7 +1505,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ofs-lora-modal,
+  .ofs-lora-modal[data-exiting="true"],
   .ofs-lora-modal-panel,
+  .ofs-lora-modal[data-exiting="true"] .ofs-lora-modal-panel,
   .ofs-lora-pane-stage,
   .ofs-lora-hero-media,
   .ofs-lora-check-badge {

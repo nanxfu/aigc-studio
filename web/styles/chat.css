@@ -96,7 +96,7 @@
   height: 34px;
   border: 1px solid var(--ofs-card-border);
   border-radius: 11px;
-  background: linear-gradient(180deg, var(--ofs-card-solid) 0%, var(--ofs-sunken) 100%);
+  background: var(--ofs-card-solid);
   color: var(--ofs-ink);
   box-shadow: var(--ofs-shadow-card);
 }
@@ -570,7 +570,7 @@
   justify-content: space-between;
   padding: 4px 8px;
   border-bottom: 1px solid var(--ofs-hairline);
-  font-size: 10px;
+  font-size: 11px;
   color: var(--ofs-ink-3);
 }
 
@@ -589,7 +589,7 @@
   border-radius: 5px;
   background: transparent;
   color: var(--ofs-ink-3);
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -660,7 +660,7 @@
 .ofs-form-sync-chip {
   height: 20px;
   padding: 0 8px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--ofs-ink-3);
   background: var(--ofs-card-solid);
   cursor: default;
@@ -720,9 +720,9 @@
 }
 
 .ofs-panel--chat .ofs-tool-sync-chip {
-  height: 19px;
+  height: 20px;
   padding: 0 7px;
-  font-size: 10px;
+  font-size: 11px;
   background: var(--ofs-card-solid);
   color: var(--ofs-ink-3);
   cursor: default;
@@ -760,7 +760,7 @@
   border-radius: var(--ofs-r-pill);
   background: var(--ofs-ok-soft);
   color: var(--ofs-ok);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
 }
 
@@ -1242,7 +1242,7 @@
 
 .ofs-clarify-dimension-mode {
   color: var(--ofs-ink-4);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .ofs-intent-clarify .ofs-suggestions {
@@ -1401,9 +1401,9 @@
 }
 
 .ofs-chat-steps-fail {
-  height: 17px;
+  height: 19px;
   padding: 0 6px;
-  font-size: 10px;
+  font-size: 11px;
   border-color: color-mix(in oklab, var(--ofs-error) 35%, transparent);
   color: var(--ofs-error);
 }
@@ -1467,7 +1467,7 @@
 
 .ofs-chat-tool-status {
   color: var(--ofs-ink-4);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 /* ── 结果缩略图网格 + 内联单图快捷操作面板（A3） ────────────── */
@@ -1553,7 +1553,7 @@
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   color: rgb(255 255 255 / 94%);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -2025,15 +2025,15 @@
   position: absolute;
   left: 3px;
   bottom: 3px;
-  min-width: 13px;
-  height: 13px;
-  padding: 0 3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
   border-radius: var(--ofs-r-pill);
   background: rgb(16 18 24 / 64%);
   color: #ffffff;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 600;
-  line-height: 13px;
+  line-height: 15px;
   text-align: center;
   pointer-events: none;
 }
@@ -2240,6 +2240,88 @@
   gap: 12px;
   padding: 6px 2px 10px;
   color: var(--ofs-ink-2);
+  font-size: 12px;
+}
+
+/* ── 多步工作流提案卡 ───────────────────────────────────────── */
+.ofs-pipeline-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: 10px;
+  background: var(--ofs-card-solid);
+}
+
+.ofs-pipeline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ofs-pipeline-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ofs-ink);
+}
+
+.ofs-pipeline-count {
+  flex: 0 0 auto;
+  font-size: 11px;
+  color: var(--ofs-ink-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.ofs-pipeline-steps {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ofs-pipeline-step {
+  font-size: 12px;
+  color: var(--ofs-ink);
+}
+
+.ofs-pipeline-step.is-unchecked {
+  opacity: 0.55;
+}
+
+.ofs-pipeline-step-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: default;
+}
+
+.ofs-pipeline-step-label.is-optional {
+  cursor: pointer;
+}
+
+.ofs-pipeline-badge {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.ofs-pipeline-note {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-pipeline-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.ofs-pipeline-run {
+  height: 30px;
+  padding: 0 12px;
   font-size: 12px;
 }
 

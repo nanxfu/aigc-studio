@@ -11,6 +11,15 @@ export const DEMO_FEATURES = [
 
 const DIMENSIONS = ['light', 'material', 'composition', 'mood']
 
+const POLISH_BASE = 'A plush red panda on a cream ceramic pedestal'
+
+const POLISH_FRAGMENTS = {
+  light: 'soft afternoon light from the side',
+  material: 'detailed fuzzy fabric texture',
+  composition: 'close-up composition, shallow depth of field',
+  mood: 'warm cozy atmosphere',
+}
+
 /** An offline, authored sequence. No model requests or image jobs run in this preview. */
 export function OnboardingDemo({ t, feature, reducedMotion, settled = false }) {
   const demoRef = React.useRef(null)
@@ -72,14 +81,17 @@ export function OnboardingDemo({ t, feature, reducedMotion, settled = false }) {
   const translate = feature === 'translate'
   const phase = elapsed < 900 ? 'input' : elapsed < 1800 ? 'working' : 'output'
   const activeDims = pickedDims ?? (elapsed >= 6200 ? ['light', 'composition'] : [])
+  const orderedDims = DIMENSIONS.filter((id) => activeDims.includes(id))
   const merged = polish && (elapsed >= 8000 || (pickedDims !== null && pickedDims.length > 0))
-  const output = merged
-    ? t('onboarding.demo.polish.merged')
-    : t(`onboarding.demo.${feature}.output`)
-  const typed =
-    instant || pickedDims !== null
-      ? output
-      : output.slice(0, Math.ceil(output.length * Math.min(1, Math.max(0, elapsed - 1800) / 2600)))
+  const polishText =
+    orderedDims.length > 0
+      ? `${POLISH_BASE}, ${orderedDims.map((id) => POLISH_FRAGMENTS[id]).join(', ')}.`
+      : `${POLISH_BASE}.`
+  const output = polish ? polishText : t(`onboarding.demo.${feature}.output`)
+  const typingDone = instant || pickedDims !== null || elapsed >= 4400
+  const typed = typingDone
+    ? output
+    : output.slice(0, Math.ceil(output.length * Math.min(1, Math.max(0, elapsed - 1800) / 2600)))
   const awaitingConfirmation = agent && !confirmed && elapsed >= 6800
   const imageReady = agent && confirmed && elapsed >= 10500
   const progress = Math.min(100, Math.round((elapsed / duration) * 100))
@@ -92,11 +104,11 @@ export function OnboardingDemo({ t, feature, reducedMotion, settled = false }) {
   }
 
   function toggleDimension(id) {
-    if (elapsed < 4500) return
+    const autoSelected = elapsed >= 6200
     setPlaying(false)
     setElapsed(duration)
     setPickedDims((prev) => {
-      const base = prev ?? ['light', 'composition']
+      const base = prev ?? (autoSelected ? ['light', 'composition'] : [])
       return base.includes(id) ? base.filter((item) => item !== id) : [...base, id]
     })
   }
@@ -134,9 +146,6 @@ export function OnboardingDemo({ t, feature, reducedMotion, settled = false }) {
                 ZH → EN
               </span>
             ) : null}
-            <span className="ofs-onboarding-demo-cursor" aria-hidden="true">
-              <Icon name="pointer" size={18} />
-            </span>
             {phase === 'working' ? (
               <span className="ofs-onboarding-demo-dots" aria-hidden="true">
                 <i />
@@ -162,15 +171,32 @@ export function OnboardingDemo({ t, feature, reducedMotion, settled = false }) {
                 {translate ? <span className="ofs-onboarding-demo-lang is-ink">EN</span> : null}
               </div>
               <p aria-hidden="true">
-                {typed || '\u00a0'}
-                {playing && phase === 'output' && elapsed < 4400 ? (
-                  <span className="ofs-onboarding-demo-caret" />
-                ) : null}
+                {polish && typingDone ? (
+                  <>
+                    {POLISH_BASE}
+                    {orderedDims.map((id) => (
+                      <React.Fragment key={id}>
+                        {', '}
+                        <mark className="ofs-onboarding-demo-fragment" data-dim={id}>
+                          {POLISH_FRAGMENTS[id]}
+                        </mark>
+                      </React.Fragment>
+                    ))}
+                    {'.'}
+                  </>
+                ) : (
+                  <>
+                    {typed || '\u00a0'}
+                    {playing && phase === 'output' && elapsed < 4400 ? (
+                      <span className="ofs-onboarding-demo-caret" />
+                    ) : null}
+                  </>
+                )}
               </p>
 
               {polish ? (
                 <div
-                  className={`ofs-onboarding-demo-refinements${elapsed >= 4500 ? ' is-visible' : ''}`}
+                  className={`ofs-onboarding-demo-refinements${elapsed >= 4500 || pickedDims !== null ? ' is-visible' : ''}`}
                 >
                   <div className="ofs-onboarding-demo-dimensions">
                     {DIMENSIONS.map((id) => {

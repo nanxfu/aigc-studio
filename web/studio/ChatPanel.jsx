@@ -443,6 +443,7 @@ export function ChatPanel(props) {
             pipeline={message.pipeline}
             disabled={interpreting || sending || Boolean(message.pipeline.confirmed)}
             locale={ui?.locale || 'zh'}
+            t={t}
             onConfirm={(confirmed) => confirmPipeline?.(message.id, confirmed)}
           />
           {renderResults(message)}
