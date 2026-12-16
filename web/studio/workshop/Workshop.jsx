@@ -23,6 +23,7 @@ import { vectorizeToSvg } from '../../query/useWorkshopJobs.ts'
 import { transcodeWebpDataUrl } from '../imageFile.js'
 import { formatText } from '../../logic/format.js'
 import { controlFeatureEnabled } from '../../logic/control.js'
+import { importFileErrorOf, importMaxMiB, importMimeOf } from '../../logic/import.js'
 import {
   applyDepthFx,
   normalPixelsFromDepth,
@@ -45,14 +46,16 @@ import {
 } from '../../logic/workshopPerception.js'
 import { Icon } from '../icons.jsx'
 import { useSlidingThumb } from '../hooks/useSlidingThumb.js'
-import { parallaxPose, spatialPreviewIsActive } from './spatialPreview.js'
+import { parallaxPose, resetSpatialModeParams, spatialPreviewIsActive } from './spatialPreview.js'
 import { WorkshopParams, readGuideOpen, writeGuideOpen } from './WorkshopParams.jsx'
 import { WorkshopSpatialPreview } from './WorkshopSpatialPreview.jsx'
 import { WorkshopWorksCard } from './WorkshopWorksCard.jsx'
 import {
   buildChannelList,
   buildRecentWorkGroups,
+  buildVersionList,
   createInitialWorkshopState,
+  findTrackedWorkshopJob,
   primaryChannelOfEntry,
   selectionKeyOf,
   workNameOf,
@@ -168,6 +171,32 @@ function ToolCluster(props) {
 /** 本地工具：渲染进程直接出结果；GPU 工具走任务队列。 */
 const LOCAL_TOOLS = new Set(['pixel-snap', 'sprite-slice', 'tile', 'depth-fx', 'relight'])
 const GPU_TOOLS = new Set(['cutout', 'pbr'])
+const WORKSHOP_GPU_JOB_TOOLS = new Set(['remove-bg', 'pbr', 'depth', 'relight'])
+const ACTIVE_JOB_STATUSES = new Set(['pending', 'running', 'queued', 'waiting-session'])
+
+function isTextInputElement(target) {
+  if (!target || typeof target !== 'object') return false
+  const tag = String(target.tagName || '').toUpperCase()
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  return target.isContentEditable === true
+}
+
+function pickClipboardImageFile(clipboardData) {
+  if (!clipboardData) return null
+  if (clipboardData.files && clipboardData.files.length > 0) {
+    const files = Array.from(clipboardData.files)
+    return files.find((file) => importMimeOf(file)) || files[0] || null
+  }
+  if (clipboardData.items && clipboardData.items.length > 0) {
+    for (const item of Array.from(clipboardData.items)) {
+      if (item && item.kind === 'file') {
+        const file = item.getAsFile?.()
+        if (file) return file
+      }
+    }
+  }
+  return null
+}
 
 /** 每个工具的参数初始值：边界全部取自 shared/contract.js 的 WORKSHOP。 */
 function defaultParams() {
@@ -345,6 +374,7 @@ export function Workshop(props) {
     studioHintDismissed,
     result,
     savedResult,
+    latestSettledEntry,
     opDone,
     busy,
     status,
@@ -372,9 +402,9 @@ export function Workshop(props) {
   })
 
   const [fetchedSvg, setFetchedSvg] = React.useState('')
-  const [spatialBypass, setSpatialBypass] = React.useState(false)
   const [compareSpatial, setCompareSpatial] = React.useState(false)
   const [showDepthPreview, setShowDepthPreview] = React.useState(false)
+  const [selectedAnchorIndex, setSelectedAnchorIndex] = React.useState(null)
 
   const [cutoutTierState, setCutoutTierState] = React.useState(() => {
     const initial = props.initialCutoutTier
@@ -444,6 +474,10 @@ export function Workshop(props) {
   const activeGroup = React.useMemo(
     () => recentWorks.find((group) => selectedRootKey && group.rootKey === selectedRootKey) || null,
     [recentWorks, selectedRootKey],
+  )
+  const versionList = React.useMemo(
+    () => buildVersionList(activeGroup, t),
+    [activeGroup, t],
   )
   const channelList = React.useMemo(
     () => buildChannelList(selected, works, t, activeGroup ? activeGroup.entries : null),
@@ -526,27 +560,65 @@ export function Workshop(props) {
 
   // ── 深度 / PBR 通道读取（M4.2e）────────────────────────────────
 
-  const selectedImagePath = selected?.image?.path || ''
+  const selectedIdentity = selected?.image?.path || selected?.image?.url || ''
   const selectedWorkshopTool = selected?.item?.workshopTool
   const selectedWorkshopParams = selected?.item?.workshopParams
-  const lastDepthFxPosePathRef = React.useRef(selectedImagePath)
+  const lastDepthFxPoseKeyRef = React.useRef(selectedIdentity)
   React.useEffect(() => {
     const saved = selectedWorkshopParams
-    const path = selectedImagePath
-    const selectionChanged = lastDepthFxPosePathRef.current !== path
-    lastDepthFxPosePathRef.current = path
+    const identity = selectedIdentity
+    const selectionChanged = lastDepthFxPoseKeyRef.current !== identity
+    lastDepthFxPoseKeyRef.current = identity
     const hasFixedParallax = selectedWorkshopTool === 'depth-fx'
       && saved?.mode === 'parallax'
       && saved?.cameraState === 'fixed'
+    if (selectionChanged) setSelectedAnchorIndex(null)
     if (hasFixedParallax) {
-      setParams((previous) => ({ ...previous, depthFx: { ...previous.depthFx, ...saved, cameraState: 'fixed' } }))
-    } else if (selectionChanged) {
       setParams((previous) => ({
         ...previous,
-        depthFx: { ...previous.depthFx, shiftX: 0, shiftY: 0, cameraState: 'orbit' },
+        depthFx: {
+          ...previous.depthFx,
+          anchors: [],
+          strokes: [],
+          focusX: 0.5,
+          focusY: 0.5,
+          ...saved,
+          cameraState: 'fixed',
+        },
       }))
+    } else if (selectionChanged) {
+      if (selectedWorkshopTool === 'depth-fx' && saved && typeof saved === 'object') {
+        setParams((previous) => ({
+          ...previous,
+          depthFx: {
+            ...previous.depthFx,
+            anchors: Array.isArray(saved.anchors) ? saved.anchors : [],
+            strokes: Array.isArray(saved.strokes) ? saved.strokes : [],
+            focusX: Number.isFinite(Number(saved.focusX)) ? Number(saved.focusX) : 0.5,
+            focusY: Number.isFinite(Number(saved.focusY)) ? Number(saved.focusY) : 0.5,
+            shiftX: Number.isFinite(Number(saved.shiftX)) ? Number(saved.shiftX) : 0,
+            shiftY: Number.isFinite(Number(saved.shiftY)) ? Number(saved.shiftY) : 0,
+            cameraState: saved.cameraState === 'fixed' ? 'fixed' : 'orbit',
+            ...saved,
+          },
+        }))
+      } else {
+        setParams((previous) => ({
+          ...previous,
+          depthFx: {
+            ...previous.depthFx,
+            anchors: [],
+            strokes: [],
+            focusX: 0.5,
+            focusY: 0.5,
+            shiftX: 0,
+            shiftY: 0,
+            cameraState: 'orbit',
+          },
+        }))
+      }
     }
-  }, [selectedImagePath, selectedWorkshopTool, selectedWorkshopParams])
+  }, [selectedIdentity, selectedWorkshopTool, selectedWorkshopParams])
 
   React.useEffect(() => {
     void selected?.image?.path
@@ -563,8 +635,6 @@ export function Workshop(props) {
   const isSpatialPreviewActive = spatialPreviewIsActive({
     tool,
     channel,
-    spatialBypass,
-    compareSpatial,
     showDepthPreview,
     depthMode: params.depthFx.mode,
     cameraState: params.depthFx.cameraState,
@@ -587,6 +657,7 @@ export function Workshop(props) {
     galleryWorks,
     selectedKey,
     sourceUrl,
+    sourcePath,
     sourcePixels,
     workspaceKey,
     showDepthPreview,
@@ -641,55 +712,115 @@ export function Workshop(props) {
     setDepthPreference,
   ])
 
-  // ── GPU 后处理任务进度（抹除背景 / PBR）─────────────────────────
+  // ── GPU 后处理任务进度（抹除背景 / PBR / 深度 / 重打光）────────────────
   const focusedJob = compute && compute.focusedJob ? compute.focusedJob : null
   const activeJob = compute && compute.activeJob ? compute.activeJob : null
-  const runningJob = focusedJob || activeJob || null
-  const runningJobKey = runningJob ? `${runningJob.id || ''}:${runningJob.status || ''}` : ''
-  const opSubmittedRef = React.useRef(false)
+  const [submittedJobs, setSubmittedJobs] = React.useState([])
   const pendingOutputJobIdRef = React.useRef('')
   const pendingDepthJobIdRef = React.useRef('')
   const spatialDragRef = React.useRef(null)
+  const nextStrokeIdRef = React.useRef(1)
+  const cutoutAbortRef = React.useRef(null)
+  const cutoutCanceledRef = React.useRef(false)
+
+  const trackSubmittedJob = React.useCallback((jobId, op) => {
+    const id = typeof jobId === 'string' && jobId ? jobId : '__focused__'
+    setSubmittedJobs((previous) => (
+      previous.some((entry) => entry.jobId === id)
+        ? previous
+        : [...previous, { jobId: id, op }]
+    ))
+  }, [])
+
+  const untrackSubmittedJob = React.useCallback((jobId) => {
+    if (!jobId) return
+    setSubmittedJobs((previous) => previous.filter((entry) => entry.jobId !== jobId))
+  }, [])
+
+  const trackedRunningJob = React.useMemo(() => {
+    for (const item of submittedJobs) {
+      const job = item.jobId === '__focused__'
+        ? (focusedJob && WORKSHOP_GPU_JOB_TOOLS.has(focusedJob.tool) ? focusedJob : null)
+        : findTrackedWorkshopJob(compute, item.jobId)
+      if (job && WORKSHOP_GPU_JOB_TOOLS.has(job.tool) && ACTIVE_JOB_STATUSES.has(job.status)) {
+        return job
+      }
+    }
+    return null
+  }, [submittedJobs, focusedJob, compute])
+
+  const fallbackRunningJob = React.useMemo(() => {
+    const candidates = [
+      ...(Array.isArray(compute?.workshopPendingJobs) ? compute.workshopPendingJobs : []),
+      activeJob,
+      focusedJob,
+    ]
+    return candidates.find(
+      (job) => job && WORKSHOP_GPU_JOB_TOOLS.has(job.tool) && ACTIVE_JOB_STATUSES.has(job.status),
+    ) || null
+  }, [compute?.workshopPendingJobs, activeJob, focusedJob])
+
+  const runningJob = trackedRunningJob || fallbackRunningJob
+
+  React.useEffect(() => () => {
+    try { cutoutAbortRef.current?.abort() } catch {}
+    try { depthAbortRef.current?.abort() } catch {}
+  }, [depthAbortRef])
 
   React.useEffect(() => {
-    void runningJobKey
-    const job = focusedJob
-    if (!job || !opSubmittedRef.current) return
-    if (!['remove-bg', 'pbr', 'depth', 'relight'].includes(job.tool)) return
-    if (job.status === 'done') {
-      opSubmittedRef.current = false
-      if (job.tool === 'depth') {
-        pendingDepthJobIdRef.current = job.id || ''
-        setDepthJobId(job.id || '')
-      } else {
-        pendingOutputJobIdRef.current = job.id || ''
+    if (submittedJobs.length === 0) return
+    const finishedIds = []
+    for (const item of submittedJobs) {
+      const job = item.jobId === '__focused__'
+        ? (focusedJob && WORKSHOP_GPU_JOB_TOOLS.has(focusedJob.tool) ? focusedJob : null)
+        : findTrackedWorkshopJob(compute, item.jobId)
+      if (!job) continue
+      if (!WORKSHOP_GPU_JOB_TOOLS.has(job.tool)) continue
+      if (job.status === 'done') {
+        finishedIds.push(item.jobId)
+        if (job.tool === 'depth' || item.op === 'depth') {
+          pendingDepthJobIdRef.current = job.id || item.jobId
+          setDepthJobId(job.id || item.jobId)
+          dispatch({ type: 'SET_STATUS', status: '' })
+        } else {
+          pendingOutputJobIdRef.current = job.id || item.jobId
+          dispatch({ type: 'SET_OP_DONE', opDone: true })
+          dispatch({ type: 'SET_STATUS', status: '' })
+          if (ui && typeof ui.showToast === 'function') {
+            ui.showToast(t('studio.workshop.opDone'), 'success')
+          }
+        }
+      } else if (job.status === 'failed') {
+        finishedIds.push(item.jobId)
+        if (job.tool === 'depth' || item.op === 'depth') {
+          pendingDepthJobIdRef.current = ''
+          depthJobContextRef.current = null
+          setDepthJobId('')
+          setDepthBusy('')
+        } else {
+          pendingOutputJobIdRef.current = ''
+        }
+        dispatch({ type: 'SET_OP_DONE', opDone: false })
+        const detail = job.error && typeof job.error.message === 'string' ? job.error.message.trim().slice(0, 180) : ''
+        dispatch({ type: 'SET_STATUS', status: `${t('studio.workshop.opFailed')}${detail ? `：${detail}` : ''}` })
+      } else if (job.status === 'cancelled') {
+        finishedIds.push(item.jobId)
+        if (job.tool === 'depth' || item.op === 'depth') {
+          pendingDepthJobIdRef.current = ''
+          depthJobContextRef.current = null
+          setDepthJobId('')
+          setDepthBusy('')
+        } else {
+          pendingOutputJobIdRef.current = ''
+        }
+        dispatch({ type: 'SET_OP_DONE', opDone: false })
+        dispatch({ type: 'SET_STATUS', status: job.tool === 'depth' ? t('studio.workshop.depth.canceled') : '' })
       }
-      dispatch({ type: 'SET_OP_DONE', opDone: true })
-      dispatch({ type: 'SET_STATUS', status: '' })
-      if (job.tool !== 'depth' && ui && typeof ui.showToast === 'function') {
-        ui.showToast(t('studio.workshop.opDone'), 'success')
-      }
-    } else if (job.status === 'failed') {
-      opSubmittedRef.current = false
-      pendingOutputJobIdRef.current = ''
-      pendingDepthJobIdRef.current = ''
-      depthJobContextRef.current = null
-      setDepthJobId('')
-      setDepthBusy('')
-      dispatch({ type: 'SET_OP_DONE', opDone: false })
-      const detail = job.error && typeof job.error.message === 'string' ? job.error.message.trim().slice(0, 180) : ''
-      dispatch({ type: 'SET_STATUS', status: `${t('studio.workshop.opFailed')}${detail ? `：${detail}` : ''}` })
-    } else if (job.status === 'cancelled') {
-      opSubmittedRef.current = false
-      pendingOutputJobIdRef.current = ''
-      pendingDepthJobIdRef.current = ''
-      depthJobContextRef.current = null
-      setDepthJobId('')
-      setDepthBusy('')
-      dispatch({ type: 'SET_OP_DONE', opDone: false })
-      dispatch({ type: 'SET_STATUS', status: job.tool === 'depth' ? t('studio.workshop.depth.canceled') : '' })
     }
-  }, [runningJobKey, focusedJob, t, ui, depthJobContextRef, setDepthJobId, setDepthBusy])
+    if (finishedIds.length > 0) {
+      setSubmittedJobs((previous) => previous.filter((entry) => !finishedIds.includes(entry.jobId)))
+    }
+  }, [submittedJobs, compute, focusedJob, t, ui, depthJobContextRef, setDepthJobId, setDepthBusy])
 
   React.useEffect(() => {
     const jobId = pendingOutputJobIdRef.current
@@ -805,9 +936,11 @@ export function Workshop(props) {
     svgStats,
   } = exporter
 
-  const opRunning = runningJob
-    && ['remove-bg', 'pbr', 'depth', 'relight'].includes(runningJob.tool)
-    && (runningJob.status === 'pending' || runningJob.status === 'running' || runningJob.status === 'queued')
+  const opRunning = Boolean(
+    runningJob
+    && WORKSHOP_GPU_JOB_TOOLS.has(runningJob.tool)
+    && ACTIVE_JOB_STATUSES.has(runningJob.status),
+  )
   let statusNote = ''
   if (opRunning) {
     const runningTool = runningJob.tool
@@ -843,7 +976,7 @@ export function Workshop(props) {
   function selectWork(entry) {
     if (!entry || !entry.image) return
     pixelCellPinnedRef.current = false
-    setSpatialBypass(false)
+    setSelectedAnchorIndex(null)
     setCompareSpatial(false)
     setShowDepthPreview(false)
     dispatch({ type: 'SELECT_WORK', entry, pinnedInitialTool })
@@ -851,7 +984,7 @@ export function Workshop(props) {
 
   function switchTool(nextTool) {
     if (!WORKSHOP.tools.includes(nextTool)) return
-    setSpatialBypass(false)
+    setSelectedAnchorIndex(null)
     setCompareSpatial(false)
     setShowDepthPreview(false)
     dispatch({ type: 'SELECT_TOOL', tool: nextTool, autoToolKey: `pixel:${selectedKey}` })
@@ -868,8 +1001,10 @@ export function Workshop(props) {
   function patchParams(section, patch) {
     if (!patch || typeof patch !== 'object') return
     if (section === 'pixel' && Object.hasOwn(patch, 'cell')) pixelCellPinnedRef.current = true
+    if (section === 'depthFx' && Object.hasOwn(patch, 'mode')) {
+      setSelectedAnchorIndex(null)
+    }
     if (section === 'depthFx' || section === 'relight') {
-      setSpatialBypass(false)
       setCompareSpatial(false)
       setShowDepthPreview(false)
     }
@@ -896,37 +1031,18 @@ export function Workshop(props) {
     if (activeJobId && compute && typeof compute.cancelJob === 'function') {
       void compute.cancelJob(activeJobId)
     }
+    if (activeJobId) untrackSubmittedJob(activeJobId)
     depthJobContextRef.current = null
     pendingDepthJobIdRef.current = ''
-    opSubmittedRef.current = false
     setDepthJobId('')
     setDepthBusy('')
     dispatch({ type: 'SET_STATUS', status: t('studio.workshop.depth.canceled') })
   }
 
-  function handleCancelSpatial() {
+  function handleResetSpatial() {
     const defaults = defaultParams()
-    if (tool === 'depth-fx') {
-      setParams((previous) => ({ ...previous, depthFx: defaults.depthFx }))
-    } else if (tool === 'relight') {
-      setParams((previous) => ({
-        ...previous,
-        relight: {
-          ...previous.relight,
-          lightX: defaults.relight.lightX,
-          lightY: defaults.relight.lightY,
-          lightZ: defaults.relight.lightZ,
-          intensity: defaults.relight.intensity,
-          color: defaults.relight.color,
-          rim: defaults.relight.rim,
-          ambient: defaults.relight.ambient,
-          shadow: defaults.relight.shadow,
-          spot: defaults.relight.spot,
-          gi: defaults.relight.gi,
-        },
-      }))
-    }
-    setSpatialBypass(true)
+    setParams((previous) => resetSpatialModeParams(previous, defaults, tool))
+    setSelectedAnchorIndex(null)
     setCompareSpatial(false)
     setShowDepthPreview(false)
     dispatch({ type: 'SET_STATUS', status: '' })
@@ -945,7 +1061,7 @@ export function Workshop(props) {
         })
         return
       }
-      opSubmittedRef.current = false
+      let submittedOk = false
       setDepthBusy(execution)
       dispatch({
         type: 'SET_STATUS',
@@ -972,7 +1088,8 @@ export function Workshop(props) {
           dispatch({ type: 'SET_STATUS', status: response?.message || t('studio.workshop.depth.failed') })
           return
         }
-        opSubmittedRef.current = true
+        submittedOk = true
+        trackSubmittedJob(response.jobId, WORKSHOP.depth.op)
         depthJobContextRef.current = {
           jobId: response.jobId,
           key: localDepthKey,
@@ -981,7 +1098,7 @@ export function Workshop(props) {
         }
         dispatch({ type: 'SET_OP_DONE', opDone: false })
       } finally {
-        if (!opSubmittedRef.current) setDepthBusy('')
+        if (!submittedOk) setDepthBusy('')
       }
       return
     }
@@ -1014,7 +1131,6 @@ export function Workshop(props) {
       })
       if (depthCanceledRef.current || controller?.signal?.aborted) return
       if (!result?.depth) throw new Error('empty depth')
-      setSpatialBypass(false)
       setCompareSpatial(false)
       setShowDepthPreview(false)
       setDepthState({
@@ -1079,7 +1195,7 @@ export function Workshop(props) {
       }
       const response = await actions.runWorkshopOp(body)
       if (response?.ok) {
-        opSubmittedRef.current = true
+        trackSubmittedJob(response.jobId, WORKSHOP.relight.op)
         dispatch({ type: 'SET_STATUS', status: '' })
       } else {
         dispatch({ type: 'SET_STATUS', status: response?.message || t('studio.workshop.opFailed') })
@@ -1089,7 +1205,50 @@ export function Workshop(props) {
     }
   }
 
-  function handleSpatialPointer(point, phase) {
+  function deleteSpatialAnchor(index) {
+    if (!Number.isInteger(index) || index < 0 || index >= params.depthFx.anchors.length) return
+    const anchors = params.depthFx.anchors.filter((_, idx) => idx !== index)
+    setSelectedAnchorIndex((prev) => {
+      if (prev === null) return null
+      if (prev === index) return null
+      return prev > index ? prev - 1 : prev
+    })
+    patchParams('depthFx', { anchors })
+    if (status) dispatch({ type: 'SET_STATUS', status: '' })
+  }
+
+  const undoLastStroke = React.useCallback(() => {
+    setParams((previous) => {
+      const current = previous.depthFx.strokes
+      if (!Array.isArray(current) || current.length === 0) return previous
+      const last = current[current.length - 1]
+      const nextStrokes = last && last.strokeId !== undefined
+        ? current.filter((item) => item?.strokeId !== last.strokeId)
+        : current.slice(0, -1)
+      return {
+        ...previous,
+        depthFx: { ...previous.depthFx, strokes: nextStrokes },
+      }
+    })
+  }, [])
+
+  React.useEffect(() => {
+    if (tool !== 'depth-fx' || params.depthFx.mode !== 'fog') return undefined
+    const onKeyDown = (event) => {
+      if (isTextInputElement(event.target)) return
+      if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey) return
+      if (String(event.key || '').toLowerCase() !== 'z') return
+      if (!params.depthFx.strokes.length) return
+      event.preventDefault()
+      undoLastStroke()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [tool, params.depthFx.mode, params.depthFx.strokes.length, undoLastStroke])
+
+  function handleSpatialPointer(point, phase, meta) {
     if (!point || !['depth-fx', 'relight'].includes(tool)) return
     const x = Math.max(0, Math.min(1, Number(point.x) || 0))
     const y = Math.max(0, Math.min(1, Number(point.y) || 0))
@@ -1105,6 +1264,8 @@ export function Workshop(props) {
       }
       const last = spatialDragRef.current
       if (phase === 'down') {
+        const strokeId = nextStrokeIdRef.current
+        nextStrokeIdRef.current += 1
         patchParams('depthFx', {
           strokes: [...settings.strokes, {
             x,
@@ -1113,12 +1274,14 @@ export function Workshop(props) {
             feather: settings.brushFeather,
             mode: settings.anchorMode,
             strength: 0.9,
+            strokeId,
           }].slice(-WORKSHOP.depthFx.fog.brush.maxStrokes),
         })
-        spatialDragRef.current = { x, y }
+        spatialDragRef.current = { x, y, strokeId }
         return
       }
       if (last && Math.hypot(x - last.x, y - last.y) < 0.008) return
+      const strokeId = last?.strokeId
       patchParams('depthFx', {
         strokes: [...settings.strokes, {
           x,
@@ -1127,32 +1290,61 @@ export function Workshop(props) {
           feather: settings.brushFeather,
           mode: settings.anchorMode,
           strength: 0.9,
+          strokeId,
         }].slice(-WORKSHOP.depthFx.fog.brush.maxStrokes),
       })
-      spatialDragRef.current = { x, y }
+      spatialDragRef.current = { x, y, strokeId }
       return
     }
     if (settings.mode === 'fog') {
       if (phase === 'down') {
-        const anchors = [...settings.anchors]
-        if (anchors.length >= WORKSHOP.depthFx.fog.maxAnchors) anchors.shift()
-        anchors.push({
-          x,
-          y,
-          radius: settings.anchorRadius,
-          feather: 0.75,
-          mode: settings.anchorMode,
-          strength: settings.anchorStrength,
-        })
-        spatialDragRef.current = { anchorIndex: anchors.length - 1 }
+        const hitIndex = meta && Number.isInteger(meta.anchorIndex) ? meta.anchorIndex : -1
+        if (hitIndex >= 0 && hitIndex < settings.anchors.length) {
+          const wasSelected = selectedAnchorIndex === hitIndex
+          setSelectedAnchorIndex(hitIndex)
+          spatialDragRef.current = { anchorIndex: hitIndex, wasSelected, moved: false, startX: x, startY: y }
+          return
+        }
+        if (settings.anchors.length >= WORKSHOP.depthFx.fog.maxAnchors) {
+          const message = formatText(t('studio.workshop.depthFx.maxAnchorsReached'), {
+            max: WORKSHOP.depthFx.fog.maxAnchors,
+          })
+          dispatch({ type: 'SET_STATUS', status: message })
+          if (ui && typeof ui.showToast === 'function') ui.showToast(message)
+          return
+        }
+        const anchors = [
+          ...settings.anchors,
+          {
+            x,
+            y,
+            radius: settings.anchorRadius,
+            feather: 0.75,
+            mode: settings.anchorMode,
+            strength: settings.anchorStrength,
+          },
+        ]
+        const nextIndex = anchors.length - 1
+        setSelectedAnchorIndex(nextIndex)
+        spatialDragRef.current = { anchorIndex: nextIndex, wasSelected: false, moved: true, startX: x, startY: y }
         patchParams('depthFx', { anchors })
       } else if (phase === 'move' && spatialDragRef.current?.anchorIndex >= 0) {
-        const anchors = settings.anchors.map((anchor, index) => (
-          index === spatialDragRef.current.anchorIndex ? { ...anchor, x, y } : anchor
-        ))
-        patchParams('depthFx', { anchors })
+        const drag = spatialDragRef.current
+        if (!drag.moved && Math.hypot(x - drag.startX, y - drag.startY) >= 0.005) {
+          drag.moved = true
+        }
+        if (drag.moved) {
+          const anchors = settings.anchors.map((anchor, index) => (
+            index === drag.anchorIndex ? { ...anchor, x, y } : anchor
+          ))
+          patchParams('depthFx', { anchors })
+        }
       } else if (phase === 'up') {
+        const drag = spatialDragRef.current
         spatialDragRef.current = null
+        if (drag && drag.wasSelected && !drag.moved && drag.anchorIndex >= 0) {
+          deleteSpatialAnchor(drag.anchorIndex)
+        }
       }
       return
     }
@@ -1181,6 +1373,7 @@ export function Workshop(props) {
   }
 
   function clearSpatialPoints() {
+    setSelectedAnchorIndex(null)
     if (tool === 'depth-fx') patchParams('depthFx', { anchors: [], strokes: [] })
   }
 
@@ -1499,6 +1692,16 @@ export function Workshop(props) {
     }
   }
 
+  function handleCancelCutout() {
+    cutoutCanceledRef.current = true
+    if (cutoutAbortRef.current) {
+      try { cutoutAbortRef.current.abort() } catch {}
+      cutoutAbortRef.current = null
+    }
+    dispatch({ type: 'SET_BUSY', busy: '' })
+    dispatch({ type: 'SET_STATUS', status: t('studio.workshop.cutout.canceled') })
+  }
+
   async function handleRunLocalCutout() {
     if (!selected || !selected.image || !sourceUrl) {
       dispatch({ type: 'SET_STATUS', status: t('studio.workshop.statusNoSource') })
@@ -1506,14 +1709,18 @@ export function Workshop(props) {
     }
     if (busy) return
     const runner = typeof props.runLocalCutout === 'function' ? props.runLocalCutout : runLocalCutout
+    const controller = typeof AbortController === 'function' ? new AbortController() : null
+    cutoutCanceledRef.current = false
+    cutoutAbortRef.current = controller
     dispatch({ type: 'SET_BUSY', busy: 'cutout' })
     dispatch({ type: 'SET_OP_DONE', opDone: false })
     dispatch({ type: 'SET_STATUS', status: t('studio.workshop.cutout.preparing') })
     try {
       const cutout = await runner({
         sourceUrl,
+        signal: controller?.signal,
         onStage(info) {
-          if (!info) return
+          if (!info || cutoutCanceledRef.current) return
           if (info.stage === 'downloading') {
             const total = Number(info.totalBytes) || 0
             const done = Number(info.downloadedBytes) || 0
@@ -1526,6 +1733,7 @@ export function Workshop(props) {
           }
         },
       })
+      if (cutoutCanceledRef.current || controller?.signal?.aborted) return
       if (!cutout || !cutout.data) throw new Error('empty cutout')
       await commitResult({
         tool: 'cutout',
@@ -1550,9 +1758,14 @@ export function Workshop(props) {
         },
       }, 'studio.workshop.opDone', { autoChannel: 'cutout', opDone: true })
     } catch (error) {
-      const detail = error && error.message ? String(error.message).slice(0, 180) : ''
-      dispatch({ type: 'SET_STATUS', status: `${t('studio.workshop.cutout.failed')}${detail ? `：${detail}` : ''}` })
+      if (cutoutCanceledRef.current || controller?.signal?.aborted || error?.name === 'AbortError') {
+        dispatch({ type: 'SET_STATUS', status: t('studio.workshop.cutout.canceled') })
+      } else {
+        const detail = error && error.message ? String(error.message).slice(0, 180) : ''
+        dispatch({ type: 'SET_STATUS', status: `${t('studio.workshop.cutout.failed')}${detail ? `：${detail}` : ''}` })
+      }
     } finally {
+      if (cutoutAbortRef.current === controller) cutoutAbortRef.current = null
       dispatch({ type: 'SET_BUSY', busy: '' })
     }
   }
@@ -1572,7 +1785,7 @@ export function Workshop(props) {
     try {
       const response = await actions.runWorkshopOp(body)
       if (response && response.ok) {
-        opSubmittedRef.current = true
+        trackSubmittedJob(response.jobId, body.op)
         dispatch({ type: 'SET_STATUS', status: '' })
       } else {
         dispatch({ type: 'SET_STATUS', status: response?.message || t('studio.workshop.opFailed') })
@@ -1606,10 +1819,17 @@ export function Workshop(props) {
     })
   }
 
-  async function handleFileChange(event) {
-    const input = event && event.target ? event.target : null
-    const file = input && input.files && input.files[0] ? input.files[0] : null
-    if (!file) return
+  async function importImageFile(file) {
+    if (!file || busy === 'upload') return
+    if (file.type) {
+      const fileError = importFileErrorOf(file)
+      if (fileError) {
+        const message = formatText(t(fileError), fileError === 'studio.import.tooLarge' ? { size: importMaxMiB() } : null)
+        dispatch({ type: 'SET_STATUS', status: message })
+        if (ui && typeof ui.showToast === 'function') ui.showToast(message, 'error')
+        return
+      }
+    }
     dispatch({ type: 'SET_BUSY', busy: 'upload' })
     try {
       const rawData = await fileToDataUrl(file)
@@ -1624,6 +1844,34 @@ export function Workshop(props) {
       if (ui && typeof ui.showToast === 'function') ui.showToast(t('studio.workshop.uploadFailed'), 'error')
     } finally {
       dispatch({ type: 'SET_BUSY', busy: '' })
+    }
+  }
+
+  const importFileRef = React.useRef(importImageFile)
+  importFileRef.current = importImageFile
+
+  React.useEffect(() => {
+    const onPaste = (event) => {
+      const target = event?.target || (typeof document !== 'undefined' ? document.activeElement : null)
+      if (isTextInputElement(target)) return
+      const file = pickClipboardImageFile(event?.clipboardData)
+      if (!file) return
+      event.preventDefault?.()
+      void importFileRef.current?.(file)
+    }
+    document.addEventListener('paste', onPaste)
+    return () => {
+      document.removeEventListener('paste', onPaste)
+    }
+  }, [])
+
+  async function handleFileChange(event) {
+    const input = event && event.target ? event.target : null
+    const file = input && input.files && input.files[0] ? input.files[0] : null
+    if (!file) return
+    try {
+      await importImageFile(file)
+    } finally {
       if (input) input.value = ''
     }
   }
@@ -1640,12 +1888,11 @@ export function Workshop(props) {
     dispatch({ type: 'HANDOFF', targetTool, entry })
   }
 
+  const showOpenLatest = Boolean(latestSettledEntry && workKeyOf(selected) !== workKeyOf(latestSettledEntry))
+
   function handleOpenLatest() {
-    const target = works.find((entry) => entry.item && Array.isArray(entry.item.channels) && entry.item.channels.length > 0)
-      || works[0]
-      || null
-    if (!target) return
-    selectWork(target)
+    if (!latestSettledEntry) return
+    selectWork(latestSettledEntry)
   }
 
   function handleCloseWorkshop() {
@@ -1676,26 +1923,34 @@ export function Workshop(props) {
   const canRunGpu = Boolean(activeWork && activeWork.image && sourcePath)
   const depthReady = Boolean(depthState.depth)
   const showStudioHint = perception.showStudioReturnHint && !studioHintDismissed
+  const originalCompareUrl = (channelList[0] && channelList[0].url) || sourceUrl
   const canCompareSpatial = Boolean(
-    depthReady
-    && (tool === 'depth-fx' || (tool === 'relight' && params.relight.tab === 'physical')),
+    (depthReady && (tool === 'depth-fx' || (tool === 'relight' && params.relight.tab === 'physical')))
+    || (tool === 'pixel-snap' && originalCompareUrl && preview?.type === 'image' && preview?.url
+      && (Boolean(livePixelPreview) || preview.url !== originalCompareUrl))
+    || (tool === 'tile' && originalCompareUrl && preview?.type === 'image' && preview?.url
+      && (params.tile.blend || preview.url !== originalCompareUrl)),
   )
   const canShowDepth = Boolean(depthReady && ['depth-fx', 'relight'].includes(tool))
   const isRelightOrbChannel = ['source', 'relit'].includes(channel)
-  const stageInteraction = showDepthPreview
+  const stageInteraction = (showDepthPreview || compareSpatial)
     ? null
     : tool === 'depth-fx'
       ? {
           mode: params.depthFx.mode,
           anchors: params.depthFx.anchors,
+          selectedAnchorIndex,
+          onSelectAnchor: setSelectedAnchorIndex,
+          onDeleteAnchor: deleteSpatialAnchor,
+          anchorMode: params.depthFx.anchorMode,
           focusX: params.depthFx.focusX,
           focusY: params.depthFx.focusY,
           brushMode: params.depthFx.brushMode,
+          brushRadius: params.depthFx.brushRadius,
           onPointer: handleSpatialPointer,
         }
       : tool === 'relight'
         && ['physical', 'cloud'].includes(params.relight.tab)
-        && !compareSpatial
         && isRelightOrbChannel
         ? {
             mode: 'relight',
@@ -1771,6 +2026,7 @@ export function Workshop(props) {
     sourceWidth: Number(selected && selected.image ? selected.image.width : 0) || 0,
     sourceHeight: Number(selected && selected.image ? selected.image.height : 0) || 0,
     sourceUrl,
+    originalUrl: originalCompareUrl,
     sourcePath,
     svgStats,
     canCompareSvg: Boolean(sourceUrl && preview && preview.type === 'svg'),
@@ -1791,6 +2047,7 @@ export function Workshop(props) {
       setCompareSpatial(false)
       setShowDepthPreview((previous) => !previous)
     },
+    onDropFile: (file) => { void importImageFile(file) },
     handoff: stageHandoff,
     notice: stageNotice,
   }
@@ -1818,10 +2075,12 @@ export function Workshop(props) {
             recentWorks={recentWorks}
             selected={selected}
             selectedRootKey={selectedRootKey}
+            versions={versionList}
             busy={busy}
             library={library}
             onSelectWork={selectWork}
             onFileChange={handleFileChange}
+            onDropFile={(file) => { void importImageFile(file) }}
           />
 
           <section className="ofs-workshop-params-wrap ofs-workshop-card--params">
@@ -1894,7 +2153,8 @@ export function Workshop(props) {
                 onUseDepthAsControl={controlFeatureEnabled() ? handleUseDepthAsControl : undefined}
                 onCancelDepth={handleCancelDepth}
                 onClearSpatialPoints={clearSpatialPoints}
-                onCancelSpatial={handleCancelSpatial}
+                onUndoLastStroke={undoLastStroke}
+                onResetSpatial={handleResetSpatial}
                 relight={params.relight}
                 setRelight={(patch) => patchParams('relight', patch)}
                 materialReady={Boolean(materialState.albedo)}
@@ -1917,10 +2177,11 @@ export function Workshop(props) {
                 onApply={handleApply}
                 onVectorize={handleVectorize}
                 onRunLocalCutout={handleRunLocalCutout}
+                onCancelCutout={handleCancelCutout}
                 onRunGpu={handleRunGpu}
               />
             </div>
-            {opDone ? (
+            {showOpenLatest ? (
               <button type="button" className="ofs-workshop-open-latest" onClick={handleOpenLatest}>
                 <Icon name="images" size={14} />
                 {t('studio.workshop.openLatest')}

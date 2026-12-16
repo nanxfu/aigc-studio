@@ -66,6 +66,7 @@ export function useWorkshopDepthFx({
   galleryWorks,
   selectedKey,
   sourceUrl,
+  sourcePath,
   sourcePixels,
   workspaceKey,
   showDepthPreview,
@@ -281,6 +282,10 @@ export function useWorkshopDepthFx({
     if (!entry) return
     setDepthJobId('')
     depthJobContextRef.current = null
+    if (jobContext?.sourcePath && sourcePath && jobContext.sourcePath !== sourcePath) {
+      setDepthBusy('')
+      return
+    }
     const channels = Array.isArray(entry.item?.channels) ? entry.item.channels : []
     const depthUrl = channels.find((item) => item.role === 'depth' && item.url)?.url || ''
     const normalUrl = channels.find((item) => item.role === 'normal' && item.url)?.url || ''
@@ -327,6 +332,7 @@ export function useWorkshopDepthFx({
     ui,
     dispatch,
     depthJobId,
+    sourcePath,
   ])
 
   const depthPreviewUrl = React.useMemo(() => {

@@ -136,6 +136,8 @@ export function useStudio(props?: Record<string, any>) {
   const localGpuPresets = Array.isArray(state?.localGpu?.configuredPresets) ? state.localGpu.configuredPresets : []
   const hfTokenConfigured: boolean | null =
     state && typeof state.hfTokenConfigured === 'boolean' ? state.hfTokenConfigured : null
+  const civitaiApiKeyConfigured: boolean | null =
+    state && typeof state.civitaiApiKeyConfigured === 'boolean' ? state.civitaiApiKeyConfigured : null
 
   const form = useStudioForm({
     t,
@@ -593,6 +595,7 @@ export function useStudio(props?: Record<string, any>) {
       busy: control.busy || (sessionPrep.sessionPreparing ? 'start' : ''),
       providerSaving,
       jobs: stateJobs(state),
+      lastJob: (state && state.lastJob) || null,
       queueJobs: queueState.queueJobs,
       retainedJobs: queueState.combinedRetainedQueueJobs,
       presets,
@@ -622,6 +625,7 @@ export function useStudio(props?: Record<string, any>) {
       colabAuth: (state && state.colabAuth) || null,
       colabLogin,
       hfTokenConfigured,
+      civitaiApiKeyConfigured,
       workspace: (state && state.workspace) || null,
       refreshState: host.refresh,
       removeQueueJob: queueState.removeQueueJob,
@@ -644,6 +648,7 @@ export function useStudio(props?: Record<string, any>) {
       setVastSessionMode,
       colabLogin,
       hfTokenConfigured,
+      civitaiApiKeyConfigured,
       host.refresh,
       retryHost,
     ],

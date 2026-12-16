@@ -21,7 +21,7 @@ import { applyPhysicalRelight } from '../../logic/relight.js'
 import { renderPhysicalRelightWebGL } from '../../logic/relightWebGL.js'
 import { renderPhysicalRelightWebGPU } from '../../logic/relightWebGPU.js'
 import { useLatestPreview } from '../hooks/useLatestPreview.js'
-import { createCanvas, drawPixels } from './pixels.js'
+import { canvasDataUrl, createCanvas, drawPixels } from './pixels.js'
 import { parallaxPose, spatialPreviewIsAnimated } from './spatialPreview.js'
 import { WorkshopStage } from './WorkshopStage.jsx'
 
@@ -44,6 +44,7 @@ export function WorkshopSpatialPreview({
     tool,
     depthMode: depthSettings.mode,
     cameraState: depthSettings.cameraState,
+    compareSpatial: stageProps.compareSpatial,
   })
 
   React.useEffect(() => {
@@ -182,10 +183,19 @@ export function WorkshopSpatialPreview({
     phase,
   ], `${sourcePath}:${tool}:${depthSettings.mode}:${relightSettings.tab}:${active}`)
 
+  const liveFrame = livePreview?.frame || 0
+  const liveCanvas = livePreview?.canvas || null
+  const spatialCompareUrl = React.useMemo(() => {
+    if (!stageProps.compareSpatial || !active || !liveCanvas) return ''
+    void liveFrame
+    return canvasDataUrl(liveCanvas)
+  }, [stageProps.compareSpatial, active, liveCanvas, liveFrame])
+
   return (
     <WorkshopStage
       {...stageProps}
       preview={active && livePreview ? livePreview : preview}
+      spatialCompareUrl={spatialCompareUrl}
     />
   )
 }

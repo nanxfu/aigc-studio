@@ -460,7 +460,7 @@ export function Gallery(props) {
               <Icon name="download" size={12} />
               {t('studio.gallery.zipExport')}
             </button>
-            <BatchWorkshopMenu paths={picked} />
+            <BatchWorkshopMenu t={t} paths={picked} />
           </div>
           <p className="ofs-gallery-picked-status" role="status">
             {copyState === 'copied' ? <Icon name="check" size={13} /> : null}

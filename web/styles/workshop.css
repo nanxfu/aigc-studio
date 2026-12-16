@@ -523,6 +523,100 @@
   cursor: default;
 }
 
+/* 同根作品历史版本条：紧贴作品网格下方，支持一键切回同 role 的历代节点。 */
+.ofs-workshop-versions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  overflow-x: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--ofs-hairline);
+}
+
+.ofs-workshop-versions::-webkit-scrollbar {
+  height: 4px;
+}
+
+.ofs-workshop-versions::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--ofs-ink-3) 38%, transparent);
+}
+
+.ofs-workshop-version {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: var(--ofs-r-pill);
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink-3);
+  font-size: 10.5px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--ofs-time-control) var(--ofs-ease-out), border-color var(--ofs-time-control) var(--ofs-ease-out), background-color var(--ofs-time-control) var(--ofs-ease-out);
+}
+
+.ofs-workshop-version:hover {
+  color: var(--ofs-ink);
+  border-color: var(--ofs-accent-soft-border);
+}
+
+.ofs-workshop-version.is-on {
+  border-color: var(--ofs-accent);
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-ink);
+  font-weight: 600;
+}
+
+.ofs-workshop-version:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
+}
+
+.ofs-workshop-version-num {
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.ofs-workshop-version-tool {
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ofs-workshop-drop-overlay {
+  position: absolute;
+  inset: 6px;
+  z-index: 8;
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--ofs-accent-soft-border);
+  border-radius: var(--ofs-r-md);
+  background: color-mix(in oklab, var(--ofs-card-solid) 86%, transparent);
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+
+.ofs-workshop-drop-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border: 1px solid var(--ofs-card-border);
+  border-radius: var(--ofs-r-pill);
+  background: var(--ofs-card-solid);
+  color: var(--ofs-ink);
+  font-size: 12px;
+  font-weight: 550;
+  box-shadow: var(--ofs-shadow-lift);
+}
+
 /* 本地上传：收在「最近作品」标题行右侧的紧凑按钮，真正的 file input 隐藏。
  * 原来是一条整行虚线按钮 + 一行说明，会把工具参数一路往下挤。 */
 .ofs-workshop-upload {
@@ -1131,6 +1225,13 @@
   flex-direction: column;
   gap: 12px;
   padding: 4px 0 8px;
+}
+
+.ofs-workshop-fog-point-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .ofs-workshop-spatial-details > summary:focus-visible,
@@ -1799,6 +1900,23 @@
   box-shadow: var(--ofs-mat-inner);
 }
 
+.ofs-workshop-canvas-stage[data-pan-ready="true"] {
+  cursor: grab;
+}
+
+.ofs-workshop-canvas-stage[data-panning="true"] {
+  cursor: grabbing;
+}
+
+.ofs-workshop-canvas-stage[data-pan-ready="true"] .ofs-workshop-spatial-layer,
+.ofs-workshop-canvas-stage[data-panning="true"] .ofs-workshop-spatial-layer {
+  cursor: inherit;
+}
+
+.ofs-workshop-canvas-stage[data-panning="true"] .ofs-workshop-spatial-layer {
+  pointer-events: none;
+}
+
 /* 提示以轻浮层悬浮在画布顶缘：异步感知结论变化时不会把整块画布往下顶或往上弹。 */
 .ofs-workshop-canvas-hint {
   position: absolute;
@@ -1985,6 +2103,67 @@
   mix-blend-mode: screen;
 }
 
+.ofs-workshop-spatial-anchor-pin {
+  appearance: none;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1.5px solid rgb(255 255 255 / 92%);
+  border-radius: 50%;
+  background: rgb(20 20 22 / 65%);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 32%);
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  cursor: grab;
+  transition: transform var(--ofs-time-press) var(--ofs-ease-out), box-shadow var(--ofs-time-control) var(--ofs-ease-out);
+}
+
+.ofs-workshop-spatial-anchor[data-kind="subtract"] .ofs-workshop-spatial-anchor-pin {
+  border-color: rgb(255 186 186 / 95%);
+  background: rgb(72 18 18 / 74%);
+}
+
+.ofs-workshop-spatial-anchor.is-selected .ofs-workshop-spatial-anchor-pin {
+  transform: translate(-50%, -50%) scale(1.18);
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px rgb(20 20 22 / 78%);
+}
+
+.ofs-workshop-spatial-anchor-pin:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 4px rgb(20 20 22 / 86%);
+}
+
+.ofs-workshop-spatial-anchor-remove {
+  appearance: none;
+  position: absolute;
+  left: calc(50% + 11px);
+  top: calc(50% - 11px);
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 85%);
+  border-radius: 50%;
+  background: rgb(20 20 22 / 86%);
+  color: #fff;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.ofs-workshop-spatial-anchor-remove:hover {
+  background: var(--ofs-warn);
+}
+
+.ofs-workshop-spatial-anchor-remove:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
+}
+
 .ofs-workshop-spatial-anchor[data-kind="add"] {
   border: 1px solid rgb(255 255 255 / 72%);
   background: radial-gradient(circle, rgb(255 255 255 / 28%), transparent 68%);
@@ -1995,6 +2174,32 @@
   border: 1px dashed rgb(255 160 160 / 85%);
   background: radial-gradient(circle, rgb(255 92 92 / 22%), transparent 68%);
   box-shadow: 0 0 22px rgb(255 82 82 / 16%);
+}
+
+.ofs-workshop-spatial-anchor.is-selected[data-kind="add"] {
+  border-color: #fff;
+  box-shadow: 0 0 28px rgb(255 255 255 / 32%);
+}
+
+.ofs-workshop-spatial-anchor.is-selected[data-kind="subtract"] {
+  border-color: rgb(255 186 186 / 96%);
+  box-shadow: 0 0 26px rgb(255 92 92 / 34%);
+}
+
+.ofs-workshop-brush-ring {
+  position: absolute;
+  height: var(--ofs-brush-diameter, 16%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1.5px solid rgb(255 255 255 / 88%);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 28%);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.ofs-workshop-brush-ring[data-kind="subtract"] {
+  border-style: dashed;
+  border-color: rgb(255 170 170 / 92%);
 }
 
 .ofs-workshop-spatial-focus {
@@ -2267,6 +2472,73 @@
 .ofs-workshop-play:disabled,
 .ofs-workshop-tile-toggle:disabled {
   display: none;
+}
+
+.ofs-workshop-zoom-group {
+  display: inline-flex;
+  align-items: center;
+  height: 27px;
+  padding: 0 2px;
+  border: 1px solid var(--ofs-card-border);
+  border-radius: var(--ofs-r-pill);
+  background: var(--ofs-card);
+  box-shadow: var(--ofs-shadow-card);
+}
+
+.ofs-workshop-zoom-btn,
+.ofs-workshop-zoom-readout,
+.ofs-workshop-zoom-fit {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 21px;
+  border: 0;
+  border-radius: var(--ofs-r-pill);
+  background: transparent;
+  color: var(--ofs-ink-2);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.ofs-workshop-zoom-btn {
+  width: 21px;
+  padding: 0;
+}
+
+.ofs-workshop-zoom-readout {
+  min-width: 42px;
+  padding: 0 5px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+}
+
+.ofs-workshop-zoom-fit {
+  padding: 0 7px;
+  margin-left: 1px;
+  border-left: 1px solid var(--ofs-hairline);
+  border-radius: 0 var(--ofs-r-pill) var(--ofs-r-pill) 0;
+  color: var(--ofs-ink-3);
+}
+
+.ofs-workshop-zoom-btn:hover:not(:disabled),
+.ofs-workshop-zoom-readout:hover,
+.ofs-workshop-zoom-fit:hover {
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink);
+}
+
+.ofs-workshop-zoom-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.ofs-workshop-zoom-btn:focus-visible,
+.ofs-workshop-zoom-readout:focus-visible,
+.ofs-workshop-zoom-fit:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
 }
 
 /* 通道切换条：横向缩略图 + 角色名；PBR 四通道 + 原图。 */

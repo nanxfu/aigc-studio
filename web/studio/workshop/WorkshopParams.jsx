@@ -22,11 +22,116 @@ import { usePresence } from '../hooks/usePresence.js'
 import { Icon } from '../icons.jsx'
 import { WorkshopSample, hasWorkshopSample } from './samples.jsx'
 
-/** 数字输入：空值回落到最小值，避免受控组件拿到 NaN。 */
-function numberValue(event, min) {
-  const value = Number(event && event.target ? event.target.value : '')
-  if (!Number.isFinite(value)) return min
-  return Math.max(min, Math.round(value))
+function clampInt(value, min, max) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return min
+  const rounded = Math.round(num)
+  const lo = Number.isFinite(Number(min)) ? Number(min) : rounded
+  const hi = Number.isFinite(Number(max)) ? Number(max) : rounded
+  return Math.max(lo, Math.min(hi, rounded))
+}
+
+/**
+ * 轻量受控数字输入：输入过程保留空串或中间值，在失焦 / 回车时做边界 clamp 并提交，
+ * 同时支持上下方向键步进与 Escape 撤销当前编辑。
+ */
+export function WorkshopNumberInput(props) {
+  const { value, min, max, step = 1, disabled = false, onCommit } = props
+  const [draft, setDraft] = React.useState(() => (value === undefined || value === null ? '' : String(value)))
+  const focusedRef = React.useRef(false)
+  const lastCommittedRef = React.useRef(value)
+  const prevPropValueRef = React.useRef(value)
+
+  React.useEffect(() => {
+    if (prevPropValueRef.current !== value) {
+      prevPropValueRef.current = value
+      if (!focusedRef.current || value !== lastCommittedRef.current) {
+        lastCommittedRef.current = value
+        setDraft(value === undefined || value === null ? '' : String(value))
+      }
+    }
+  }, [value])
+
+  function commitDraft() {
+    const trimmed = draft.trim()
+    const currentFallback = clampInt(value ?? min, min, max)
+    if (!trimmed) {
+      setDraft(String(currentFallback))
+      return
+    }
+    const parsed = Number(trimmed)
+    if (!Number.isFinite(parsed)) {
+      setDraft(String(currentFallback))
+      return
+    }
+    const next = clampInt(parsed, min, max)
+    lastCommittedRef.current = next
+    setDraft(String(next))
+    if (next !== value && typeof onCommit === 'function') onCommit(next)
+  }
+
+  function handleChange(event) {
+    const raw = event && event.target ? event.target.value : ''
+    setDraft(raw)
+    const trimmed = raw.trim()
+    if (!trimmed) return
+    const parsed = Number(trimmed)
+    if (!Number.isFinite(parsed)) return
+    const lo = Number.isFinite(Number(min)) ? Number(min) : parsed
+    const hi = Number.isFinite(Number(max)) ? Number(max) : parsed
+    if (parsed >= lo && parsed <= hi) {
+      const next = Math.round(parsed)
+      lastCommittedRef.current = next
+      if (typeof onCommit === 'function') onCommit(next)
+    }
+  }
+
+  function handleKeyDown(event) {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      commitDraft()
+      return
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      const fallback = clampInt(value ?? min, min, max)
+      lastCommittedRef.current = fallback
+      setDraft(String(fallback))
+      event.currentTarget?.blur?.()
+      return
+    }
+    if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      const delta = (event.key === 'ArrowUp' ? 1 : -1) * (event.shiftKey ? step * 10 : step)
+      const trimmed = draft.trim()
+      const parsed = trimmed ? Number(trimmed) : Number(value)
+      const base = Number.isFinite(parsed) ? parsed : Number(min) || 0
+      const next = clampInt(base + delta, min, max)
+      lastCommittedRef.current = next
+      setDraft(String(next))
+      if (typeof onCommit === 'function') onCommit(next)
+    }
+  }
+
+  return (
+    <input
+      type="number"
+      min={min}
+      max={max}
+      step={step}
+      disabled={disabled}
+      value={draft}
+      onFocus={() => {
+        focusedRef.current = true
+      }}
+      onBlur={() => {
+        focusedRef.current = false
+        commitDraft()
+      }}
+      onChange={handleChange}
+      onKeyDown={handleKeyDown}
+    />
+  )
 }
 
 /**
@@ -600,7 +705,9 @@ export function WorkshopParams(props) {
     onUseDepthAsControl,
     onCancelDepth,
     onClearSpatialPoints,
+    onUndoLastStroke,
     onCancelSpatial,
+    onResetSpatial,
     relight,
     setRelight,
     materialReady,
@@ -622,9 +729,12 @@ export function WorkshopParams(props) {
     onApply,
     onVectorize,
     onRunLocalCutout,
+    onCancelCutout,
     onRunGpu,
     modelReady,
   } = props
+
+  const handleResetSpatial = onResetSpatial || onCancelSpatial
 
   const [vectorAdvOpen, setVectorAdvOpen] = React.useState(false)
   const guidePresence = usePresence(guideOpen, 150)
@@ -663,44 +773,40 @@ export function WorkshopParams(props) {
         <div className="ofs-workshop-param-row">
           <label className="ofs-field">
             <span>{t('studio.workshop.grid')}</span>
-            <input
-              type="number"
+            <WorkshopNumberInput
               min={WORKSHOP.pixel.grid.min}
               max={WORKSHOP.pixel.grid.max}
               value={pixel.cell}
-              onChange={(event) => setPixel({ cell: numberValue(event, WORKSHOP.pixel.grid.min) })}
+              onCommit={(cell) => setPixel({ cell })}
             />
           </label>
           <label className="ofs-field">
             <span>{t('studio.workshop.colors')}</span>
-            <input
-              type="number"
+            <WorkshopNumberInput
               min={WORKSHOP.pixel.colors.min}
               max={WORKSHOP.pixel.colors.max}
               value={pixel.colors}
-              onChange={(event) => setPixel({ colors: numberValue(event, WORKSHOP.pixel.colors.min) })}
+              onCommit={(colors) => setPixel({ colors })}
             />
           </label>
         </div>
         <div className="ofs-workshop-param-row">
           <label className="ofs-field">
             <span>{t('studio.workshop.alphaThreshold')}</span>
-            <input
-              type="number"
+            <WorkshopNumberInput
               min={WORKSHOP.pixel.alphaThreshold.min}
               max={WORKSHOP.pixel.alphaThreshold.max}
               value={pixel.alphaThreshold}
-              onChange={(event) => setPixel({ alphaThreshold: numberValue(event, WORKSHOP.pixel.alphaThreshold.min) })}
+              onCommit={(alphaThreshold) => setPixel({ alphaThreshold })}
             />
           </label>
           <label className="ofs-field">
             <span>{t('studio.workshop.scale')}</span>
-            <input
-              type="number"
+            <WorkshopNumberInput
               min={WORKSHOP.pixel.scale.min}
               max={WORKSHOP.pixel.scale.max}
               value={pixel.scale}
-              onChange={(event) => setPixel({ scale: numberValue(event, WORKSHOP.pixel.scale.min) })}
+              onCommit={(scale) => setPixel({ scale })}
             />
           </label>
         </div>
@@ -753,22 +859,20 @@ export function WorkshopParams(props) {
         <div className="ofs-workshop-param-row">
           <label className="ofs-field">
             <span>{t('studio.workshop.rows')}</span>
-            <input
-              type="number"
+            <WorkshopNumberInput
               min={WORKSHOP.sprite.rows.min}
               max={WORKSHOP.sprite.rows.max}
               value={sprite.rows}
-              onChange={(event) => setSprite({ rows: numberValue(event, WORKSHOP.sprite.rows.min) })}
+              onCommit={(rows) => setSprite({ rows })}
             />
           </label>
           <label className="ofs-field">
             <span>{t('studio.workshop.cols')}</span>
-            <input
-              type="number"
+            <WorkshopNumberInput
               min={WORKSHOP.sprite.cols.min}
               max={WORKSHOP.sprite.cols.max}
               value={sprite.cols}
-              onChange={(event) => setSprite({ cols: numberValue(event, WORKSHOP.sprite.cols.min) })}
+              onCommit={(cols) => setSprite({ cols })}
             />
           </label>
         </div>
@@ -965,22 +1069,20 @@ export function WorkshopParams(props) {
             <div className="ofs-workshop-param-row">
               <label className="ofs-field">
                 <span>{t('studio.workshop.colorPrecision')}</span>
-                <input
-                  type="number"
+                <WorkshopNumberInput
                   min={WORKSHOP.vector.colorPrecision.min}
                   max={WORKSHOP.vector.colorPrecision.max}
                   value={vector.colorPrecision}
-                  onChange={(event) => setVector({ colorPrecision: numberValue(event, WORKSHOP.vector.colorPrecision.min) })}
+                  onCommit={(colorPrecision) => setVector({ colorPrecision })}
                 />
               </label>
               <label className="ofs-field">
                 <span>{t('studio.workshop.filterSpeckle')}</span>
-                <input
-                  type="number"
+                <WorkshopNumberInput
                   min={WORKSHOP.vector.filterSpeckle.min}
                   max={WORKSHOP.vector.filterSpeckle.max}
                   value={vector.filterSpeckle}
-                  onChange={(event) => setVector({ filterSpeckle: numberValue(event, WORKSHOP.vector.filterSpeckle.min) })}
+                  onCommit={(filterSpeckle) => setVector({ filterSpeckle })}
                 />
               </label>
             </div>
@@ -1101,6 +1203,15 @@ export function WorkshopParams(props) {
         )}
       </div>,
       <div className="ofs-workshop-actions">
+        {!isQuality && busy === 'cutout' && typeof onCancelCutout === 'function' ? (
+          <button
+            type="button"
+            className="ofs-workshop-cancel ofs-workshop-cutout-cancel"
+            onClick={onCancelCutout}
+          >
+            {t('studio.workshop.cancel')}
+          </button>
+        ) : null}
         <button
           type="button"
           className="ofs-workshop-apply ofs-workshop-run"
@@ -1195,11 +1306,11 @@ export function WorkshopParams(props) {
         <button
           type="button"
           className="ofs-workshop-apply ofs-workshop-run"
-          disabled={disabled || !canApply || !canRunGpu || !modelReady}
+          disabled={disabled || !canApply || !canRunGpu || !modelReady || Boolean(opRunning)}
           onClick={onRunGpu}
         >
           <Icon name="cube" size={14} />
-          {t('studio.workshop.runPbr')}
+          {opRunning ? t('studio.workshop.opBusy') : t('studio.workshop.runPbr')}
         </button>
       </div>,
     )
@@ -1372,10 +1483,23 @@ export function WorkshopParams(props) {
                     />
                   </>
                 ) : null}
-                <button type="button" className="ofs-chip" disabled={!depthFx.anchors.length && !depthFx.strokes.length}
-                  onClick={onClearSpatialPoints}>
-                  {t('studio.workshop.depthFx.clearPoints')}
-                </button>
+                <div className="ofs-workshop-fog-point-actions">
+                  {typeof onUndoLastStroke === 'function' ? (
+                    <button
+                      type="button"
+                      className="ofs-chip ofs-workshop-undo-stroke"
+                      disabled={!depthFx.strokes.length}
+                      onClick={onUndoLastStroke}
+                    >
+                      <Icon name="undo" size={12} />
+                      {t('studio.workshop.depthFx.undoStroke')}
+                    </button>
+                  ) : null}
+                  <button type="button" className="ofs-chip" disabled={!depthFx.anchors.length && !depthFx.strokes.length}
+                    onClick={onClearSpatialPoints}>
+                    {t('studio.workshop.depthFx.clearPoints')}
+                  </button>
+                </div>
                 <p className="ofs-workshop-compute-note">{t('studio.workshop.depthFx.fogHint')}</p>
               </SpatialDetails>
             </>
@@ -1490,14 +1614,14 @@ export function WorkshopParams(props) {
         </fieldset>
       </div>,
       !depthReady || depthBusy ? <SpatialDepthAction {...depthProps} /> : <div className="ofs-workshop-actions">
-        {depthReady && typeof onCancelSpatial === 'function' ? (
+        {depthReady && typeof handleResetSpatial === 'function' ? (
           <button
             type="button"
-            className="ofs-workshop-cancel"
+            className="ofs-workshop-cancel ofs-workshop-spatial-reset"
             disabled={disabled}
-            onClick={onCancelSpatial}
+            onClick={handleResetSpatial}
           >
-            {t('studio.workshop.cancel')}
+            {t('studio.workshop.spatial.reset')}
           </button>
         ) : null}
         <button
@@ -1731,14 +1855,14 @@ export function WorkshopParams(props) {
       ) : <div className="ofs-workshop-actions">
         {relight.tab === 'physical' ? (
           <>
-            {depthReady && typeof onCancelSpatial === 'function' ? (
+            {depthReady && typeof handleResetSpatial === 'function' ? (
               <button
                 type="button"
-                className="ofs-workshop-cancel"
+                className="ofs-workshop-cancel ofs-workshop-spatial-reset"
                 disabled={disabled}
-                onClick={onCancelSpatial}
+                onClick={handleResetSpatial}
               >
-                {t('studio.workshop.cancel')}
+                {t('studio.workshop.spatial.reset')}
               </button>
             ) : null}
             <button

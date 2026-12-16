@@ -6,8 +6,11 @@
  */
 
 
+import React from 'react'
+
+import { hasFilePayload, filesOf } from '../drag.js'
 import { Icon } from '../icons.jsx'
-import { workNameOf } from './workshopState.js'
+import { workKeyOf, workNameOf } from './workshopState.js'
 
 export function WorkshopWorksCard(props) {
   const {
@@ -15,14 +18,56 @@ export function WorkshopWorksCard(props) {
     recentWorks,
     selected,
     selectedRootKey,
+    versions = [],
     busy,
     library,
     onSelectWork,
     onFileChange,
+    onDropFile,
   } = props
+  const [draggingFile, setDraggingFile] = React.useState(false)
+  const dragDepthRef = React.useRef(0)
+  const selectedKey = workKeyOf(selected)
+
+  function handleDragEnter(event) {
+    if (!hasFilePayload(event) || typeof onDropFile !== 'function') return
+    event.preventDefault()
+    event.stopPropagation()
+    dragDepthRef.current += 1
+    if (!draggingFile) setDraggingFile(true)
+  }
+
+  function handleDragOver(event) {
+    if (!hasFilePayload(event) || typeof onDropFile !== 'function') return
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = busy !== '' ? 'none' : 'copy'
+  }
+
+  function handleDragLeave(event) {
+    if (!hasFilePayload(event) || typeof onDropFile !== 'function') return
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+    if (dragDepthRef.current === 0 && draggingFile) setDraggingFile(false)
+  }
+
+  function handleDrop(event) {
+    if (!hasFilePayload(event) || typeof onDropFile !== 'function') return
+    event.preventDefault()
+    event.stopPropagation()
+    dragDepthRef.current = 0
+    if (draggingFile) setDraggingFile(false)
+    const files = filesOf(event.dataTransfer)
+    const file = files.find((item) => item && (!item.type || item.type.startsWith('image/'))) || files[0] || null
+    if (file) onDropFile(file)
+  }
 
   return (
-    <section className="ofs-workshop-works ofs-workshop-card--works">
+    <section
+      className={draggingFile ? 'ofs-workshop-works ofs-workshop-card--works is-drop-active' : 'ofs-workshop-works ofs-workshop-card--works'}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <div className="ofs-workshop-section-head">
         <h3>{t('studio.workshop.sideTitle')}</h3>
         <div className="ofs-workshop-section-tools">
@@ -81,6 +126,34 @@ export function WorkshopWorksCard(props) {
           ) : null}
         </div>
       )}
+      {Array.isArray(versions) && versions.length > 1 ? (
+        <div className="ofs-workshop-versions" role="group" aria-label={t('studio.workshop.versionsLabel')}>
+          {versions.map((ver) => {
+            const active = Boolean(selectedKey && ver.key === selectedKey)
+            return (
+              <button
+                key={ver.key}
+                type="button"
+                className={active ? 'ofs-workshop-version is-on' : 'ofs-workshop-version'}
+                aria-pressed={active ? 'true' : 'false'}
+                title={`v${ver.version} · ${ver.toolLabel}`}
+                onClick={() => onSelectWork(ver.entry)}
+              >
+                <span className="ofs-workshop-version-num">{`v${ver.version}`}</span>
+                <span className="ofs-workshop-version-tool">{ver.toolLabel}</span>
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+      {draggingFile ? (
+        <div className="ofs-workshop-drop-overlay" aria-hidden="true">
+          <div className="ofs-workshop-drop-pill">
+            <Icon name="image" size={16} />
+            <span>{t('studio.import.dropHint')}</span>
+          </div>
+        </div>
+      ) : null}
     </section>
   )
 }

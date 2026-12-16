@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { runWorkshopPipeline } from '../api/workshop.ts'
+import { fallbackTranslate } from '../i18n.js'
 import { BatchWorkshopMenu } from '../studio/gallery/BatchWorkshopMenu.jsx'
 
 /**
@@ -131,18 +132,47 @@ describe('BatchWorkshopMenu', () => {
     fireEvent.click(screen.getByRole('button', { name: /批量送入工坊/ }))
 
     const sprite = screen.getByRole('menuitem', { name: /序列帧就绪/ })
-    expect(sprite.textContent).toContain('cutout → vectorize')
+    expect(sprite.textContent).toContain('抹除背景 → SVG 矢量')
     expect(sprite.getAttribute('title')).toBe('抠图去背 → 转 SVG，得到可直接放进游戏工程的矢量道具')
 
     // pixel-ready 是两步 GPU 链：按钮上要标出它花两个 GPU 任务。
     const pixel = screen.getByRole('menuitem', { name: /像素素材就绪/ })
-    expect(pixel.textContent).toContain('cutout → pbr')
+    expect(pixel.textContent).toContain('抹除背景 → PBR 材质拆解')
     expect(pixel.textContent).toContain('2 GPU')
 
     // 纯 vectorize 预设零 GPU 任务，按钮上不出现 GPU 标记。
     expect(screen.getByRole('menuitem', { name: /图标矢量化/ }).textContent).toBe(
-      '图标矢量化 · vectorize',
+      '图标矢量化 · SVG 矢量',
     )
+  })
+
+  it('uses unified t() translations for English UI and supports ArrowUp/ArrowDown keyboard navigation', () => {
+    const tEn = fallbackTranslate('en')
+    render(<BatchWorkshopMenu t={tEn} paths={['outputs/a/01.png']} runner={vi.fn()} />)
+
+    const trigger = screen.getByRole('button', { name: 'Batch Workshop' })
+    fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+
+    const items = screen.getAllByRole('menuitem')
+    expect(items.length).toBeGreaterThan(4)
+    expect(document.activeElement).toBe(items[0])
+
+    const sprite = screen.getByRole('menuitem', { name: /Sprite ready/ })
+    expect(sprite.textContent).toContain('Remove background → SVG vectorize')
+
+    const menu = screen.getByRole('menu')
+    fireEvent.keyDown(menu, { key: 'ArrowDown' })
+    expect(document.activeElement).toBe(items[1])
+
+    fireEvent.keyDown(menu, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(items[0])
+
+    fireEvent.keyDown(menu, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(items[items.length - 1])
+
+    fireEvent.keyDown(menu, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
   })
 
   it('runs a pipeline preset through pipelineRunner and reports success', async () => {

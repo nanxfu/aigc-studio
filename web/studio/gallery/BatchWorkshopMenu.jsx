@@ -10,7 +10,9 @@
 
 import React from 'react'
 
-import { WORKSHOP_PIPELINE } from '../../../shared/contract.js'
+import { WORKSHOP, WORKSHOP_PIPELINE } from '../../../shared/contract.js'
+import { translator } from '../../i18n.js'
+import { formatText } from '../../logic/format.js'
 import {
   exportWorkshopZip,
   runBatchWorkshopOps,
@@ -18,26 +20,20 @@ import {
 } from '../../query/useWorkshopJobs.ts'
 import { Icon } from '../icons.jsx'
 
-const BATCH_PRESETS = [
-  { op: 'cutout', zh: '批量抠图', en: 'Batch Cutout' },
-  { op: 'vectorize', zh: '批量转 SVG', en: 'Batch SVG' },
-  { op: 'pbr', zh: '批量拆 PBR', en: 'Batch PBR' },
-  { op: 'depth', zh: '批量深度', en: 'Batch Depth' },
-]
+const BATCH_OP_IDS = ['cutout', 'vectorize', 'pbr', 'depth']
 
 /** 只有 GPU 算子会占队列；`vectorize` 是本机 WASM，不消耗 GPU 任务。 */
 const GPU_STEP_OPS = new Set(Object.keys(WORKSHOP_PIPELINE.stepOpOfTool))
 
-function isEnglishUi() {
-  if (typeof document !== 'undefined' && typeof document.documentElement?.lang === 'string') {
-    return document.documentElement.lang.toLowerCase().startsWith('en')
-  }
-  return false
+function stepLabelOf(translate, op) {
+  if (op === 'upscale') return translate('studio.imageTool.upscale')
+  if (WORKSHOP.tools.includes(op)) return translate(`studio.workshop.tool.${op}`)
+  return op
 }
 
-/** 预设的算子链文本：`cutout → vectorize`，用于按钮上标明这一步要走多远。 */
-function chainOf(preset) {
-  return preset.steps.map((step) => step.op).join(' → ')
+/** 预设的本地化算子链文本：`抹除背景 → SVG 矢量`，用于按钮上标明这一步要走多远。 */
+function chainOf(preset, translate) {
+  return preset.steps.map((step) => stepLabelOf(translate, step.op)).join(' → ')
 }
 
 function gpuStepCountOf(preset) {
@@ -70,6 +66,7 @@ function saveBlob(blob, filename) {
 }
 
 export function BatchWorkshopMenu({
+  t: propT = null,
   paths = [],
   disabled = false,
   runner = runBatchWorkshopOps,
@@ -77,6 +74,7 @@ export function BatchWorkshopMenu({
   zipExporter = exportWorkshopZip,
   onComplete = null,
 }) {
+  const t = translator({ t: propT })
   const [open, setOpen] = React.useState(false)
   // 运行中状态统一成 `{ kind: 'op' | 'preset', id }`，单算子与流水线共用进度 / 取消 UI。
   const [running, setRunning] = React.useState(null)
@@ -86,7 +84,9 @@ export function BatchWorkshopMenu({
   const [runError, setRunError] = React.useState('')
   const abortRef = React.useRef(null)
   const rootRef = React.useRef(null)
-  const en = isEnglishUi()
+  const triggerRef = React.useRef(null)
+  const menuRef = React.useRef(null)
+  const pendingFocusEdgeRef = React.useRef('first')
 
   React.useEffect(() => () => {
     abortRef.current?.abort()
@@ -98,10 +98,19 @@ export function BatchWorkshopMenu({
       if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false)
     }
     const onKeyDown = (event) => {
-      if (event.key === 'Escape') setOpen(false)
+      if (event.key === 'Escape') {
+        setOpen(false)
+        triggerRef.current?.focus?.()
+      }
     }
     document.addEventListener('pointerdown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
+    const items = menuRef.current ? Array.from(menuRef.current.querySelectorAll('[role="menuitem"]:not(:disabled)')) : []
+    if (items.length > 0) {
+      const target = pendingFocusEdgeRef.current === 'last' ? items[items.length - 1] : items[0]
+      target?.focus?.()
+    }
+    pendingFocusEdgeRef.current = 'first'
     return () => {
       document.removeEventListener('pointerdown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
@@ -127,7 +136,7 @@ export function BatchWorkshopMenu({
         setProgress(summary)
         // 预设非法 / 超量时整批不执行：此时 results 为空，原因只在 message 里。
         if (summary.ok === false) {
-          setRunError(summary.message || (en ? 'Pipeline rejected' : '流水线未执行'))
+          setRunError(summary.message || t('studio.workshop.batch.pipelineRejected'))
           return
         }
         if (kind === 'preset') onComplete?.({ presetId: id, ...summary })
@@ -174,7 +183,7 @@ export function BatchWorkshopMenu({
     }
     const filename = result.filename || 'collection.zip'
     if (!saveBlob(result.blob, filename)) {
-      setZip({ phase: 'error', message: en ? 'Download unavailable' : '当前环境不支持文件下载' })
+      setZip({ phase: 'error', message: t('studio.workshop.batch.zipUnavailable') })
       return
     }
     setZip({ phase: 'done', filename })
@@ -184,98 +193,147 @@ export function BatchWorkshopMenu({
     abortRef.current?.abort()
   }
 
-  const activeLabel = active?.kind === 'preset'
+  const activePreset = active?.kind === 'preset'
     ? WORKSHOP_PIPELINE.presets.find((preset) => preset.id === active.id)
-    : BATCH_PRESETS.find((item) => item.op === active?.id)
+    : null
   const activeName = active?.kind === 'preset'
-    ? (en ? activeLabel?.label?.en : activeLabel?.label?.zh) || active.id
-    : (en ? activeLabel?.en : activeLabel?.zh) || active?.id
+    ? t(`studio.workshop.batch.preset.${active.id}.label`)
+    : (active?.id ? t(`studio.workshop.batch.op.${active.id}`) : '')
   // 链尾是 `vectorize` 时本机直接出 SVG，说「完成」；否则只是把 GPU 任务送进队列。
   const endsWithSvg = active?.kind === 'preset'
-    ? activeLabel?.steps?.at(-1)?.op === 'vectorize'
+    ? activePreset?.steps?.at(-1)?.op === 'vectorize'
     : active?.id === 'vectorize'
   const ratio = progress && progress.total > 0 ? Math.round((progress.completed / progress.total) * 100) : 0
 
   // 只有一个 role="status"：运行中显示进度，结束后显示打包结果或批量汇总。
   let statusText = ''
   if (running && progress) {
-    statusText = en
-      ? `${activeName} ${progress.completed}/${progress.total} (${ratio}%)`
-      : `${activeName} ${progress.completed}/${progress.total}（${ratio}%）`
+    statusText = formatText(t('studio.workshop.batch.progress'), {
+      name: activeName,
+      completed: progress.completed,
+      total: progress.total,
+      ratio,
+    })
   } else if (!running && zip?.phase === 'pending') {
-    statusText = en ? 'Packing ZIP…' : '正在打包 ZIP…'
+    statusText = t('studio.workshop.batch.zipPacking')
   } else if (!running && zip?.phase === 'error') {
-    statusText = zip.message || (en ? 'ZIP export failed' : 'ZIP 打包失败')
+    statusText = zip.message || t('studio.workshop.batch.zipFailed')
   } else if (!running && zip?.phase === 'done') {
-    statusText = en ? `Done: ${zip.filename}` : `完成：${zip.filename}`
+    statusText = formatText(t('studio.workshop.batch.zipDone'), { filename: zip.filename })
   } else if (!running && runError) {
     statusText = runError
   } else if (!running && progress) {
     const failedPart = progress.failed > 0
-      ? (en ? `, ${progress.failed} failed` : `，失败 ${progress.failed}`)
+      ? formatText(t('studio.workshop.batch.failedPart'), { failed: progress.failed })
       : ''
-    const cancelledPart = progress.cancelled ? (en ? ' (cancelled)' : '（已取消剩余）') : ''
-    if (endsWithSvg) {
-      statusText = en
-        ? `Done: ${progress.succeeded} ok${failedPart}${cancelledPart}`
-        : `完成：成功 ${progress.succeeded}${failedPart}${cancelledPart}`
-    } else {
-      statusText = en
-        ? `Queued ${progress.succeeded}${failedPart}${cancelledPart}`
-        : `已入队 ${progress.succeeded} 项${failedPart}${cancelledPart}`
+    const cancelledPart = progress.cancelled ? t('studio.workshop.batch.cancelledPart') : ''
+    statusText = formatText(
+      t(endsWithSvg ? 'studio.workshop.batch.summarySvg' : 'studio.workshop.batch.summaryQueued'),
+      {
+        succeeded: progress.succeeded,
+        failedPart,
+        cancelledPart,
+      },
+    )
+  }
+
+  function handleTriggerKeyDown(event) {
+    if (disabled || Boolean(running)) return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      pendingFocusEdgeRef.current = event.key === 'ArrowUp' ? 'last' : 'first'
+      setOpen(true)
+    }
+  }
+
+  function handleMenuKeyDown(event) {
+    const menu = menuRef.current
+    if (!menu) return
+    if (event.key === 'Tab') {
+      setOpen(false)
+      return
+    }
+    const items = Array.from(menu.querySelectorAll('[role="menuitem"]:not(:disabled)'))
+    if (items.length === 0) return
+    const currentIndex = items.indexOf(document.activeElement)
+    let nextIndex = -1
+    if (event.key === 'ArrowDown') {
+      nextIndex = currentIndex >= 0 ? (currentIndex + 1) % items.length : 0
+    } else if (event.key === 'ArrowUp') {
+      nextIndex = currentIndex >= 0 ? (currentIndex - 1 + items.length) % items.length : items.length - 1
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = items.length - 1
+    }
+    if (nextIndex >= 0) {
+      event.preventDefault()
+      items[nextIndex]?.focus?.()
     }
   }
 
   return (
     <div ref={rootRef} className="ofs-batch-workshop">
       <button
+        ref={triggerRef}
         type="button"
         className={open ? 'ofs-chip is-on' : 'ofs-chip'}
         disabled={disabled || Boolean(running)}
         aria-expanded={open}
         aria-haspopup="menu"
-        onClick={() => setOpen((prev) => !prev)}
+        onKeyDown={handleTriggerKeyDown}
+        onClick={() => {
+          pendingFocusEdgeRef.current = 'first'
+          setOpen((prev) => !prev)
+        }}
       >
         <Icon name="sliders" size={12} />
-        {en ? 'Batch Workshop' : '批量送入工坊'}
+        {t('studio.workshop.batch.trigger')}
       </button>
 
       {open && !running ? (
-        <div role="menu" className="ofs-batch-workshop-menu">
-          {BATCH_PRESETS.map((preset) => (
+        <div
+          ref={menuRef}
+          role="menu"
+          className="ofs-batch-workshop-menu"
+          onKeyDown={handleMenuKeyDown}
+        >
+          {BATCH_OP_IDS.map((op) => (
             <button
-              key={preset.op}
+              key={op}
               type="button"
               role="menuitem"
               className="ofs-batch-workshop-item"
-              onClick={() => startBatch(preset.op)}
+              onClick={() => startBatch(op)}
             >
-              {en ? preset.en : preset.zh}
+              {t(`studio.workshop.batch.op.${op}`)}
             </button>
           ))}
 
           <div
             role="group"
-            aria-label={en ? 'Pipelines' : '流水线'}
+            aria-label={t('studio.workshop.batch.pipelines')}
             className="ofs-batch-workshop-group"
           >
             <span className="ofs-batch-workshop-group-label">
-              {en ? 'Pipeline' : '流水线'}
+              {t('studio.workshop.batch.pipelineLabel')}
             </span>
             {WORKSHOP_PIPELINE.presets.map((preset) => {
               const gpuSteps = gpuStepCountOf(preset)
-              const chain = chainOf(preset)
+              const chain = chainOf(preset, t)
+              const label = t(`studio.workshop.batch.preset.${preset.id}.label`)
+              const hint = t(`studio.workshop.batch.preset.${preset.id}.hint`)
+              const gpuTag = gpuSteps > 0 ? ` · ${formatText(t('studio.workshop.batch.gpuCount'), { count: gpuSteps })}` : ''
               return (
                 <button
                   key={preset.id}
                   type="button"
                   role="menuitem"
                   className="ofs-batch-workshop-item ofs-batch-workshop-pipeline"
-                  title={en ? preset.hint.en : preset.hint.zh}
+                  title={hint}
                   onClick={() => startPipeline(preset.id)}
                 >
-                  {`${en ? preset.label.en : preset.label.zh} · ${chain}`}
-                  {gpuSteps > 0 ? ` · ${gpuSteps} GPU` : ''}
+                  {`${label} · ${chain}${gpuTag}`}
                 </button>
               )
             })}
@@ -287,14 +345,14 @@ export function BatchWorkshopMenu({
                 type="button"
                 role="menuitem"
                 className="ofs-batch-workshop-item"
-                title={en ? 'Pack the selected works into one ZIP' : '把所选作品打包成一个 ZIP'}
+                title={t('studio.workshop.batch.zipHint')}
                 onClick={() => {
                   setOpen(false)
                   void downloadZip()
                 }}
               >
                 <Icon name="download" size={12} />
-                {en ? `Download ZIP (${list.length})` : `打包下载 ZIP（${list.length}）`}
+                {formatText(t('studio.workshop.batch.zip'), { count: list.length })}
               </button>
             </div>
           ) : null}
@@ -306,7 +364,7 @@ export function BatchWorkshopMenu({
           <span>{statusText}</span>
           {running ? (
             <button type="button" className="ofs-chip" onClick={cancelBatch}>
-              {en ? 'Cancel' : '取消'}
+              {t('studio.workshop.cancel')}
             </button>
           ) : null}
         </span>

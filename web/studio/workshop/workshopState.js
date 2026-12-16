@@ -298,6 +298,54 @@ export function buildRecentWorkGroups(works, rootKeyOf, lineageRoots) {
   }))
 }
 
+/** 按时间/演化顺序构造同一根作品的版本切换列表（v1 原图 → v2 … → vN）。 */
+export function buildVersionList(activeGroup, t) {
+  const entries = activeGroup && Array.isArray(activeGroup.entries) ? activeGroup.entries : []
+  if (entries.length <= 1) return []
+  const chronological = [...entries].reverse()
+  chronological.sort((left, right) => {
+    const leftDerived = isDerivedWorkshopItem(left?.item) ? 1 : 0
+    const rightDerived = isDerivedWorkshopItem(right?.item) ? 1 : 0
+    const leftTime = entryTimeScore(left)
+    const rightTime = entryTimeScore(right)
+    if (leftTime && rightTime && leftTime !== rightTime) return leftTime - rightTime
+    if (leftDerived !== rightDerived) return leftDerived - rightDerived
+    return 0
+  })
+  return chronological.map((entry, index) => {
+    const item = entry?.item || null
+    const tool = item && WORKSHOP.tools.includes(item.workshopTool) ? item.workshopTool : ''
+    const toolLabel = tool ? t(`studio.workshop.tool.${tool}`) : t('studio.workshop.channel.source')
+    return {
+      key: workKeyOf(entry) || `v${index + 1}`,
+      version: index + 1,
+      tool,
+      toolLabel,
+      entry,
+    }
+  })
+}
+
+/** 按 jobId 在 compute 各个队列/快照列表中查找已提交的 GPU 任务，避免受 focusedJob 切换影响。 */
+export function findTrackedWorkshopJob(compute, jobId) {
+  if (!compute || !jobId) return null
+  const lists = [
+    compute.lastJob ? [compute.lastJob] : [],
+    compute.focusedJob ? [compute.focusedJob] : [],
+    compute.activeJob ? [compute.activeJob] : [],
+    Array.isArray(compute.jobs) ? compute.jobs : [],
+    Array.isArray(compute.retainedJobs) ? compute.retainedJobs : [],
+    Array.isArray(compute.pendingJobs) ? compute.pendingJobs : [],
+    Array.isArray(compute.workshopPendingJobs) ? compute.workshopPendingJobs : [],
+  ]
+  for (const list of lists) {
+    for (const job of list) {
+      if (job && job.id === jobId) return job
+    }
+  }
+  return null
+}
+
 /** 创建工坊工作台初始状态。 */
 export function createInitialWorkshopState({
   selected,
@@ -324,6 +372,7 @@ export function createInitialWorkshopState({
     studioHintDismissed: false,
     result: initialResult || null,
     savedResult: null,
+    latestSettledEntry: null,
     opDone: false,
     busy: '',
     status: '',
@@ -364,6 +413,7 @@ export function workshopReducer(state, action) {
         studioHintDismissed: false,
         result: null,
         savedResult: null,
+        latestSettledEntry: null,
         opDone: false,
         status: '',
         pinnedTool: Boolean(action.pinnedInitialTool),
@@ -384,6 +434,7 @@ export function workshopReducer(state, action) {
         studioHintDismissed: false,
         result: null,
         savedResult: null,
+        latestSettledEntry: null,
         opDone: false,
         status: '',
         pinnedTool: Boolean(action.pinnedInitialTool),
@@ -468,6 +519,7 @@ export function workshopReducer(state, action) {
         selected: nextSelected,
         result: action.result || state.result,
         savedResult: action.result || state.result,
+        latestSettledEntry: null,
         channel: nextChannel,
         tilePreview: nextChannel === 'tile' || state.tool === 'tile',
         playing: false,
@@ -495,6 +547,7 @@ export function workshopReducer(state, action) {
         studioHintDismissed: false,
         result: null,
         savedResult: null,
+        latestSettledEntry: entry,
         opDone: true,
         status: '',
       }
@@ -516,6 +569,7 @@ export function workshopReducer(state, action) {
         studioHintDismissed: false,
         result: null,
         savedResult: null,
+        latestSettledEntry: null,
         opDone: false,
         status: '',
         pinnedTool: true,
