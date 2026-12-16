@@ -136,6 +136,7 @@ export function registerAllRoutes({
       loras,
       environment: runtimeEnvironment,
       getHfToken: () => settings.current().hfToken,
+      getCivitaiApiKey: () => settings.current().civitaiApiKey,
     }),
     // 提示词路由（润色 / 意图解析）：意图的模型推荐按当前算力来源过滤，
     // 与 JobQueue 的 getProvider 同一份设置读数，切换来源后下一次解析即生效。
@@ -150,8 +151,13 @@ export function registerAllRoutes({
       log,
       causal: causalScorer,
     }),
-    // 灵感提示词：代理公开生图社区作品流（Civitai），清洗后返回给草稿舞台预览。
-    ...createInspirationRoutes({ log, cacheFile: appConfig?.root ? join(appConfig.root, 'cache', 'inspirations.json') : undefined }),
+    // 灵感提示词：代理公开生图社区作品流（Civitai），清洗后返回给草稿舞台预览，并支持全局收藏与缩略图缓存。
+    ...createInspirationRoutes({
+      log,
+      cacheFile: appConfig?.root ? join(appConfig.root, 'cache', 'inspirations.json') : undefined,
+      bookmarksFile: appConfig?.root ? join(appConfig.root, 'cache', 'inspiration-bookmarks.json') : undefined,
+      bookmarkThumbDir: appConfig?.root ? join(appConfig.root, 'cache', 'inspiration-thumbs') : undefined,
+    }),
     // 姿势库：代理并按需缓存 ai-pose-gallery-zh 索引、白模缩略图与高清深度图。
     ...createPoseRoutes({ log, cacheDir: appConfig?.root ? join(appConfig.root, 'cache', 'poses') : undefined }),
     // 运行设置：GET 读脱敏视图 / POST 保存覆盖项（hfToken 只回布尔与来源）。

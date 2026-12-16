@@ -988,6 +988,28 @@ async function checkImageApiVendorDomain() {
   pass('p', '商业 API 厂商契约域齐备', `${IMAGE_API_VENDOR_IDS.length} 家厂商协议与字典对齐`)
 }
 
+// ── q. LIMITS 属性引用校验（web/** 与 server/** 不允许写错 LIMITS.<key>）────
+async function checkLimitsReferences() {
+  const details = []
+  const dirs = ['web', 'server']
+  const exts = ['.js', '.jsx', '.ts', '.tsx', '.mjs']
+  for (const dir of dirs) {
+    const files = await listSourceFiles(dir, exts)
+    for (const rel of files) {
+      if (rel.startsWith('web/__tests__/')) continue
+      const text = stripComments(await readText(rel))
+      for (const match of text.matchAll(/\bLIMITS\.([A-Za-z_$][\w$]*)/g)) {
+        const key = match[1]
+        if (!Object.hasOwn(LIMITS, key)) {
+          details.push(`${rel} 引用了未在 shared/contract.js 定义的 LIMITS.${key}`)
+        }
+      }
+    }
+  }
+  if (details.length) return fail('q', '存在未定义的 LIMITS 契约字段引用', details)
+  pass('q', '全仓 LIMITS 字段引用与 shared/contract.js 一致')
+}
+
 // ── main ──────────────────────────────────────────────────────────────────
 const CHECKS = [
   checkPackageVersion,
@@ -1006,6 +1028,7 @@ const CHECKS = [
   checkModelCapabilityAssets,
   checkProviderDomain,
   checkImageApiVendorDomain,
+  checkLimitsReferences,
 ]
 
 async function main() {

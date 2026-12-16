@@ -31,6 +31,7 @@ const OUT_DIR = join(ROOT, 'tools/.preview')
 const SHOWCASE_DIR = join(ROOT, 'docs/assets/showcase')
 const LIVE_DIR = join(ROOT, 'bench-results/gpu-live')
 const EXAMPLES_DIR = join(ROOT, 'web/studio/workshop/examples')
+const SITE_ASSETS_DIR = join(ROOT, 'site/public/assets')
 const OUTPUTS_DIR = join(ROOT, '.aigc-studio-data/workspace/outputs')
 const APP_ENTRY = join(ROOT, 'tools/preview/app.jsx').replace(/\\/g, '/')
 
@@ -158,6 +159,26 @@ function previewPlugin(scenarios) {
             const bytes = await readFile(filePath)
             res.statusCode = 200
             res.setHeader('content-type', MIME_MAP[extname(name).toLowerCase()] || 'application/octet-stream')
+            res.end(bytes)
+          } catch {
+            res.statusCode = 404
+            res.end('Not found')
+          }
+          return
+        }
+
+        if (pathname.startsWith('/__preview/site-assets/')) {
+          const rel = decodeURIComponent(pathname.slice('/__preview/site-assets/'.length))
+          const filePath = resolve(SITE_ASSETS_DIR, rel)
+          if (!filePath.startsWith(SITE_ASSETS_DIR + sep)) {
+            res.statusCode = 403
+            res.end('Forbidden')
+            return
+          }
+          try {
+            const bytes = await readFile(filePath)
+            res.statusCode = 200
+            res.setHeader('content-type', MIME_MAP[extname(filePath).toLowerCase()] || 'application/octet-stream')
             res.end(bytes)
           } catch {
             res.statusCode = 404

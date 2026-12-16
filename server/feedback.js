@@ -34,6 +34,8 @@ const FORBIDDEN_CONTEXT_KEYS = new Set([
   'apikey',
   'token',
   'hftoken',
+  'civitaiapikey',
+  'civitai_api_key',
   'endpoint',
   'endpointurl',
   'baseurl',

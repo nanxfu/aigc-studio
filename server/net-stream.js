@@ -143,6 +143,9 @@ async function writeBody(body, { destPath, append, hash, maxBytes, baseBytes = 0
 
 async function viaFetch(url, {
   headers,
+  baseHeaders = null,
+  headerResolver = null,
+  rejectHtml = false,
   destPath,
   timeoutMs,
   stallTimeoutMs = DEFAULT_STALL_TIMEOUT_MS,
@@ -154,11 +157,35 @@ async function viaFetch(url, {
   const stall = createStallController(stallTimeoutMs, signal)
   stall.bump()
   try {
-    const res = await fetch(url, {
-      method: 'GET',
-      headers,
-      signal: combineSignals(timeoutMs, stall.signal),
-    })
+    let currentUrl = String(url)
+    let res
+    for (let hop = 0; hop <= 10; hop += 1) {
+      const hopHeaders =
+        typeof headerResolver === 'function'
+          ? resolveHeaders(baseHeaders ?? headers, currentUrl, headerResolver)
+          : headers
+      if (headers?.range && !hopHeaders.range) hopHeaders.range = headers.range
+      res = await fetch(currentUrl, {
+        method: 'GET',
+        headers: hopHeaders,
+        ...(typeof headerResolver === 'function' ? { redirect: 'manual' } : {}),
+        signal: combineSignals(timeoutMs, stall.signal),
+      })
+      if (
+        typeof headerResolver === 'function' &&
+        res.status >= 300 &&
+        res.status < 400 &&
+        hop < 10
+      ) {
+        const location = res.headers.get('location')
+        if (location) {
+          await res.body?.cancel?.().catch(() => {})
+          currentUrl = new URL(location, currentUrl).toString()
+          continue
+        }
+      }
+      break
+    }
     if (!res.ok) {
       const text = await res.text().catch(() => '')
       let remoteCode = ''
@@ -168,8 +195,19 @@ async function viaFetch(url, {
       } catch {}
       const error = new Error(`artifact ${res.status}${text ? `：${text.slice(0, 200)}` : ''}`)
       error.status = res.status
+      const retryAfter = res.headers.get('retry-after')
+      if (retryAfter) error.retryAfter = retryAfter
       if (remoteCode) error.code = remoteCode
       throw error
+    }
+    const contentType = String(res.headers.get('content-type') || '').toLowerCase()
+    if (rejectHtml && contentType.includes('text/html')) {
+      await res.body?.cancel?.().catch(() => {})
+      throw Object.assign(new Error('下载返回了 HTML 页面而非模型权重'), {
+        status: 403,
+        htmlPage: true,
+        retryable: false,
+      })
     }
     stall.bump()
     const hash = createHash('sha256')
@@ -712,6 +750,9 @@ export async function httpStream(ctx, url, options = {}) {
     try {
       return await viaFetch(activeUrl, {
         headers: reqHeaders,
+        baseHeaders,
+        headerResolver: options.headerResolver,
+        rejectHtml: options.rejectHtml === true,
         destPath,
         timeoutMs,
         stallTimeoutMs,

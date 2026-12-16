@@ -178,6 +178,7 @@ export function SettingsForm({
   patchForm,
   validation,
   tokenSource,
+  civitaiKeySource = '',
   advancedOpen,
   onToggleAdvanced,
   colabAuth,
@@ -218,6 +219,7 @@ export function SettingsForm({
   saving,
   onOpenLocalModels = null,
   focusToken = false,
+  focusCivitaiKey = false,
 }) {
   // 空闲关机 / HF Token / 权重预挂载只对 notebook 与自有 Worker 有意义：
   // 商业生图 API 与本机 GPU（自有配置面板）不展示 Kaggle/Colab 通用段。
@@ -422,9 +424,11 @@ export function SettingsForm({
         provider={form.provider}
         form={form}
         patchForm={patchForm}
-        defaultOpen={advancedOpen || focusToken}
+        defaultOpen={advancedOpen || focusToken || focusCivitaiKey}
         focusToken={focusToken}
+        focusCivitaiKey={focusCivitaiKey}
         view={view}
+        civitaiKeySource={civitaiKeySource}
         tokenSource={tokenSource}
       />
       <SettingsAdvancedSection

@@ -62,6 +62,7 @@ export function StyleSection({
   variantId = '',
   fields = {},
   localGpu = null,
+  onOpenSettings = null,
 }) {
   const loader = String(activePreset?.pipeline?.loader || activePreset?.loraLoader || '').trim()
   const isNativeVideo = Boolean(
@@ -87,9 +88,9 @@ export function StyleSection({
   const [localPath, setLocalPath] = React.useState('')
   const [allowRemoteLookup, setAllowRemoteLookup] = React.useState(true)
   const [inspectUrl, setInspectUrl] = React.useState('')
-  const [inspectState, setInspectState] = React.useState({ busy: false, message: '' })
+  const [inspectState, setInspectState] = React.useState({ busy: false, message: '', authRequired: false })
   const [importState, setImportState] = React.useState({ busy: false, message: '' })
-  const [downloadState, setDownloadState] = React.useState({ busy: false, message: '' })
+  const [downloadState, setDownloadState] = React.useState({ busy: false, message: '', authRequired: false })
   // 卡片库与配方以 Query 缓存为唯一来源：写操作直接改缓存，不用本地 state 再镜像一份。
   const queryClient = useQueryClient()
   const cardsQuery = useLoraCardsQuery()
@@ -121,9 +122,9 @@ export function StyleSection({
   const invalidateLoraRequests = React.useCallback((resetBusy = true) => {
     loraRequestRef.current += 1
     if (resetBusy) {
-      setInspectState((state) => ({ busy: false, message: state.message }))
+      setInspectState((state) => ({ busy: false, message: state.message, authRequired: state.authRequired }))
       setImportState((state) => ({ busy: false, message: state.message }))
-      setDownloadState((state) => ({ busy: false, message: state.message }))
+      setDownloadState((state) => ({ busy: false, message: state.message, authRequired: state.authRequired }))
     }
   }, [])
 
@@ -223,6 +224,7 @@ export function StyleSection({
               : suggestedScale,
             trigger: cardEntry.trigger || '',
             ...(cardEntry.bytes ? { bytes: cardEntry.bytes } : {}),
+            ...(cardEntry.sha256 ? { sha256: cardEntry.sha256 } : {}),
             ...(range ? { weightRange: range } : {}),
             ...(cardEntry.card ? { card: cardEntry.card } : {}),
           }
@@ -247,10 +249,11 @@ export function StyleSection({
               : suggestedScale,
             trigger: cardEntry.trigger || '',
             ...(cardEntry.bytes ? { bytes: cardEntry.bytes } : {}),
+            ...(cardEntry.sha256 ? { sha256: cardEntry.sha256 } : {}),
             ...(range ? { weightRange: range } : {}),
             ...(cardEntry.card ? { card: cardEntry.card } : {}),
           }
-    setDownloadState({ busy: false, message: '' })
+    setDownloadState({ busy: false, message: '', authRequired: false })
     patchForm({ styleLora: nextLora })
   }
 
@@ -265,7 +268,7 @@ export function StyleSection({
   async function downloadRemoteLoraToLocal() {
     if (!styleLora?.downloadUrl || downloadState.busy) return
     const requestId = ++loraRequestRef.current
-    setDownloadState({ busy: true, message: '' })
+    setDownloadState({ busy: true, message: '', authRequired: false })
     let result
     try {
       result = await importLoraFromUrl({
@@ -277,12 +280,18 @@ export function StyleSection({
         trigger: styleLora.trigger || '',
         weightRange: styleLora.weightRange || null,
         bytes: styleLora.bytes || styleLora.card?.bytes || null,
+        sha256: styleLora.sha256 || styleLora.card?.sha256 || '',
         modelType: styleLora.card?.modelType || '',
         assetType: styleLora.card?.assetType || '',
         allowRemoteLookup,
       })
-    } catch {
-      result = { ok: false, message: t('studio.style.downloadFailed') }
+    } catch (err) {
+      result = {
+        ok: false,
+        code: err?.code,
+        status: err?.status,
+        message: err?.message || t('studio.style.downloadFailed'),
+      }
     }
     if (requestId !== loraRequestRef.current) return
     if (result.ok && result.lora) {
@@ -301,11 +310,21 @@ export function StyleSection({
         },
       })
     }
+    const authRequired =
+      !result.ok &&
+      Boolean(
+        result.code === 'auth_required' ||
+          result.status === 401 ||
+          result.status === 403 ||
+          result.reason === 'auth_required' ||
+          result.reason === 'forbidden',
+      )
     setDownloadState({
       busy: false,
       message: result.ok
         ? t('studio.style.downloadedToLocal')
         : result.message || t('studio.style.downloadFailed'),
+      authRequired,
     })
   }
 
@@ -360,13 +379,18 @@ export function StyleSection({
     const targetUrl = String(urlOverride || inspectUrl).trim()
     if (!targetUrl || inspectState.busy) return
     const requestId = ++loraRequestRef.current
-    setInspectState({ busy: true, message: '' })
-    setDownloadState({ busy: false, message: '' })
+    setInspectState({ busy: true, message: '', authRequired: false })
+    setDownloadState({ busy: false, message: '', authRequired: false })
     let result
     try {
-    result = await inspectLoraUrlSpec({ url: targetUrl, family, saveCard: true })
-    } catch {
-      result = { ok: false, message: t('studio.style.inspectFailed') }
+      result = await inspectLoraUrlSpec({ url: targetUrl, family, saveCard: true })
+    } catch (err) {
+      result = {
+        ok: false,
+        code: err?.code,
+        status: err?.status,
+        message: err?.message || t('studio.style.inspectFailed'),
+      }
     }
     if (requestId !== loraRequestRef.current) return
     if (result.ok && result.inspected) {
@@ -398,6 +422,8 @@ export function StyleSection({
           compatibleModes: ['fast', 'quality'],
           scale: suggestedScale,
           trigger: info.trigger || '',
+          ...(info.bytes ? { bytes: info.bytes } : {}),
+          ...(info.sha256 ? { sha256: info.sha256 } : {}),
           weightRange: range || undefined,
           card: info.card || undefined,
         },
@@ -408,11 +434,21 @@ export function StyleSection({
         current.filter((item) => item.url !== targetUrl && item.card?.sourceUrl !== targetUrl),
       )
     }
+    const authRequired =
+      !result.ok &&
+      Boolean(
+        result.code === 'auth_required' ||
+          result.status === 401 ||
+          result.status === 403 ||
+          result.reason === 'auth_required' ||
+          result.reason === 'forbidden',
+      )
     setInspectState({
       busy: false,
       message: result.ok
         ? t('studio.style.inspected')
         : result.message || t('studio.style.inspectFailed'),
+      authRequired,
     })
   }
 
@@ -844,8 +880,8 @@ export function StyleSection({
           invalidateLoraRequests(resetBusy)
           if (resetBusy !== false) {
             setImportState({ busy: false, message: '' })
-            setDownloadState({ busy: false, message: '' })
-            setInspectState({ busy: false, message: '' })
+            setDownloadState({ busy: false, message: '', authRequired: false })
+            setInspectState({ busy: false, message: '', authRequired: false })
           }
         }}
         onImportFile={importFile}
@@ -855,6 +891,7 @@ export function StyleSection({
         onRemoveCard={removeCard}
         onSaveRecipe={saveCurrentRecipe}
         onRemoveRecipe={removeRecipe}
+        onOpenSettings={onOpenSettings}
       />
     </>
   )

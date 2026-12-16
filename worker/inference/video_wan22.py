@@ -698,7 +698,7 @@ def _auth_headers_for_url(url: str) -> dict[str, str]:
     if hf_token and ("huggingface.co" in url or "hf-mirror.com" in url):
         headers["Authorization"] = f"Bearer {hf_token}"
     civitai_key = (os.environ.get("CIVITAI_API_KEY") or "").strip()
-    if civitai_key and "civitai.com" in url:
+    if civitai_key and ("civitai.com" in url or "civitai.red" in url):
         headers["Authorization"] = f"Bearer {civitai_key}"
     return headers
 

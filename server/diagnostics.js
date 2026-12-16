@@ -75,6 +75,7 @@ export function buildDiagnosticEnv({ config = {}, session = null, settings = nul
     hasCustomDatasets: false,
     hasPipConstraints: false,
     hasHfToken: false,
+    hasCivitaiApiKey: false,
     timings: { sessionStartMs: null, sessionUptimeMs: null, readyUptimeMs: null },
   }
   try {
@@ -96,6 +97,7 @@ export function buildDiagnosticEnv({ config = {}, session = null, settings = nul
       hasCustomDatasets: isNonEmptyArray(source.datasetSources) || (effective ? hasEntries(effective.localModels) : false),
       hasPipConstraints: isNonEmptyArray(source.pipConstraints),
       hasHfToken: hasNonEmptyString(source.hfToken),
+      hasCivitaiApiKey: hasNonEmptyString(source.civitaiApiKey),
       timings: {
         sessionStartMs: durationBetween(startedAt, readyAt),
         sessionUptimeMs: durationBetween(startedAt, current),

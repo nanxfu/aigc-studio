@@ -11,6 +11,7 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const SHOWCASE_DIR = join(ROOT, 'docs/assets/showcase')
 const EXAMPLES_DIR = join(ROOT, 'web/studio/workshop/examples')
 const OUTPUTS_DIR = join(ROOT, '.aigc-studio-data/workspace/outputs')
+const INSPIRATIONS_CACHE_PATH = join(ROOT, '.aigc-studio-data/cache/inspirations.json')
 const SHOWCASE_URL = '/__preview/showcase'
 const LIVE_URL = '/__preview/live'
 const EXAMPLES_URL = '/__preview/examples'
@@ -560,6 +561,30 @@ async function loadUserOutputs(limit = 20) {
 
 const USER_OUTPUTS =
   process.env.AIGC_PREVIEW_SKIP_USER_OUTPUTS === '1' ? [] : await loadUserOutputs(12)
+
+async function loadLiveSfwInspirations(limit = 18) {
+  if (process.env.AIGC_PREVIEW_LIVE_INSPIRATIONS !== '1') return null
+  try {
+    const raw = JSON.parse(await readFile(INSPIRATIONS_CACHE_PATH, 'utf8'))
+    const entries = Array.isArray(raw.entries) ? raw.entries : []
+    const hit =
+      entries.find((e) => e?.key === 'image|sfw|Most Reactions|AllTime||24||') ||
+      entries.find(
+        (e) =>
+          typeof e?.key === 'string' &&
+          e.key.startsWith('image|sfw|') &&
+          (e.value?.items?.length || 0) >= 8,
+      )
+    const items = (hit?.value?.items || []).filter(
+      (item) => item && item.rating === 'sfw' && item.thumbUrl,
+    )
+    return items.length >= 6 ? items.slice(0, limit) : null
+  } catch {
+    return null
+  }
+}
+
+const LIVE_SFW_INSPIRATIONS = await loadLiveSfwInspirations(18)
 
 export const historyItems = [
   ...(SHOWCASE.length > 0 ? buildShowcaseHistory(SHOWCASE) : fallbackHistory),
@@ -2608,6 +2633,211 @@ export function buildScenarios() {
       kind: 'settings',
       tab: 'appearance',
       settings: { provider: 'kaggle', idleTimeoutSec: 1800 },
+    },
+    'readme-workbench': {
+      kind: 'studio',
+      lang: 'zh',
+      state: {
+        ...states.ready,
+        provider: 'local-gpu',
+        defaultPreset: 'flux2-klein-4b',
+        session: {
+          state: 'ready',
+          provider: 'local-gpu',
+          modelId: 'flux2-klein-4b',
+          device: 'RTX 4070 / Vulkan',
+          error: null,
+        },
+        localGpu: {
+          ok: true,
+          engineReady: true,
+          configuredPresets: ['flux2-klein-4b', 'realvisxl-lightning', 'z-image-turbo'],
+          modelStates: {
+            'flux2-klein-4b': { ready: true },
+            'realvisxl-lightning': { ready: true },
+            'z-image-turbo': { ready: true },
+          },
+        },
+      },
+      settings: { provider: 'local-gpu' },
+      history: historyItems.filter((item) => !item.workshop),
+      props: { initialPrompt: HERO_PROMPT },
+    },
+    'readme-inspiration': {
+      kind: 'studio',
+      lang: 'zh',
+      state: {
+        ...states.ready,
+        provider: 'local-gpu',
+        defaultPreset: 'flux2-klein-4b',
+        session: {
+          state: 'ready',
+          provider: 'local-gpu',
+          modelId: 'flux2-klein-4b',
+          device: 'RTX 4070 / Vulkan',
+          error: null,
+        },
+        localGpu: {
+          ok: true,
+          engineReady: true,
+          configuredPresets: ['flux2-klein-4b', 'realvisxl-lightning'],
+          modelStates: {
+            'flux2-klein-4b': { ready: true },
+            'realvisxl-lightning': { ready: true },
+          },
+        },
+      },
+      settings: { provider: 'local-gpu' },
+      history: historyItems.filter((item) => !item.workshop),
+      inspirations: LIVE_SFW_INSPIRATIONS || [
+        {
+          id: 'readme-ins-1',
+          prompt: 'Editorial portrait photography in soft window light, 35mm film grain, natural skin texture',
+          modelName: 'Krea 2 Turbo',
+          baseModel: 'FLUX',
+          width: 768,
+          height: 1024,
+          reactions: 842,
+          thumbUrl: '/__preview/site-assets/domains/photo-portrait.webp',
+          previewUrl: '/__preview/site-assets/domains/photo-portrait.webp',
+          originalUrl: '/__preview/site-assets/domains/photo-portrait.webp',
+        },
+        {
+          id: 'readme-ins-2',
+          prompt: 'Minimalist Kyoto autumn travel poster, bold typography, woodblock print palette',
+          modelName: 'FLUX.2 Klein 4B',
+          baseModel: 'FLUX',
+          width: 768,
+          height: 1024,
+          reactions: 695,
+          thumbUrl: '/__preview/showcase/flux2-klein-4b-kyoto-poster.webp',
+          previewUrl: '/__preview/showcase/flux2-klein-4b-kyoto-poster.webp',
+          originalUrl: '/__preview/showcase/flux2-klein-4b-kyoto-poster.webp',
+        },
+        {
+          id: 'readme-ins-3',
+          prompt: 'Isometric miniature diorama of an artisan tea house at dusk, warm lantern glow',
+          modelName: 'Krea 2 Turbo',
+          baseModel: 'FLUX',
+          width: 1024,
+          height: 1024,
+          reactions: 618,
+          thumbUrl: '/__preview/site-assets/domains/3d-diorama.webp',
+          previewUrl: '/__preview/site-assets/domains/3d-diorama.webp',
+          originalUrl: '/__preview/site-assets/domains/3d-diorama.webp',
+        },
+        {
+          id: 'readme-ins-4',
+          prompt: 'Anime character illustration at a seaside train station during golden hour, ocean breeze',
+          modelName: 'Anima Turbo v1.1',
+          baseModel: 'SDXL',
+          width: 768,
+          height: 1024,
+          reactions: 574,
+          thumbUrl: '/__preview/site-assets/domains/game-anime.webp',
+          previewUrl: '/__preview/site-assets/domains/game-anime.webp',
+          originalUrl: '/__preview/site-assets/domains/game-anime.webp',
+        },
+        {
+          id: 'readme-ins-5',
+          prompt: 'Monumental sci-fi megastructure canyon under misty dawn sky, atmospheric scale',
+          modelName: 'MOSS-Image',
+          baseModel: 'MOSS',
+          width: 1024,
+          height: 768,
+          reactions: 531,
+          thumbUrl: '/__preview/site-assets/domains/game-scifi.webp',
+          previewUrl: '/__preview/site-assets/domains/game-scifi.webp',
+          originalUrl: '/__preview/site-assets/domains/game-scifi.webp',
+        },
+        {
+          id: 'readme-ins-6',
+          prompt: 'Traditional Chinese ink-wash courtyard in spring rain, misty mountains, fine brushwork',
+          modelName: 'Qwen-Image 2.1',
+          baseModel: 'Qwen',
+          width: 1024,
+          height: 1024,
+          reactions: 489,
+          thumbUrl: '/__preview/site-assets/bench/qwen-image-2.1/06-chinese-aesthetics.webp',
+          previewUrl: '/__preview/site-assets/bench/qwen-image-2.1/06-chinese-aesthetics.webp',
+          originalUrl: '/__preview/site-assets/bench/qwen-image-2.1/06-chinese-aesthetics.webp',
+        },
+        {
+          id: 'readme-ins-7',
+          prompt: 'Refractive crystal prism and botanical glass vessel on slate table, caustic light',
+          modelName: 'FLUX.2 Klein 9B',
+          baseModel: 'FLUX',
+          width: 1024,
+          height: 1024,
+          reactions: 462,
+          thumbUrl: '/__preview/site-assets/domains/3d-crystal.webp',
+          previewUrl: '/__preview/site-assets/domains/3d-crystal.webp',
+          originalUrl: '/__preview/site-assets/domains/3d-crystal.webp',
+        },
+        {
+          id: 'readme-ins-8',
+          prompt: 'Botanical greenhouse exhibition poster with clean bilingual typography and pressed ferns',
+          modelName: 'Qwen-Image 2.1',
+          baseModel: 'Qwen',
+          width: 768,
+          height: 1024,
+          reactions: 441,
+          thumbUrl: '/__preview/site-assets/domains/graphic-poster.webp',
+          previewUrl: '/__preview/site-assets/domains/graphic-poster.webp',
+          originalUrl: '/__preview/site-assets/domains/graphic-poster.webp',
+        },
+        {
+          id: 'readme-ins-9',
+          prompt: 'Surreal architectural fusion of floating library arches above clouds, warm sunlit dust',
+          modelName: 'Krea 2 Turbo',
+          baseModel: 'FLUX',
+          width: 1024,
+          height: 1024,
+          reactions: 398,
+          thumbUrl: '/__preview/site-assets/bench/krea-2/07-surreal-fusion.webp',
+          previewUrl: '/__preview/site-assets/bench/krea-2/07-surreal-fusion.webp',
+          originalUrl: '/__preview/site-assets/bench/krea-2/07-surreal-fusion.webp',
+        },
+        {
+          id: 'readme-ins-10',
+          prompt: 'Rain-soaked old alley bookstore at night, glowing warm paper lanterns and reflections',
+          modelName: 'Z-Image Turbo',
+          baseModel: 'Z-Image',
+          width: 1024,
+          height: 1024,
+          reactions: 376,
+          thumbUrl: '/__preview/showcase/z-image-turbo-alley-bookstore.webp',
+          previewUrl: '/__preview/showcase/z-image-turbo-alley-bookstore.webp',
+          originalUrl: '/__preview/showcase/z-image-turbo-alley-bookstore.webp',
+        },
+        {
+          id: 'readme-ins-11',
+          prompt: 'Dynamic anime swordswoman leaping through autumn maple leaves, dramatic cel shading',
+          modelName: 'MOSS-Image',
+          baseModel: 'MOSS',
+          width: 1024,
+          height: 1024,
+          reactions: 352,
+          thumbUrl: '/__preview/site-assets/bench/moss-image/04-anime-action.webp',
+          previewUrl: '/__preview/site-assets/bench/moss-image/04-anime-action.webp',
+          originalUrl: '/__preview/site-assets/bench/moss-image/04-anime-action.webp',
+        },
+        {
+          id: 'readme-ins-12',
+          prompt: 'Golden hour clockmaker workbench with brass gears, loupes, and shallow depth of field',
+          modelName: 'FLUX.2 Klein 9B',
+          baseModel: 'FLUX',
+          width: 1024,
+          height: 768,
+          reactions: 329,
+          thumbUrl: '/__preview/showcase/flux2-klein-9b-clockmaker-bench.webp',
+          previewUrl: '/__preview/showcase/flux2-klein-9b-clockmaker-bench.webp',
+          originalUrl: '/__preview/showcase/flux2-klein-9b-clockmaker-bench.webp',
+        },
+      ],
+      props: {
+        workspaceMode: 'new_draft',
+      },
     },
   }
 }

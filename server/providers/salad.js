@@ -290,6 +290,7 @@ export function resolveSaladWorkerImage({ presetId = '', customImage = '' } = {}
  */
 export function buildSaladContainerSpec({
   hfToken = '',
+  civitaiApiKey = '',
   groupName,
   gpu,
   tier = SALAD.defaultTier,
@@ -318,6 +319,7 @@ export function buildSaladContainerSpec({
       image_caching: true,
       environment_variables: {
         ...(hfToken ? { HF_TOKEN: hfToken } : {}),
+        ...(civitaiApiKey ? { CIVITAI_API_KEY: civitaiApiKey } : {}),
         AIGC_WORKER_TOKEN: workerToken,
         AIGC_WORKER_HOST: 'auto',
         AIGC_WORKER_PORT: String(port),
@@ -1143,6 +1145,7 @@ export function createSaladProvider({
       }
       const spec = buildSaladContainerSpec({
         hfToken: options.getHfToken?.() || '',
+        civitaiApiKey: options.getCivitaiApiKey?.() || '',
         groupName,
         gpu,
         tier: effectiveTier,

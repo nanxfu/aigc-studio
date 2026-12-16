@@ -16,15 +16,75 @@ import { civitaiTypeMessage, enrichLoraCardWithLlm, lookupLoraByHash } from './l
 
 const ALLOWED_DOWNLOAD_HOSTS = Object.freeze([
   'civitai.com',
+  'civitai.red',
   'huggingface.co',
   'hf-mirror.com',
   'modelscope.cn',
 ])
 
+const SHA256_RE = /^[a-f0-9]{64}$/i
+
+export function loraAuthHeaderFor(rawUrl, { hfToken = '', civitaiApiKey = '' } = {}) {
+  try {
+    const host = new URL(String(rawUrl || '').trim()).hostname.toLowerCase()
+    if (
+      hfToken &&
+      (host === 'huggingface.co' ||
+        host.endsWith('.huggingface.co') ||
+        host === 'hf-mirror.com' ||
+        host.endsWith('.hf-mirror.com'))
+    ) {
+      return { Authorization: `Bearer ${hfToken}` }
+    }
+    if (
+      civitaiApiKey &&
+      (host === 'civitai.com' ||
+        host.endsWith('.civitai.com') ||
+        host === 'civitai.red' ||
+        host.endsWith('.civitai.red'))
+    ) {
+      return { Authorization: `Bearer ${civitaiApiKey}` }
+    }
+  } catch {}
+  return {}
+}
+
+function formatLoraDownloadError(error, { hasCivitaiKey = false, isCivitai = false } = {}) {
+  const status = Number(error?.status)
+  if (status === 429) {
+    const wait = Number(error?.retryAfter)
+    const sec = Number.isFinite(wait) && wait > 0 ? Math.ceil(wait) : 30
+    return Object.assign(new Error(`Civitai 请求过于频繁，请等待 ${sec} 秒后重试`), {
+      status: 429,
+      code: 'api_rate_limited',
+      retryAfter: sec,
+    })
+  }
+  if (error?.htmlPage === true || (isCivitai && (status === 401 || status === 403))) {
+    if (!hasCivitaiKey || status === 401) {
+      return Object.assign(
+        new Error('该模型需要 Civitai 登录鉴权，请在设置中填入 Civitai API Key 后重试'),
+        { status: status || 401, code: 'auth_required' },
+      )
+    }
+    return Object.assign(
+      new Error('该模型可能处于 Early Access（需支持者会员）或受访问限制，当前 API Key 无权下载'),
+      { status: 403, code: 'auth_required' },
+    )
+  }
+  return error
+}
+
 function inferDownloadSource(rawUrl) {
   try {
     const host = new URL(String(rawUrl || '').trim()).hostname.toLowerCase()
-    if (host === 'civitai.com' || host.endsWith('.civitai.com')) return 'civitai'
+    if (
+      host === 'civitai.com' ||
+      host.endsWith('.civitai.com') ||
+      host === 'civitai.red' ||
+      host.endsWith('.civitai.red')
+    )
+      return 'civitai'
     if (
       host === 'huggingface.co' ||
       host.endsWith('.huggingface.co') ||
@@ -152,7 +212,17 @@ export async function ensureLocalLora(rawLora, options = {}) {
 
 async function prepareLocalLora(
   lora,
-  { loraDir, relativePath, dest, download = httpStream, signal, log, hfToken = '', store = null },
+  {
+    loraDir,
+    relativePath,
+    dest,
+    download = httpStream,
+    signal,
+    log,
+    hfToken = '',
+    civitaiApiKey = '',
+    store = null,
+  },
 ) {
   const dir = loraDir
   if (lora.source === 'local') {
@@ -173,15 +243,20 @@ async function prepareLocalLora(
     await rename(part, dest)
     return { path: relativePath, absolutePath: dest, downloaded: true }
   }
-  const checksum = builtinChecksumOf(lora)
+  const builtin = builtinChecksumOf(lora)
+  const rawSha = String(lora.sha256 || '').trim().toLowerCase()
+  const expectedSha256 = builtin?.sha256 || (SHA256_RE.test(rawSha) ? rawSha : '')
 
   const existingBytes = await fileSize(dest)
   if (existingBytes > 0) {
-    if (!checksum) {
+    if (!expectedSha256) {
       await assertSafetensorsLora(dest)
       return { path: relativePath, absolutePath: dest, downloaded: false }
     }
-    if (existingBytes === checksum.bytes && (await fileSha256(dest, signal)) === checksum.sha256) {
+    if (
+      (!builtin || existingBytes === builtin.bytes) &&
+      (await fileSha256(dest, signal)) === expectedSha256
+    ) {
       return { path: relativePath, absolutePath: dest, downloaded: false }
     }
   }
@@ -189,14 +264,15 @@ async function prepareLocalLora(
   await mkdir(dir, { recursive: true })
   const partPath = `${dest}.part`
   // 无校验和的远端 LoRA 无法证明旧 `.part` 的来源；复用后即使长度正确也可能被投毒。
-  if (!checksum) await rm(partPath, { force: true })
+  if (!expectedSha256) await rm(partPath, { force: true })
   const url = localLoraUrl(lora)
+  const isCivitai = inferDownloadSource(url) === 'civitai'
   const target = lora.repo || lora.downloadUrl || lora.name || 'unknown'
   log?.info?.(
     `local_gpu_lora_download source=${lora.source || 'hf'} target=${target} weight=${lora.weight} dest=${relativePath}`,
   )
   // SDXL / Flux LoRA 常见体积 250MB–1.5GB，不能沿用 net-stream 通用 256MB 兜底上限。
-  const maxBytes = checksum ? checksum.bytes : 2 * 1024 * 1024 * 1024
+  const maxBytes = builtin ? builtin.bytes : 2 * 1024 * 1024 * 1024
   const tracker =
     typeof store?._trackDownload === 'function'
       ? store._trackDownload({
@@ -209,22 +285,31 @@ async function prepareLocalLora(
   try {
     receipt = await download(null, url, {
       destPath: partPath,
-      resume: Boolean(checksum),
-      ...(hfToken ? { headers: { Authorization: `Bearer ${hfToken}` } } : {}),
+      resume: Boolean(expectedSha256),
+      headerResolver: (targetUrl) => loraAuthHeaderFor(targetUrl, { hfToken, civitaiApiKey }),
+      concurrency: isCivitai ? 1 : 2,
+      rejectHtml: true,
       maxBytes,
       timeoutMs: 30 * 60 * 1000,
-      onProgress: (bytes, total) => tracker?.setProgress(bytes, total || checksum?.bytes || 0),
+      onProgress: (bytes, total) => tracker?.setProgress(bytes, total || builtin?.bytes || 0),
       signal,
     })
   } catch (error) {
-    if (isAbortError(error) || signal?.aborted) tracker?.finish()
-    else tracker?.fail(error?.message || 'LoRA 下载失败')
-    throw error
+    const mapped = formatLoraDownloadError(error, {
+      hasCivitaiKey: Boolean(civitaiApiKey),
+      isCivitai,
+    })
+    if (isAbortError(mapped) || signal?.aborted) tracker?.finish()
+    else tracker?.fail(mapped?.message || 'LoRA 下载失败')
+    throw mapped
   }
   tracker?.finish()
-  if (checksum) {
-    if (receipt.bytes !== checksum.bytes) throw new Error('LoRA 下载不完整，请重试')
-    if (receipt.sha256 !== checksum.sha256) {
+  if (builtin && receipt.bytes !== builtin.bytes) {
+    throw new Error('LoRA 下载不完整，请重试')
+  }
+  if (expectedSha256) {
+    const actualSha = receipt?.sha256 ? String(receipt.sha256).toLowerCase() : await fileSha256(partPath, signal)
+    if (actualSha !== expectedSha256) {
       await rm(partPath, { force: true })
       throw new Error('LoRA 文件 SHA-256 校验失败，已清理损坏文件')
     }
@@ -236,7 +321,7 @@ async function prepareLocalLora(
     await rm(partPath, { force: true })
     throw new Error('LoRA 下载文件大小与回执不一致，已清理')
   }
-  if (!checksum) await assertSafetensorsLora(partPath)
+  if (!builtin) await assertSafetensorsLora(partPath)
   signal?.throwIfAborted?.()
   await rename(partPath, dest)
   return { path: relativePath, absolutePath: dest, downloaded: true }
@@ -660,6 +745,9 @@ export function createLocalLoraStore({
       repo,
       weight,
       downloadUrl,
+      ...(SHA256_RE.test(String(raw.sha256 || '').trim())
+        ? { sha256: String(raw.sha256).trim().toLowerCase() }
+        : {}),
       ...(Number.isFinite(Number(raw.bytes)) && Number(raw.bytes) > 0
         ? { bytes: Number(raw.bytes) }
         : {}),
@@ -724,6 +812,7 @@ export function createLocalLoraStore({
     trigger = '',
     weightRange = null,
     bytes = null,
+    sha256 = '',
     modelType = '',
     allowRemoteLookup = false,
     allowLlm = true,
@@ -731,17 +820,20 @@ export function createLocalLoraStore({
     locale = 'zh',
     download = httpStream,
     hfToken = '',
+    civitaiApiKey = '',
     signal,
   }) {
     const targetUrl = String(downloadUrl || '').trim()
     if (!isAllowedDownloadUrl(targetUrl)) {
       throw new Error('仅支持从 Civitai、HuggingFace 或 ModelScope 的 HTTPS 链接下载 LoRA')
     }
+    const rawSha = String(sha256 || existingCard?.sha256 || '').trim().toLowerCase()
+    const expectedSha256 = SHA256_RE.test(rawSha) ? rawSha : ''
+    const isCivitai = inferDownloadSource(targetUrl) === 'civitai'
     await mkdir(dir(), { recursive: true })
-    const tempFile = join(
-      dir(),
-      `dl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.safetensors`,
-    )
+    const tempFile = expectedSha256
+      ? join(dir(), `url_${expectedSha256.slice(0, 16)}.safetensors.part`)
+      : join(dir(), `dl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.safetensors`)
     const controller = new AbortController()
     const combinedSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
     const tracker = _trackDownload({
@@ -750,16 +842,17 @@ export function createLocalLoraStore({
       cancellable: true,
       controller,
     })
+    let keepPartOnError = Boolean(expectedSha256)
     try {
       const receipt = await download(null, targetUrl, {
         destPath: tempFile,
-        resume: false,
-        ...(hfToken && /huggingface\.co|hf-mirror\.com/i.test(targetUrl)
-          ? { headers: { Authorization: `Bearer ${hfToken}` } }
-          : {}),
+        resume: Boolean(expectedSha256),
+        headerResolver: (u) => loraAuthHeaderFor(u, { hfToken, civitaiApiKey }),
+        concurrency: isCivitai ? 1 : 2,
+        rejectHtml: true,
         timeoutMs: 30 * 60 * 1000,
         maxBytes: 2 * 1024 * 1024 * 1024,
-        onProgress: (bytes, total) => tracker.setProgress(bytes, total),
+        onProgress: (bytesDone, total) => tracker.setProgress(bytesDone, total || Number(bytes) || 0),
         signal: combinedSignal,
       })
       if (!receipt || !(receipt.bytes > 0)) {
@@ -767,15 +860,25 @@ export function createLocalLoraStore({
       }
       tracker.setPhase('verifying')
       const downloadedBytes = await fileSize(tempFile)
-      const expectedBytes = Number(bytes)
-      // Civitai sizeKB 为浮点 KB（通常保留 2 位小数），允许合理舍入误差，避免误杀合法 LoRA 下载。
-      const byteTolerance = Math.max(4096, Math.round(expectedBytes * 0.002))
-      if (
-        Number.isFinite(expectedBytes) &&
-        expectedBytes > 0 &&
-        Math.abs(downloadedBytes - expectedBytes) > byteTolerance
-      ) {
-        throw new Error('下载文件大小与 Civitai LoRA 版本记录不一致，请重新读取卡片')
+      if (expectedSha256) {
+        const actualSha = receipt?.sha256
+          ? String(receipt.sha256).toLowerCase()
+          : await fileSha256(tempFile, combinedSignal)
+        if (actualSha !== expectedSha256) {
+          keepPartOnError = false
+          throw new Error('LoRA 文件 SHA-256 校验失败，已清理损坏文件')
+        }
+      } else {
+        const expectedBytes = Number(bytes)
+        // Civitai sizeKB 为浮点 KB（通常保留 2 位小数），允许合理舍入误差，避免误杀合法 LoRA 下载。
+        const byteTolerance = Math.max(4096, Math.round(expectedBytes * 0.002))
+        if (
+          Number.isFinite(expectedBytes) &&
+          expectedBytes > 0 &&
+          Math.abs(downloadedBytes - expectedBytes) > byteTolerance
+        ) {
+          throw new Error('下载文件大小与 Civitai LoRA 版本记录不一致，请重新读取卡片')
+        }
       }
       const file = await open(tempFile, 'r')
       try {
@@ -855,16 +958,23 @@ export function createLocalLoraStore({
         if (filtered.length !== remote.length) await writeRemoteCards(filtered)
       }
       tracker.finish()
+      keepPartOnError = false
       return enriched
     } catch (error) {
-      if (controller.signal.aborted || signal?.aborted || isAbortError(error)) {
+      const mapped = formatLoraDownloadError(error, {
+        hasCivitaiKey: Boolean(civitaiApiKey),
+        isCivitai,
+      })
+      if (controller.signal.aborted || signal?.aborted || isAbortError(mapped)) {
         tracker.finish()
       } else {
-        tracker.fail(error?.message || 'LoRA 下载失败')
+        tracker.fail(mapped?.message || 'LoRA 下载失败')
       }
-      throw error
+      throw mapped
     } finally {
-      await rm(tempFile, { force: true }).catch(() => {})
+      if (!keepPartOnError) {
+        await rm(tempFile, { force: true }).catch(() => {})
+      }
     }
   }
 

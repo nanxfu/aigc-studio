@@ -252,6 +252,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       // Vast.ai（M3.7）：API Key + 选机偏好 / 预算 / 使用方式，保存后下次连接生效。
       getVastConfig: () => appConfig?.getVastConfig?.() ?? null,
       getHfToken: () => settings.current().hfToken,
+      getCivitaiApiKey: () => settings.current().civitaiApiKey,
       loraStore: loras,
       // 本机 GPU（M3.4）：local-gpu.json + AIGC_STUDIO_LOCAL_GPU_* 环境变量；
       // 配置在会话启动 / 断开后重新读取，改文件后重新点「连接」即可生效。
@@ -310,6 +311,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       // 模型算力来源能力位（如 9B 仅 Colab）的 Host 侧兜底：每次入队按当前设置判断，切换 provider 即时生效。
       getProvider: () => settings.current().provider,
       getHfToken: () => settings.current().hfToken,
+      getCivitaiApiKey: () => settings.current().civitaiApiKey,
       persistence: true,
       onStoreError: error => log.warn('队列快照读写失败', error?.message ?? error),
       getSessionForLane: lane => lane === 'local-gpu' ? localSession : remoteSession,
@@ -646,6 +648,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       vast,
       cloudInventory: cloudInventory.snapshot(),
       hfTokenConfigured: Boolean(currentSettings.hfToken),
+      civitaiApiKeyConfigured: Boolean(currentSettings.civitaiApiKey),
       workspace: workspaceView(),
       llmConfigured: Boolean(llm?.getSelection?.()),
     }

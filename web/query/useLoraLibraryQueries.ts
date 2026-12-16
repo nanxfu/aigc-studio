@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError } from '../api.ts'
+import type { ApiError } from '../api.ts'
 import {
   deleteLocalLoraCard,
   deleteLoraRecipe,
@@ -122,4 +122,33 @@ export function inspectLoraUrlSpec(spec: {
   saveCard?: boolean
 }) {
   return inspectLoraUrl(spec)
+}
+
+export function useInspectLoraUrlMutation() {
+  const queryClient = useQueryClient()
+  return useMutation<
+    Record<string, unknown>,
+    ApiError,
+    { url: string; family?: string; locale?: string; allowLlm?: boolean; saveCard?: boolean }
+  >({
+    mutationFn: async (spec) => assertOk(await inspectLoraUrl(spec)) as Record<string, unknown>,
+    onSuccess: (data) => {
+      if (Array.isArray(data?.cards)) {
+        queryClient.setQueryData(studioQueryKeys.loraCards(), data.cards)
+      }
+    },
+  })
+}
+
+export function useImportLoraFromUrlMutation() {
+  const queryClient = useQueryClient()
+  return useMutation<Record<string, unknown>, ApiError, Record<string, unknown>>({
+    mutationFn: async (spec) =>
+      assertOk(await importLocalLoraFromUrl(spec)) as Record<string, unknown>,
+    onSuccess: (data) => {
+      if (Array.isArray(data?.cards)) {
+        queryClient.setQueryData(studioQueryKeys.loraCards(), data.cards)
+      }
+    },
+  })
 }

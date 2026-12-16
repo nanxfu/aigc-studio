@@ -7,7 +7,18 @@ import { Icon } from '../icons.jsx'
 import { CredentialField } from './CredentialField.jsx'
 
 /** 常用运行项与部署高级配置分开，折叠时保留空闲关机摘要。 */
-export function SettingsRuntimeSection({ t, provider, form, patchForm, defaultOpen = false, view, tokenSource, focusToken = false }) {
+export function SettingsRuntimeSection({
+  t,
+  provider,
+  form,
+  patchForm,
+  defaultOpen = false,
+  view,
+  tokenSource,
+  civitaiKeySource = '',
+  focusToken = false,
+  focusCivitaiKey = false,
+}) {
   const [open, setOpen] = React.useState(defaultOpen)
   const activeQuick = quickIdleMinutes(form.idleMinutes)
   const [customIdleOpen, setCustomIdleOpen] = React.useState(activeQuick === null)
@@ -75,6 +86,32 @@ export function SettingsRuntimeSection({ t, provider, form, patchForm, defaultOp
           savedLabel={formatText(t('studio.settings.hfToken.source'), { source: tokenSource })}
           clearLabel={t('studio.settings.hfToken.clear')}
           pendingLabel={t('studio.settings.hfToken.clearPending')}
+        />
+        <CredentialField
+          t={t}
+          label={t('studio.settings.civitaiApiKey.label')}
+          link={
+            <a
+              href="https://civitai.com/user/account"
+              target="_blank"
+              rel="noreferrer"
+              className="ofs-settings-text-btn"
+            >
+              {t('studio.settings.civitaiApiKey.getLink')}
+            </a>
+          }
+          configured={view?.hasCivitaiApiKey === true}
+          savedView={view}
+          focusInput={focusCivitaiKey}
+          value={form.civitaiApiKey}
+          clearPending={form.clearCivitaiApiKey}
+          onChange={value => patchForm({ civitaiApiKey: value, clearCivitaiApiKey: false })}
+          onClear={() => patchForm({ civitaiApiKey: '', clearCivitaiApiKey: true })}
+          placeholder={t(view?.hasCivitaiApiKey ? 'studio.settings.civitaiApiKey.placeholderSet' : 'studio.settings.civitaiApiKey.placeholder')}
+          savedLabel={formatText(t('studio.settings.civitaiApiKey.source'), { source: civitaiKeySource })}
+          clearLabel={t('studio.settings.civitaiApiKey.clear')}
+          pendingLabel={t('studio.settings.civitaiApiKey.clearPending')}
+          hint={t('studio.settings.civitaiApiKey.hint')}
         />
         <div className="ofs-settings-row">
           <span className="ofs-settings-label">{t('studio.settings.modelSource.label')}</span>

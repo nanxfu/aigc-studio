@@ -38,6 +38,7 @@ export function createLocalGpuRoutes({
   loras = null,
   environment = null,
   getHfToken = null,
+  getCivitaiApiKey = null,
   probeImpl = probeLocalGpu,
   controlEngineReady = localControlImg2imgEngineReady,
   inspectLoraUrlImpl = inspectLoraUrl,
@@ -215,7 +216,15 @@ export function createLocalGpuRoutes({
           const cards = typeof loras?.listCards === 'function' ? loras.listCards() : []
           sendJson(res, 200, { ok: true, cards })
         } catch (error) {
-          sendError(res, 400, 'invalid_request', error.message)
+          const code =
+            error?.code === 'auth_required' || error?.code === 'api_rate_limited'
+              ? error.code
+              : 'invalid_request'
+          const status =
+            error?.status === 429 || error?.status === 401 || error?.status === 403
+              ? error.status
+              : 400
+          sendError(res, status, code, error.message)
         }
       },
     },
@@ -236,7 +245,15 @@ export function createLocalGpuRoutes({
           const result = await loras.saveCard(body)
           sendJson(res, 200, { ok: true, ...result })
         } catch (error) {
-          sendError(res, 400, 'invalid_request', error.message)
+          const code =
+            error?.code === 'auth_required' || error?.code === 'api_rate_limited'
+              ? error.code
+              : 'invalid_request'
+          const status =
+            error?.status === 429 || error?.status === 401 || error?.status === 403
+              ? error.status
+              : 400
+          sendError(res, status, code, error.message)
         }
       },
     },
@@ -252,7 +269,15 @@ export function createLocalGpuRoutes({
           const cards = typeof loras.listCards === 'function' ? loras.listCards() : []
           sendJson(res, 200, { ok: true, lora, cards })
         } catch (error) {
-          sendError(res, 400, 'invalid_request', error.message)
+          const code =
+            error?.code === 'auth_required' || error?.code === 'api_rate_limited'
+              ? error.code
+              : 'invalid_request'
+          const status =
+            error?.status === 429 || error?.status === 401 || error?.status === 403
+              ? error.status
+              : 400
+          sendError(res, status, code, error.message)
         }
       },
     },
@@ -267,11 +292,20 @@ export function createLocalGpuRoutes({
             return sendError(res, 400, 'invalid_request', '当前模式不支持下载远端 LoRA')
           }
           const hfToken = typeof getHfToken === 'function' ? String(getHfToken() || '').trim() : ''
-          const lora = await loras.importFromUrl({ ...body, ctx, hfToken })
+          const civitaiApiKey = typeof getCivitaiApiKey === 'function' ? String(getCivitaiApiKey() || '').trim() : ''
+          const lora = await loras.importFromUrl({ ...body, ctx, hfToken, civitaiApiKey })
           const cards = typeof loras.listCards === 'function' ? loras.listCards() : []
           sendJson(res, 200, { ok: true, lora, cards })
         } catch (error) {
-          sendError(res, 400, 'invalid_request', error.message)
+          const code =
+            error?.code === 'auth_required' || error?.code === 'api_rate_limited'
+              ? error.code
+              : 'invalid_request'
+          const status =
+            error?.status === 429 || error?.status === 401 || error?.status === 403
+              ? error.status
+              : 400
+          sendError(res, status, code, error.message)
         }
       },
     },
@@ -302,7 +336,15 @@ export function createLocalGpuRoutes({
               : { downloads: [] }
           sendJson(res, 200, { ok: true, ...snap })
         } catch (error) {
-          sendError(res, 400, 'invalid_request', error.message)
+          const code =
+            error?.code === 'auth_required' || error?.code === 'api_rate_limited'
+              ? error.code
+              : 'invalid_request'
+          const status =
+            error?.status === 429 || error?.status === 401 || error?.status === 403
+              ? error.status
+              : 400
+          sendError(res, status, code, error.message)
         }
       },
     },
@@ -322,12 +364,14 @@ export function createLocalGpuRoutes({
               '请提供 Civitai、HuggingFace 或 ModelScope 链接',
             )
           const hfToken = typeof getHfToken === 'function' ? String(getHfToken() || '').trim() : ''
+          const civitaiApiKey = typeof getCivitaiApiKey === 'function' ? String(getCivitaiApiKey() || '').trim() : ''
           const result = await inspectLoraUrlImpl(url, {
             declaredFamily: typeof body?.family === 'string' ? body.family : '',
             locale: body?.locale === 'en' ? 'en' : 'zh',
             allowLlm: body?.allowLlm !== false,
             ctx,
             hfToken,
+            civitaiApiKey,
             log,
           })
           if (!result.ok) {
@@ -336,14 +380,23 @@ export function createLocalGpuRoutes({
                 ? 'lora_checkpoint'
                 : result.reason === 'not_lora'
                   ? 'lora_wrong_type'
-                  : 'invalid_request'
+                  : result.reason === 'auth_required'
+                    ? 'auth_required'
+                    : result.reason === 'rate_limited'
+                      ? 'api_rate_limited'
+                      : 'invalid_request'
             if (
               (result.reason === 'checkpoint' || result.reason === 'not_lora') &&
               typeof loras?.removeCardsByUrl === 'function'
             ) {
               await loras.removeCardsByUrl(url).catch(() => {})
             }
-            return sendError(res, 400, errorCode, result.message || '无法解析该 LoRA 链接')
+            return sendError(
+              res,
+              result.status === 429 ? 429 : result.status === 401 ? 401 : result.status === 403 ? 403 : 400,
+              errorCode,
+              result.message || '无法解析该 LoRA 链接',
+            )
           }
           let cards = null
           if (loras && typeof loras.saveCard === 'function' && body?.saveCard !== false) {
@@ -354,11 +407,12 @@ export function createLocalGpuRoutes({
                 repo: result.repo || '',
                 weight: result.weight || '',
                 downloadUrl: result.downloadUrl || '',
+                sha256: result.sha256 || result.card?.sha256 || '',
                 name: result.card?.name || result.weight || result.repo || '',
                 family: result.card?.family || body?.family || '',
                 trigger: result.trigger || '',
                 weightRange: result.weightRange || null,
-                bytes: result.card?.bytes || null,
+                bytes: result.bytes || result.card?.bytes || null,
                 modelType: result.card?.modelType || '',
                 assetType: result.card?.assetType || '',
                 card: result.card || null,
@@ -368,7 +422,15 @@ export function createLocalGpuRoutes({
           }
           sendJson(res, 200, { ok: true, inspected: result, ...(cards ? { cards } : {}) })
         } catch (error) {
-          sendError(res, 400, 'invalid_request', error.message)
+          const code =
+            error?.code === 'auth_required' || error?.code === 'api_rate_limited'
+              ? error.code
+              : 'invalid_request'
+          const status =
+            error?.status === 429 || error?.status === 401 || error?.status === 403
+              ? error.status
+              : 400
+          sendError(res, status, code, error.message)
         }
       },
     },
@@ -400,7 +462,15 @@ export function createLocalGpuRoutes({
             recipes: removed.recipes,
           })
         } catch (error) {
-          sendError(res, 400, 'invalid_request', error.message)
+          const code =
+            error?.code === 'auth_required' || error?.code === 'api_rate_limited'
+              ? error.code
+              : 'invalid_request'
+          const status =
+            error?.status === 429 || error?.status === 401 || error?.status === 403
+              ? error.status
+              : 400
+          sendError(res, status, code, error.message)
         }
       },
     },

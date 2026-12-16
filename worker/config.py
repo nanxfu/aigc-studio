@@ -70,6 +70,7 @@ class DaemonConfig:
     # 冷启动可靠性（P1.2）：HF Token 只写环境变量，值不落日志；pip 约束按包名合并；
     # model_source 控制 HuggingFace / HF 镜像 / 魔搭 ModelScope 下载源。
     hf_token: str = ""
+    civitai_api_key: str = ""
     model_source: str = DEFAULT_MODEL_SOURCE
     pip_constraints: list = field(default_factory=list)
     # 备用隧道（P2.2）：argv 模板（{port} 占位）与地址提取正则。
@@ -113,6 +114,7 @@ KNOWN_CONFIG_KEYS = frozenset(
         "allow_no_auth",
         "allow_shutdown",
         "hf_token",
+        "civitai_api_key",
         "model_source",
         "pip_constraints",
         "fallback_tunnel_command",
@@ -235,6 +237,7 @@ def build_config(cfg: dict) -> DaemonConfig:
         log("[config] WARN allow_no_auth=true：无 auth_token 也放行请求，仅限本地调试")
     # P1.2 / P2.1 / P2.2：可选注入项。令牌与权重路径都不进日志（只打开关与数量）。
     config.hf_token = str(cfg.get("hf_token") or "").strip()
+    config.civitai_api_key = str(cfg.get("civitai_api_key") or "").strip()
     config.model_source = normalize_model_source(cfg.get("model_source"))
     config.pip_constraints = normalize_pip_constraints(cfg.get("pip_constraints"))
     config.fallback_tunnel_command = normalize_fallback_command(cfg.get("fallback_tunnel_command"))
@@ -275,6 +278,7 @@ def build_config(cfg: dict) -> DaemonConfig:
         f"version={config.version or 'none'} contract={'on' if config.contract else 'off'} "
         f"allow_no_auth={'on' if config.allow_no_auth else 'off'} "
         f"hf_token={'on' if config.hf_token else 'off'} "
+        f"civitai_key={'on' if config.civitai_api_key else 'off'} "
         f"model_source={config.model_source} "
         f"pip_constraints={len(config.pip_constraints)} "
         f"fallback_tunnel={'on' if config.fallback_tunnel_command else 'off'} "

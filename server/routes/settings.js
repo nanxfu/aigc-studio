@@ -17,7 +17,7 @@ import { ROUTES, TIMEOUTS } from '../../shared/contract.js'
 import { readJsonBody, sendError, sendJson } from '../http.js'
 
 /** 对外可见的请求字段（用于日志记录字段名；未知字段由 normalizeSettingsPatch 忽略）。 */
-const KNOWN_FIELDS = ['idleTimeoutSec', 'accelerator', 'provider', 'workshopCloudProvider', 'colabGpu', 'colabHighRam', 'modelSource', 'hfToken', 'clearHfToken', 'datasetSources', 'localModels', 'pipConstraints']
+const KNOWN_FIELDS = ['idleTimeoutSec', 'accelerator', 'provider', 'workshopCloudProvider', 'colabGpu', 'colabHighRam', 'modelSource', 'hfToken', 'clearHfToken', 'civitaiApiKey', 'clearCivitaiApiKey', 'datasetSources', 'localModels', 'pipConstraints']
 
 /** 请求体出现过的字段名（只记名字，不记值）。 */
 function fieldNamesOf(body) {
@@ -57,7 +57,7 @@ export function createSettingsRoutes({ settings, session, log, onTelemetry = nul
     if (typeof body.provider === 'string' && body.provider) {
       onTelemetry?.('provider_configured', { provider: body.provider })
     }
-    log.info(`settings_saved fields=${fieldNamesOf(body) || 'none'} clearHfToken=${body.clearHfToken === true}`)
+    log.info(`settings_saved fields=${fieldNamesOf(body) || 'none'} clearHfToken=${body.clearHfToken === true} clearCivitaiApiKey=${body.clearCivitaiApiKey === true}`)
     sendJson(res, 200, { ok: true, settings: currentView() })
   }
 

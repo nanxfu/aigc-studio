@@ -135,3 +135,39 @@ export function extractSuggestedTags(items = [], { include = [], exclude = [], l
     .slice(0, Math.max(1, limit))
     .map(([tag, count]) => ({ tag, count }))
 }
+
+function escapeFilterRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function textMatchesFilterTerm(text, term) {
+  const source = typeof text === 'string' ? text.toLowerCase() : ''
+  if (!source || !term) return false
+  if (/^[a-z0-9 _-]+$/i.test(term)) {
+    return new RegExp(`(?:^|[^a-z0-9])${escapeFilterRegExp(term)}(?:$|[^a-z0-9])`, 'i').test(source)
+  }
+  return source.includes(term)
+}
+
+function itemMatchesFilterTerm(item, term) {
+  const tags = Array.isArray(item?.tags) ? item.tags : []
+  if (tags.some((tag) => String(tag || '').toLowerCase() === term || textMatchesFilterTerm(tag, term))) {
+    return true
+  }
+  return textMatchesFilterTerm(item?.prompt, term)
+}
+
+/**
+ * 本地灵感过滤（用于收藏视图即时按包含/屏蔽词筛选，与服务端逻辑对齐）。
+ */
+export function matchesInspirationFilterTerms(item, { include = [], exclude = [] } = {}) {
+  const exc = Array.isArray(exclude) ? exclude : []
+  const inc = Array.isArray(include) ? include : []
+  if (exc.length > 0 && exc.some((term) => itemMatchesFilterTerm(item, term))) {
+    return false
+  }
+  if (inc.length > 0 && !inc.some((term) => itemMatchesFilterTerm(item, term))) {
+    return false
+  }
+  return true
+}

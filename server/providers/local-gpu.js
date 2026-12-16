@@ -507,6 +507,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
       ensureLora: (lora, cfg) => ensureLocalLora(lora, {
         loraDir: cfg?.loraDir || (cfg?.modelPath ? join(dirname(cfg.modelPath), 'loras') : ''),
         hfToken: options.getHfToken?.() || '',
+        civitaiApiKey: options.getCivitaiApiKey?.() || '',
         store: options.loraStore,
         log,
       }),

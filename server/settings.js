@@ -58,6 +58,7 @@ const OVERRIDE_FIELDS = [
   'kaggleTransport',
   'modelSource',
   'hfToken',
+  'civitaiApiKey',
   'datasetSources',
   'localModels',
   'pipConstraints',
@@ -224,6 +225,15 @@ export function normalizeSettingsPatch(patch) {
     if (token && !clearHfToken) value.hfToken = token
   }
 
+  // civitaiApiKey：空串表示「保持不变」，非空才保存；clearCivitaiApiKey 显式清除并优先。
+  const clearCivitaiApiKey = patch.clearCivitaiApiKey === true
+  if (clearCivitaiApiKey) value.clearCivitaiApiKey = true
+  if (hasOwn(patch, 'civitaiApiKey')) {
+    if (typeof patch.civitaiApiKey !== 'string') return invalid('civitaiApiKey 必须是字符串')
+    const key = patch.civitaiApiKey.trim()
+    if (key && !clearCivitaiApiKey) value.civitaiApiKey = key
+  }
+
   if (hasOwn(patch, 'datasetSources')) {
     const list = normalizeStringList('datasetSources', patch.datasetSources)
     if (!list.ok) return list
@@ -313,6 +323,11 @@ export function mergeSettings(config, overrides) {
 
   const baseHfToken = hasNonEmptyString(base.hfToken) ? base.hfToken.trim() : null
   const savedHfToken = hasOwn(saved, 'hfToken') && hasNonEmptyString(saved.hfToken) ? saved.hfToken.trim() : null
+  const baseCivitaiApiKey = hasNonEmptyString(base.civitaiApiKey) ? base.civitaiApiKey.trim() : null
+  const savedCivitaiApiKey =
+    hasOwn(saved, 'civitaiApiKey') && hasNonEmptyString(saved.civitaiApiKey)
+      ? saved.civitaiApiKey.trim()
+      : null
 
   return {
     idleTimeoutSec,
@@ -328,6 +343,7 @@ export function mergeSettings(config, overrides) {
     kaggleTransport,
     modelSource,
     hfToken: savedHfToken ?? baseHfToken,
+    civitaiApiKey: savedCivitaiApiKey ?? baseCivitaiApiKey,
     datasetSources: Array.isArray(saved.datasetSources)
       ? cleanStrings(saved.datasetSources)
       : cleanStrings(base.datasetSources),
@@ -354,7 +370,16 @@ export function mergeSettings(config, overrides) {
  *             hasHfToken: boolean, hfTokenSource: 'settings' | 'config' | 'none',
  *             effectiveOnNextSession: boolean }}
  */
-export function publicSettingsView(effective, { hasConfigHfToken = false, hasSettingsHfToken = null, sessionActive = false } = {}) {
+export function publicSettingsView(
+  effective,
+  {
+    hasConfigHfToken = false,
+    hasSettingsHfToken = null,
+    hasConfigCivitaiApiKey = false,
+    hasSettingsCivitaiApiKey = null,
+    sessionActive = false,
+  } = {},
+) {
   const value = isPlainObject(effective) ? effective : {}
   const hasHfToken = hasNonEmptyString(value.hfToken)
   let hfTokenSource = 'none'
@@ -362,6 +387,13 @@ export function publicSettingsView(effective, { hasConfigHfToken = false, hasSet
     if (hasSettingsHfToken === true) hfTokenSource = 'settings'
     else if (hasConfigHfToken) hfTokenSource = 'config'
     else hfTokenSource = 'settings'
+  }
+  const hasCivitaiApiKey = hasNonEmptyString(value.civitaiApiKey)
+  let civitaiApiKeySource = 'none'
+  if (hasCivitaiApiKey) {
+    if (hasSettingsCivitaiApiKey === true) civitaiApiKeySource = 'settings'
+    else if (hasConfigCivitaiApiKey) civitaiApiKeySource = 'config'
+    else civitaiApiKeySource = 'settings'
   }
   const accelerator = SETTINGS.accelerators.includes(value.accelerator)
     ? value.accelerator
@@ -382,6 +414,8 @@ export function publicSettingsView(effective, { hasConfigHfToken = false, hasSet
     pipConstraints: cleanStrings(value.pipConstraints),
     hasHfToken,
     hfTokenSource,
+    hasCivitaiApiKey,
+    civitaiApiKeySource,
     effectiveOnNextSession: Boolean(sessionActive),
   }
 }
@@ -524,6 +558,8 @@ export function createSettingsStore({ ctx, config } = {}) {
       return publicSettingsView(store.current(), {
         hasConfigHfToken: hasNonEmptyString(staticConfig.hfToken),
         hasSettingsHfToken: hasNonEmptyString(overrides.hfToken),
+        hasConfigCivitaiApiKey: hasNonEmptyString(staticConfig.civitaiApiKey),
+        hasSettingsCivitaiApiKey: hasNonEmptyString(overrides.civitaiApiKey),
         sessionActive,
       })
     },
@@ -555,6 +591,7 @@ export function createSettingsStore({ ctx, config } = {}) {
           }
           if (normalized.value.clearWorkshopCloudProvider === true) delete next.workshopCloudProvider
           if (normalized.value.clearHfToken === true) delete next.hfToken
+          if (normalized.value.clearCivitaiApiKey === true) delete next.civitaiApiKey
           if (path) await writeSettingsFile(path, next)
           // 写盘期间工作区可能已切换（generation 递增）：只更新仍属同一路径的内存状态。
           if (token === generation && path === overridesPath) overrides = next

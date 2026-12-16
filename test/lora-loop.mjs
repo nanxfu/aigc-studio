@@ -2,8 +2,16 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { createServer } from 'node:http'
 import { JobQueue } from '../server/jobs/queue.js'
-import { createLocalLoraStore, ensureLocalLora } from '../server/local-gpu/loras.js'
+import { inspectLoraUrl } from '../server/local-gpu/lora-reader.js'
+import {
+  createLocalLoraStore,
+  ensureLocalLora,
+  loraAuthHeaderFor,
+} from '../server/local-gpu/loras.js'
+import { httpStream } from '../server/net-stream.js'
 import { buildSaladContainerSpec } from '../server/providers/salad.js'
 import { normalizeLoraSpec, styleLoraCompatibility } from '../shared/game-styles.js'
 import { PRESETS } from '../shared/models.js'
@@ -186,7 +194,7 @@ try {
       loraDir: join(root, 'hf-loras'),
       hfToken: 'hf_test_private',
       download: async (_ctx, _url, opts) => {
-        headers = opts.headers
+        headers = opts.headerResolver ? opts.headerResolver(_url) : opts.headers
         const payload = Buffer.concat([size, header, Buffer.alloc(4)])
         await writeFile(opts.destPath, payload)
         return { bytes: payload.length }
@@ -264,6 +272,168 @@ try {
       ),
     ),
   )
+
+  // Civitai / .red 双域名认证头隔离与读卡回退
+  assert.deepEqual(
+    loraAuthHeaderFor('https://civitai.com/api/download/models/99', { civitaiApiKey: 'civ_k' }),
+    { Authorization: 'Bearer civ_k' },
+  )
+  assert.deepEqual(
+    loraAuthHeaderFor('https://civitai.red/api/download/models/99', { civitaiApiKey: 'civ_k' }),
+    { Authorization: 'Bearer civ_k' },
+  )
+  assert.deepEqual(
+    loraAuthHeaderFor('https://cdn.r2.cloudflarestorage.com/bucket/a.safetensors', {
+      civitaiApiKey: 'civ_k',
+      hfToken: 'hf_k',
+    }),
+    {},
+    '重定向到 R2/S3 时绝不携带 Authorization',
+  )
+
+  const seenUrls = []
+  const seenAuth = []
+  const inspectedRed = await inspectLoraUrl('https://civitai.com/models/123?modelVersionId=456', {
+    civitaiApiKey: 'civ_test_secret',
+    allowLlm: false,
+    fetchImpl: async (url, init = {}) => {
+      seenUrls.push(url)
+      seenAuth.push(init.headers?.Authorization || '')
+      if (url.startsWith('https://civitai.com/')) {
+        return { ok: false, status: 404, headers: new Headers() }
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        async json() {
+          return {
+            id: 456,
+            modelId: 123,
+            baseModel: 'Flux.1 D',
+            trainedWords: ['neon_ink'],
+            model: { name: 'Neon Ink', type: 'LORA' },
+            files: [
+              {
+                name: 'neon_ink.safetensors',
+                sizeKB: 1024,
+                primary: true,
+                downloadUrl: 'https://civitai.red/api/download/models/456',
+                hashes: { SHA256: 'A'.repeat(64) },
+              },
+            ],
+            images: [],
+          }
+        },
+      }
+    },
+  })
+  assert.equal(inspectedRed.ok, true)
+  assert.equal(inspectedRed.sha256, 'a'.repeat(64))
+  assert.equal(inspectedRed.trigger, 'neon_ink')
+  assert.deepEqual(seenUrls, [
+    'https://civitai.com/api/v1/model-versions/456',
+    'https://civitai.red/api/v1/model-versions/456',
+  ])
+  assert.deepEqual(seenAuth, ['Bearer civ_test_secret', 'Bearer civ_test_secret'])
+
+  const rateLimited = await inspectLoraUrl('https://civitai.com/api/download/models/456', {
+    allowLlm: false,
+    fetchImpl: async () => ({
+      ok: false,
+      status: 429,
+      headers: new Headers({ 'retry-after': '15' }),
+    }),
+  })
+  assert.equal(rateLimited.ok, false)
+  assert.equal(rateLimited.reason, 'rate_limited')
+  assert.match(rateLimited.message, /15/)
+
+  const authErr = await inspectLoraUrl('https://civitai.com/api/download/models/456', {
+    allowLlm: false,
+    fetchImpl: async () => ({
+      ok: false,
+      status: 401,
+      headers: new Headers(),
+    }),
+  })
+  assert.equal(authErr.ok, false)
+  assert.equal(authErr.reason, 'auth_required')
+
+  // httpStream: redirect strips Authorization + rejectHtml aborts text/html + SHA-256 mismatch cleans .part
+  let redirectSawAuth = null
+  const mockServer = createServer((req, res) => {
+    if (req.url === '/start') {
+      res.writeHead(302, { Location: `${mockOrigin}/cdn` })
+      res.end()
+      return
+    }
+    if (req.url === '/cdn') {
+      redirectSawAuth = req.headers.authorization || null
+      const body = Buffer.from('hello-safetensors')
+      res.writeHead(200, {
+        'content-type': 'application/octet-stream',
+        'content-length': String(body.length),
+      })
+      res.end(body)
+      return
+    }
+    if (req.url === '/html') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+      res.end('<html>login</html>')
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve))
+  const mockOrigin = `http://127.0.0.1:${mockServer.address().port}`
+  try {
+    const destOk = join(root, 'stream-ok.bin')
+    const goodHash = createHash('sha256').update('hello-safetensors').digest('hex')
+    const receipt = await httpStream(
+      { log: { warn() {} } },
+      `${mockOrigin}/start`,
+      {
+        destPath: destOk,
+        resume: true,
+        headerResolver: (target) =>
+          target.includes('/start') ? { Authorization: 'Bearer civ_secret' } : {},
+      },
+    )
+    assert.equal(redirectSawAuth, null, '跨域重定向必须剥离 Authorization')
+    assert.equal(receipt.sha256, goodHash)
+    assert.equal((await readFile(destOk)).toString('utf8'), 'hello-safetensors')
+
+    await assert.rejects(
+      httpStream(
+        { log: { warn() {} } },
+        `${mockOrigin}/html`,
+        { destPath: join(root, 'stream-html.bin'), rejectHtml: true },
+      ),
+      (err) => err?.htmlPage === true,
+    )
+
+    const badSha = '0'.repeat(64)
+    const partDest = join(root, `url_${badSha.slice(0, 16)}.safetensors.part`)
+    await assert.rejects(
+      trackedStore.importFromUrl({
+        downloadUrl: 'https://civitai.com/api/download/models/456',
+        family: 'sdxl',
+        sha256: badSha,
+        download: (ctx, _url, opts) => {
+          assert.equal(opts.resume, true)
+          assert.equal(opts.rejectHtml, true)
+          return httpStream(ctx, `${mockOrigin}/cdn`, opts)
+        },
+      }),
+      /SHA-256/,
+    )
+    await assert.rejects(readFile(partDest), /ENOENT/)
+  } finally {
+    await new Promise((resolve) => mockServer.close(resolve))
+  }
+
   console.log(
     'PASS local import, moved source, validation, token, inpaint inheritance and acceleration preservation',
   )

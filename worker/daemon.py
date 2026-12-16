@@ -455,9 +455,13 @@ def apply_hf_token() -> bool:
     from hub_download import apply_model_source
 
     apply_model_source(getattr(CONFIG, "model_source", ""), log=log)
+    civitai_key = (getattr(CONFIG, "civitai_api_key", "") or "").strip()
+    if civitai_key:
+        os.environ["CIVITAI_API_KEY"] = civitai_key
+        log("[config] 已配置 CIVITAI_API_KEY（值不写入日志）")
     token = (CONFIG.hf_token or "").strip()
     if not token:
-        return False
+        return bool(civitai_key)
     os.environ["HF_TOKEN"] = token
     os.environ["HUGGING_FACE_HUB_TOKEN"] = token
     log("[config] 已配置 HF_TOKEN / HUGGING_FACE_HUB_TOKEN（值不写入日志）")

@@ -2,17 +2,45 @@ import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { renderWithQuery } from '../../test/render-with-query.tsx'
+import { LIMITS } from '../../shared/contract.js'
 import { INSPIRATION_STORAGE_KEY, inspirationCache } from '../logic/inspirationCache.js'
+import { useFormStore } from '../stores/index.ts'
+import { useStudioForm } from '../studio/hooks/useStudioForm.js'
 import { InspirationWall } from '../studio/stage/InspirationWall.jsx'
 
 const api = vi.hoisted(() => ({
   fetchInspirations: vi.fn(),
   fetchInspirationTagSuggestions: vi.fn(),
+  fetchInspirationBookmarks: vi.fn(),
+  saveInspirationBookmark: vi.fn(),
+  deleteInspirationBookmark: vi.fn(),
+}))
+
+const loraApi = vi.hoisted(() => ({
+  inspectLoraUrl: vi.fn(),
+  importLocalLoraFromUrl: vi.fn(),
 }))
 
 vi.mock('../api/core.ts', () => ({
   fetchInspirations: api.fetchInspirations,
   fetchInspirationTagSuggestions: api.fetchInspirationTagSuggestions,
+  fetchInspirationBookmarks: api.fetchInspirationBookmarks,
+  saveInspirationBookmark: api.saveInspirationBookmark,
+  deleteInspirationBookmark: api.deleteInspirationBookmark,
+  analyzeTagsRequest: vi.fn().mockResolvedValue({ ok: true, status: 200, data: {} }),
+  lintTagsRequest: vi.fn().mockResolvedValue({ ok: true, status: 200, data: {} }),
+  fetchClipBudget: vi.fn().mockResolvedValue({ ok: true, status: 200, data: {} }),
+  enhancePromptRequest: vi.fn().mockResolvedValue({ ok: true, status: 200, data: {} }),
+  searchTagsRequest: vi.fn().mockResolvedValue({ ok: true, status: 200, data: { items: [] } }),
+  fetchTagStatus: vi.fn().mockResolvedValue({ ok: true, status: 200, data: { status: { count: 0 } } }),
+  controlSemanticTags: vi.fn().mockResolvedValue({ ok: true, status: 200, data: {} }),
+  previewRuntimePlan: vi.fn().mockResolvedValue({ ok: true, status: 200, data: { plan: null } }),
+  refreshImageModels: vi.fn().mockResolvedValue({ ok: true, status: 200, data: { presets: [] } }),
+}))
+
+vi.mock('../api/localModels.ts', () => ({
+  inspectLoraUrl: loraApi.inspectLoraUrl,
+  importLocalLoraFromUrl: loraApi.importLocalLoraFromUrl,
 }))
 
 const LABELS: Record<string, string> = {
@@ -43,6 +71,19 @@ const LABELS: Record<string, string> = {
   'studio.inspire.filterSuggested': '当前高频标签',
   'studio.inspire.filterSuggestedIncludeHint': '点击仅看含此标签的作品',
   'studio.inspire.filterSuggestedExcludeHint': '点击屏蔽此标签',
+  'studio.inspire.bookmarks': '收藏',
+  'studio.inspire.bookmarksTitle': '我的灵感收藏',
+  'studio.inspire.bookmarksSubtitle': '已保存在本地的灵感快照与缩略图，离线亦可查看与一键做同款',
+  'studio.inspire.bookmarksToggleHint': '查看我收藏的灵感',
+  'studio.inspire.bookmarkAdd': '收藏灵感',
+  'studio.inspire.bookmarkRemove': '取消收藏',
+  'studio.inspire.bookmarked': '已收藏',
+  'studio.inspire.bookmarkAddedNotice': '已收藏到全局灵感库',
+  'studio.inspire.bookmarkRemovedNotice': '已从灵感收藏中移除',
+  'studio.inspire.bookmarkFailedNotice': '收藏操作失败，请稍后重试',
+  'studio.inspire.bookmarksEmptyTitle': '还没有收藏任何灵感',
+  'studio.inspire.bookmarksEmptyHint': '浏览灵感墙时点击卡片或预览窗里的书签图标，即可将好词好图永久保存到本地。',
+  'studio.inspire.bookmarksBackToFeed': '返回发现灵感',
   'studio.inspire.refresh': '刷新灵感流',
   'studio.inspire.useNow': '做同款',
   'studio.inspire.appliedShort': '已带入',
@@ -64,6 +105,15 @@ const LABELS: Record<string, string> = {
   'studio.inspire.filterTagActiveHint': '已加入包含筛选，点击移除',
   'studio.inspire.keepCurrentModel': '保留当前所选模型',
   'studio.inspire.applyAll': '带入创作（做同款）',
+  'studio.inspire.loraResourcesTitle': '同款 LoRA 风格',
+  'studio.inspire.applyLora': '应用同款 LoRA',
+  'studio.inspire.applyingLora': '读取中…',
+  'studio.inspire.loraAppliedBtn': '已应用',
+  'studio.inspire.loraApplied': '已将同款 LoRA 带入风格栏。',
+  'studio.inspire.loraInspectFailed': 'LoRA 信息读取失败，请稍后重试。',
+  'studio.inspire.loraIncompatible': '该 LoRA 适用于 {expected}，与当前模型底座（{current}）不兼容。',
+  'studio.inspire.downloadLoraLocal': '下载到本机',
+  'studio.style.openCivitaiSettings': '去设置填写 Civitai API Key',
   'studio.inspire.applyPromptOnly': '仅填入提示词',
   'studio.inspire.appliedPromptOnly': '已将提示词填入左栏',
   'studio.inspire.loadingMore': '正在加载更多灵感…',
@@ -109,7 +159,20 @@ beforeEach(() => {
   inspirationCache.setFilters({ include: [], exclude: [] })
   api.fetchInspirations.mockReset()
   api.fetchInspirationTagSuggestions.mockReset()
+  api.fetchInspirationBookmarks.mockReset()
+  api.saveInspirationBookmark.mockReset()
+  api.deleteInspirationBookmark.mockReset()
+  loraApi.inspectLoraUrl.mockReset()
+  loraApi.importLocalLoraFromUrl.mockReset()
   api.fetchInspirationTagSuggestions.mockResolvedValue({ ok: true, status: 200, data: { tags: ['portrait', 'porcelain'] } })
+  api.fetchInspirationBookmarks.mockResolvedValue({
+    ok: true,
+    status: 200,
+    data: {
+      items: [],
+      counts: { total: 0, image: { sfw: 0, nsfw: 0, total: 0 }, video: { sfw: 0, nsfw: 0, total: 0 } },
+    },
+  })
   HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
     this.setAttribute('open', '')
   })
@@ -119,6 +182,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  useFormStore.getState().reset()
   vi.restoreAllMocks()
 })
 
@@ -306,5 +370,266 @@ describe('InspirationWall interactions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'tag-15' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(screen.getByRole('button', { name: '移除 tag-15' })).toBeInTheDocument()
+  })
+
+  it('applies inspiration prompt, negativePrompt, matched model, and aspect via real useStudioForm without crashing', async () => {
+    const fluxPreset = {
+      id: 'flux2-klein-4b',
+      label: 'FLUX.2 Klein 4B',
+      family: 'FLUX',
+      tier: 'fast',
+      size: 1024,
+      sizeStep: 16,
+      sizeRange: { min: 256, max: 2048, maxPixels: 2048 * 2048, step: 16 },
+      steps: 4,
+      cfg: 1,
+      negativeHint: '',
+      supportsNegative: false,
+      providers: ['kaggle', 'colab', 'salad', 'vast'],
+    }
+    const sdxlPreset = {
+      id: 'realvisxl-lightning',
+      label: 'RealVisXL V5 Lightning',
+      family: 'SDXL',
+      tier: 'fast',
+      size: 1024,
+      sizeStep: 8,
+      sizeRange: { min: 512, max: 1536, maxPixels: 1536 * 1536, step: 8 },
+      steps: 4,
+      cfg: 1.5,
+      negativeHint: 'lowres, bad anatomy',
+      supportsNegative: true,
+      providers: ['kaggle', 'colab', 'salad', 'vast'],
+    }
+    const overlongNegative = `${'ugly, deformed, '.repeat(120)}end`
+    const item = makeItem('neg-1', {
+      baseModel: 'SDXL 1.0',
+      modelName: 'RealVisXL realistic portrait',
+      width: 768,
+      height: 1024,
+      negativePrompt: overlongNegative,
+    })
+
+    api.fetchInspirations.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [item], nextCursor: null, stale: false },
+    })
+
+    const stableAlive = <T,>(promise: Promise<T>) => promise
+    const stableUi = { fail: vi.fn(), warn: vi.fn(), toast: vi.fn(), showToast: vi.fn() }
+    const stablePreset = { presets: [fluxPreset, sdxlPreset], defaultPreset: fluxPreset.id }
+
+    let latestForm: ReturnType<typeof useStudioForm> | null = null
+    function Harness() {
+      const studioForm = useStudioForm({
+        t,
+        isEn: false,
+        alive: stableAlive,
+        ui: stableUi,
+        preset: stablePreset,
+        provider: 'kaggle',
+        initialPrompt: '',
+        initialSession: null,
+      })
+      latestForm = studioForm
+      return <InspirationWall t={t} onApplyItem={studioForm.applyInspirationItem} />
+    }
+
+    renderWithQuery(<Harness />)
+    await screen.findByText(item.prompt)
+
+    // Card quick-apply ("做同款") directly executes real applyInspirationItem.
+    fireEvent.click(screen.getByRole('button', { name: '做同款' }))
+
+    await waitFor(() => {
+      const current = useFormStore.getState().form
+      expect(current.presetId).toBe('realvisxl-lightning')
+      expect(current.prompt).toBe(item.prompt)
+      expect(current.negativeLayers.user).toBe(overlongNegative.slice(0, LIMITS.negativePrompt.maxChars))
+      expect(current.negativeLayers.user).toHaveLength(LIMITS.negativePrompt.maxChars)
+      expect(current.negative).toContain('lowres, bad anatomy')
+      expect(current.width).toBeLessThan(current.height)
+      expect(latestForm?.form.presetId).toBe('realvisxl-lightning')
+    })
+
+    // Also verify modal "带入创作（做同款）" and "仅填入提示词" paths run end-to-end without error.
+    fireEvent.click(screen.getByRole('button', { name: `灵感画面预览: ${item.prompt}` }))
+    await screen.findByRole('dialog')
+    fireEvent.click(screen.getByRole('button', { name: '仅填入提示词' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(useFormStore.getState().form.prompt).toBe(item.prompt)
+    expect(useFormStore.getState().form.negativeLayers.user).toHaveLength(LIMITS.negativePrompt.maxChars)
+
+    fireEvent.click(screen.getByRole('button', { name: `灵感画面预览: ${item.prompt}` }))
+    await screen.findByRole('dialog')
+    fireEvent.click(screen.getByRole('button', { name: '带入创作（做同款）' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(useFormStore.getState().form.prompt).toBe(item.prompt)
+    expect(useFormStore.getState().form.negativeLayers.user).toHaveLength(LIMITS.negativePrompt.maxChars)
+  })
+
+  it('supports bookmarking cards, switching to saved bookmarks view, and toggling via modal shortcut', async () => {
+    const item1 = makeItem('101')
+    const item2 = makeItem('102', { prompt: 'alpine mountain cabin in mist', tags: ['landscape', 'mist'] })
+    const savedList = [
+      { ...item2, hasLocalThumb: false, bookmarkedAt: 1700000000000 },
+    ]
+    api.fetchInspirations.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [item1, item2], nextCursor: null, stale: false },
+    })
+    api.fetchInspirationBookmarks.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      data: { items: [...savedList] },
+    }))
+    api.saveInspirationBookmark.mockImplementation(async (item) => {
+      const entry = { ...item, hasLocalThumb: false, bookmarkedAt: Date.now() }
+      savedList.unshift(entry)
+      return { ok: true, status: 200, data: { item: entry, added: true } }
+    })
+    api.deleteInspirationBookmark.mockImplementation(async (id) => {
+      const idx = savedList.findIndex((entry) => entry.id === id)
+      if (idx >= 0) savedList.splice(idx, 1)
+      return { ok: true, status: 200, data: { id, removed: true } }
+    })
+
+    const { container } = renderWithQuery(<InspirationWall t={t} onApplyItem={vi.fn()} />)
+    await waitFor(() => expect(container.querySelectorAll('.ofs-inspire-card')).toHaveLength(2))
+
+    // 1. 点击未收藏卡片的书签按钮进行收藏。
+    const addButtons = screen.getAllByRole('button', { name: '收藏灵感' })
+    fireEvent.click(addButtons[0])
+    await waitFor(() => expect(api.saveInspirationBookmark).toHaveBeenCalledTimes(1))
+    expect(screen.getByText('已收藏到全局灵感库')).toBeInTheDocument()
+
+    // 2. 切到「收藏」视图：顶栏应隐藏排序、时间、刷新按钮，仅展示已收藏的两条。
+    const bookmarksTab = screen.getByRole('button', { name: '查看我收藏的灵感' })
+    fireEvent.click(bookmarksTab)
+    expect(screen.getByRole('heading', { name: '我的灵感收藏' })).toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: '排序方式' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '刷新灵感流' })).toBeNull()
+    await waitFor(() => expect(container.querySelectorAll('.ofs-inspire-card')).toHaveLength(2))
+
+    // 3. 在预览弹窗里按 B 快捷键取消收藏。
+    fireEvent.click(screen.getByRole('button', { name: `灵感画面预览: ${item2.prompt}` }))
+    await screen.findByRole('dialog')
+    fireEvent.keyDown(window, { key: 'b' })
+    await waitFor(() => expect(api.deleteInspirationBookmark).toHaveBeenCalledWith('102'))
+  })
+
+  it('applies compatible LoRA from inspiration resources with trigger lock and handles auth shortcut', async () => {
+    const item = makeItem('201', {
+      baseModel: 'Flux.1 D',
+      resources: [{ type: 'lora', modelVersionId: '555666', name: 'Neon Ink', weight: 0.75 }],
+    })
+    api.fetchInspirations.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [item], nextCursor: null, stale: false },
+    })
+    const onApplyLora = vi.fn()
+    const onOpenSettings = vi.fn()
+    const activePreset = { id: 'flux2-klein-9b', family: 'FLUX', pipeline: { loader: 'flux2' } }
+
+    // 1. 兼容 LoRA：读取信息、锁定触发词并带入 sha256/weight
+    loraApi.inspectLoraUrl.mockResolvedValueOnce({
+      ok: true,
+      cards: [],
+      inspected: {
+        provider: 'civitai',
+        url: 'https://civitai.com/api/download/models/555666',
+        downloadUrl: 'https://civitai.com/api/download/models/555666',
+        sha256: 'b'.repeat(64),
+        bytes: 1024,
+        trigger: 'cyber_ink',
+        card: {
+          name: 'Neon Ink',
+          family: 'flux2',
+          requiredTriggers: ['cyber_ink'],
+          triggers: ['cyber_ink'],
+        },
+      },
+    })
+
+    renderWithQuery(
+      <InspirationWall
+        t={t}
+        presets={[activePreset]}
+        activePreset={activePreset}
+        provider="local-gpu"
+        onApplyItem={vi.fn()}
+        onApplyLora={onApplyLora}
+        onOpenSettings={onOpenSettings}
+      />,
+    )
+
+    await screen.findByRole('button', { name: `灵感画面预览: ${item.prompt}` })
+    fireEvent.click(screen.getByRole('button', { name: `灵感画面预览: ${item.prompt}` }))
+    await screen.findByRole('dialog')
+
+    expect(screen.getByText(/Neon Ink/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '应用同款 LoRA' }))
+
+    await waitFor(() => expect(onApplyLora).toHaveBeenCalledTimes(1))
+    expect(onApplyLora).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: 'url',
+        downloadUrl: 'https://civitai.com/api/download/models/555666',
+        sha256: 'b'.repeat(64),
+        scale: 0.75,
+        trigger: 'cyber_ink',
+      }),
+    )
+
+    // 2. 未授权（401）时展示前往设置按钮
+    loraApi.inspectLoraUrl.mockResolvedValueOnce({
+      ok: false,
+      status: 401,
+      code: 'auth_required',
+      message: '需要 Civitai API Key',
+    })
+    fireEvent.click(screen.getByRole('button', { name: '已应用' }))
+    const jumpBtn = await screen.findByRole('button', { name: '去设置填写 Civitai API Key' })
+    fireEvent.click(jumpBtn)
+    expect(onOpenSettings).toHaveBeenCalledWith(null, 'compute', { field: 'civitaiApiKey' })
+  })
+
+  it('switches time period via compact dropdown and keeps active filter chips visible when popover collapses', async () => {
+    api.fetchInspirations.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [makeItem('p1')], nextCursor: null, stale: false },
+    })
+
+    const { container } = renderWithQuery(<InspirationWall t={t} onApplyItem={vi.fn()} />)
+    await waitFor(() => expect(api.fetchInspirations).toHaveBeenCalledTimes(1))
+
+    const periodBtn = screen.getByRole('button', { name: /时间范围:/ })
+    fireEvent.click(periodBtn)
+    const listbox = screen.getByRole('listbox', { name: '时间范围' })
+    expect(listbox).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('option', { name: '本周' }))
+    expect(screen.queryByRole('listbox', { name: '时间范围' })).toBeNull()
+    await waitFor(() => expect(api.fetchInspirations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ period: 'Week' }),
+    ))
+
+    // Open filter popover, add a term, collapse with Escape -> active strip remains visible.
+    fireEvent.click(screen.getByRole('button', { name: '标签与关键词筛选' }))
+    expect(container.querySelector('.ofs-inspire-filter-popover')).not.toBeNull()
+    const includeInput = screen.getByRole('combobox', { name: '包含' })
+    fireEvent.change(includeInput, { target: { value: 'portrait' } })
+    fireEvent.keyDown(includeInput, { key: 'Enter' })
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(container.querySelector('.ofs-inspire-filter-popover')).toBeNull()
+    expect(container.querySelector('.ofs-inspire-active-strip')).not.toBeNull()
+    expect(screen.getByRole('button', { name: '移除 portrait' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '清空筛选' }))
+    expect(container.querySelector('.ofs-inspire-active-strip')).toBeNull()
   })
 })

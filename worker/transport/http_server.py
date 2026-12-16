@@ -785,6 +785,10 @@ class DaemonHandler(BaseHTTPRequestHandler):
         encrypted = self._wants_e2ee()
         try:
             spec = self._read_payload(route="/generate")
+            if isinstance(spec, dict):
+                civitai_key = spec.pop("civitai_api_key", None)
+                if isinstance(civitai_key, str) and civitai_key.strip():
+                    os.environ["CIVITAI_API_KEY"] = civitai_key.strip()
             from worker.protocol_models import validate_generate_envelope
 
             envelope_ok, envelope_err = validate_generate_envelope(spec)

@@ -98,20 +98,64 @@ export function matchesInspirationTerms(item, { includeTerms = [], excludeTerms 
 }
 
 /**
- * 将 Civitai 图片原图 URL 转为指定宽度的缩略/预览 URL。
- * 例：`.../original=true/xxx.jpeg` -> `.../width=450/xxx.jpeg`
+ * 将 Civitai 图片原图 URL 转为指定宽度的缩略/预览 URL，并开启 CDN `optimized=true`（自动输出 WebP/AVIF，体积减少约 55%~65%）。
+ * 例：`.../original=true/xxx.jpeg` -> `.../width=480,optimized=true/xxx.jpeg`
  */
 export function buildCivitaiSizedUrl(rawUrl, width) {
   const url = typeof rawUrl === 'string' ? rawUrl.trim() : ''
   if (!url) return ''
   const targetWidth = Math.max(120, Math.round(Number(width) || 450))
+  const segment = `/width=${targetWidth},optimized=true/`
   if (/\/original=true\//.test(url)) {
-    return url.replace('/original=true/', `/width=${targetWidth}/`)
+    return url.replace('/original=true/', segment)
   }
-  if (/\/width=\d+\//.test(url)) {
-    return url.replace(/\/width=\d+\//, `/width=${targetWidth}/`)
+  if (/\/width=\d+(?:,[^/]*)?\//.test(url)) {
+    return url.replace(/\/width=\d+(?:,[^/]*)?\//, segment)
   }
   return url
+}
+
+function extractCivitaiResources(raw, meta) {
+  const list = Array.isArray(meta?.civitaiResources) ? meta.civitaiResources : []
+  if (list.length === 0) return []
+  const out = []
+  const seen = new Set()
+  for (const entry of list) {
+    if (!entry || typeof entry !== 'object') continue
+    const rawType = typeof entry.type === 'string' ? entry.type.trim().toLowerCase() : ''
+    if (!rawType) continue
+    const versionId =
+      entry.modelVersionId !== undefined && entry.modelVersionId !== null
+        ? String(entry.modelVersionId).trim()
+        : ''
+    if (!/^\d+$/.test(versionId)) continue
+    const key = `${rawType}:${versionId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const weight = readFiniteNumber(entry.weight)
+    const triggers = Array.isArray(entry.trainedWords)
+      ? entry.trainedWords
+          .map((t) => (typeof t === 'string' ? t.trim() : ''))
+          .filter(Boolean)
+          .slice(0, 12)
+      : []
+    out.push({
+      type: rawType,
+      modelVersionId: versionId,
+      modelName: typeof entry.modelName === 'string' ? entry.modelName.trim().slice(0, 120) : '',
+      versionName: typeof entry.versionName === 'string' ? entry.versionName.trim().slice(0, 80) : '',
+      weight: weight !== null ? Math.round(weight * 100) / 100 : null,
+      baseModel:
+        typeof entry.baseModel === 'string'
+          ? entry.baseModel.trim().slice(0, 60)
+          : typeof raw.baseModel === 'string'
+            ? raw.baseModel.trim().slice(0, 60)
+            : '',
+      triggers,
+    })
+    if (out.length >= 16) break
+  }
+  return out
 }
 
 /**
@@ -164,6 +208,8 @@ export function normalizeCivitaiItem(raw, options = {}) {
         .filter(Boolean)
     : []
 
+  const resources = extractCivitaiResources(raw, meta)
+
   return {
     id,
     source: 'civitai',
@@ -181,6 +227,7 @@ export function normalizeCivitaiItem(raw, options = {}) {
     tags,
     baseModel: typeof raw.baseModel === 'string' ? raw.baseModel.trim() : '',
     modelName: typeof meta?.Model === 'string' ? meta.Model.trim() : '',
+    ...(resources.length > 0 ? { resources } : {}),
     steps: readPositiveNumber(meta?.steps),
     cfgScale: readFiniteNumber(meta?.cfgScale),
     sampler: typeof meta?.sampler === 'string' ? meta.sampler.trim() : '',
@@ -508,12 +555,18 @@ async function fetchUpstream(options = {}) {
     }
   }
 
+  const minFilteredReady = hasFilter ? Math.min(desired, 12) : desired
+
   if (modelState) {
     let { ids, idx, c } = modelState
     let nextModelCursor = null
     let stepped = 0
-    while (idx < ids.length && stepped < 6 && items.length < desired) {
+    while (idx < ids.length && stepped < 4 && items.length < minFilteredReady) {
       if (stepped > 0 && Date.now() - startedAt >= FILTER_BUDGET_MS) {
+        nextModelCursor = encodeModelCursor({ ids, idx, c })
+        break
+      }
+      if (stepped >= 2 && items.length > 0) {
         nextModelCursor = encodeModelCursor({ ids, idx, c })
         break
       }
@@ -522,7 +575,7 @@ async function fetchUpstream(options = {}) {
       try {
         payload = await fetchUpstreamPage({
           endpoint,
-          upstreamLimit: 40,
+          upstreamLimit: 60,
           sort,
           period: 'AllTime',
           rating,
@@ -581,9 +634,9 @@ async function fetchUpstream(options = {}) {
     cursor = ''
   }
 
-  // 视频条目带 prompt 的比例约 40%~50%（静态图约 65%~85%），启用关键词筛选时适度补页并控制单页体积与总耗时预算。
+  // 视频条目带 prompt 的比例约 40%~50%（静态图约 65%~85%），启用关键词筛选时放大单页拉取量并降低首返门槛，避免多次串行等待。
   const upstreamLimit = hasFilter
-    ? 60
+    ? (rating === 'nsfw' ? 80 : 60)
     : (mediaType === 'video'
         ? Math.min(100, Math.max(64, Math.ceil(desired * 2.5)))
         : Math.min(100, Math.max(40, Math.ceil(desired * 1.6))))
@@ -620,7 +673,7 @@ async function fetchUpstream(options = {}) {
     nextCursor = typeof payload?.metadata?.nextCursor === 'string' && payload.metadata.nextCursor
       ? payload.metadata.nextCursor
       : null
-    if (!nextCursor || items.length >= desired) break
+    if (!nextCursor || items.length >= minFilteredReady || (hasFilter && page >= 1 && items.length > 0)) break
     cursor = nextCursor
   }
 

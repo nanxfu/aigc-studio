@@ -1,11 +1,44 @@
-import { type InfiniteData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import {
+  type InfiniteData,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 import { ApiError, unwrapApi } from '../api.ts'
-import { fetchInspirations, fetchInspirationTagSuggestions } from '../api/core.ts'
+import {
+  deleteInspirationBookmark,
+  fetchInspirationBookmarks,
+  fetchInspirations,
+  fetchInspirationTagSuggestions,
+  saveInspirationBookmark,
+} from '../api/core.ts'
+import { invalidateInspirationBookmarkThumb } from '../logic/inspirationBookmarkThumb.ts'
 import { studioQueryKeys } from './keys.ts'
 
 export interface InspirationItem {
   id: string
+  mediaType?: 'image' | 'video'
+  rating?: 'sfw' | 'nsfw'
+  thumbUrl?: string
+  previewUrl?: string
+  posterUrl?: string
+  videoUrl?: string
+  originalUrl?: string
+  hasLocalThumb?: boolean
+  bookmarkedAt?: number
   [key: string]: unknown
+}
+
+export interface InspirationBookmarkCounts {
+  total: number
+  image: { sfw: number; nsfw: number; total: number }
+  video: { sfw: number; nsfw: number; total: number }
+}
+
+export interface InspirationBookmarksData {
+  items: InspirationItem[]
+  counts: InspirationBookmarkCounts
 }
 
 export interface InspirationPage {
@@ -38,6 +71,26 @@ function readPage(payload: unknown, cachedAt: number, fromCache: boolean): Inspi
     cachedAt,
     fromCache,
   }
+}
+
+function emptyCounts(): InspirationBookmarkCounts {
+  return {
+    total: 0,
+    image: { sfw: 0, nsfw: 0, total: 0 },
+    video: { sfw: 0, nsfw: 0, total: 0 },
+  }
+}
+
+function computeClientCounts(items: InspirationItem[]): InspirationBookmarkCounts {
+  const counts = emptyCounts()
+  counts.total = items.length
+  for (const item of items) {
+    const bucket = item.mediaType === 'video' ? counts.video : counts.image
+    if (item.rating === 'nsfw') bucket.nsfw += 1
+    else bucket.sfw += 1
+    bucket.total += 1
+  }
+  return counts
 }
 
 /**
@@ -165,6 +218,70 @@ export function useInspirationTagSuggestionsQuery({
       return Array.isArray(data?.tags)
         ? data.tags.filter((tag): tag is string => typeof tag === 'string' && tag.length > 0)
         : []
+    },
+  })
+}
+
+/** 全局灵感收藏列表：一次拉取全量快照，前端按媒体类型 / 分级 / 关键词即时过滤。 */
+export function useInspirationBookmarksQuery({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery<InspirationBookmarksData, ApiError>({
+    queryKey: studioQueryKeys.inspirationBookmarks(),
+    enabled,
+    staleTime: 60 * 1000,
+    queryFn: async ({ signal }) => {
+      const result = await fetchInspirationBookmarks({ signal })
+      const data = unwrapApi(result) as { items?: unknown; counts?: unknown } | null
+      const items = Array.isArray(data?.items)
+        ? (data.items.filter((item) => item && typeof item === 'object') as InspirationItem[])
+        : []
+      const counts = data?.counts && typeof data.counts === 'object'
+        ? (data.counts as InspirationBookmarkCounts)
+        : computeClientCounts(items)
+      return { items, counts }
+    },
+  })
+}
+
+export function useToggleInspirationBookmarkMutation() {
+  const queryClient = useQueryClient()
+  const key = studioQueryKeys.inspirationBookmarks()
+  return useMutation<
+    unknown,
+    ApiError,
+    { item: InspirationItem; bookmarked: boolean },
+    { previous: InspirationBookmarksData | undefined }
+  >({
+    scope: { id: 'inspiration-bookmark' },
+    mutationFn: async ({ item, bookmarked }) => {
+      if (bookmarked) {
+        const res = await deleteInspirationBookmark(item.id)
+        const data = unwrapApi(res)
+        invalidateInspirationBookmarkThumb(item.id)
+        return data
+      }
+      const res = await saveInspirationBookmark(item)
+      return unwrapApi(res)
+    },
+    onMutate: async ({ item, bookmarked }) => {
+      await queryClient.cancelQueries({ queryKey: key })
+      const previous = queryClient.getQueryData<InspirationBookmarksData>(key)
+      const currentItems = previous?.items ?? []
+      const nextItems = bookmarked
+        ? currentItems.filter((entry) => entry.id !== item.id)
+        : [{ ...item, bookmarkedAt: Date.now() }, ...currentItems.filter((entry) => entry.id !== item.id)]
+      queryClient.setQueryData<InspirationBookmarksData>(key, {
+        items: nextItems,
+        counts: computeClientCounts(nextItems),
+      })
+      return { previous }
+    },
+    onError: (_err, _vars, context) => {
+      if (context?.previous) {
+        queryClient.setQueryData(key, context.previous)
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: key })
     },
   })
 }

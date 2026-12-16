@@ -299,6 +299,12 @@ function dedupeExactTerms(lists, limit = MAX_TRIGGERS) {
  *
  * @param {string} rawUrl
  */
+export function buildCivitaiDownloadUrl(versionId, { nsfw = false } = {}) {
+  const id = encodeURIComponent(String(versionId || '').trim())
+  const host = nsfw ? 'civitai.red' : 'civitai.com'
+  return id ? `https://${host}/api/download/models/${id}` : ''
+}
+
 export function parseLoraUrl(rawUrl) {
   const input = text(rawUrl, 1024)
   if (!input) return { ok: false, reason: 'empty_url' }

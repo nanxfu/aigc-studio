@@ -1381,9 +1381,12 @@ export function Stage(props) {
               stopped={stopped}
               fallbackKeys={inspireList}
               presets={compute.presets}
+              activePreset={compute.activePreset}
               provider={compute.provider}
               onUseText={useInspiration}
               onApplyItem={applyInspirationItem}
+              onApplyLora={form?.patchForm ? (nextLora) => form.patchForm({ styleLora: nextLora }) : undefined}
+              onOpenSettings={ui?.openSettings}
               onApplyWithFirstFrame={isVideoDraft ? applyVideoInspirationCover : undefined}
               onToast={ui?.notify}
             />
@@ -1571,9 +1574,12 @@ export function Stage(props) {
               stopped={stopped}
               fallbackKeys={inspireList}
               presets={compute.presets}
+              activePreset={compute.activePreset}
               provider={compute.provider}
               onUseText={useInspiration}
               onApplyItem={applyInspirationItem}
+              onApplyLora={form?.patchForm ? (nextLora) => form.patchForm({ styleLora: nextLora }) : undefined}
+              onOpenSettings={ui?.openSettings}
               onApplyWithFirstFrame={isVideoDraft ? applyVideoInspirationCover : undefined}
               onToast={ui?.notify}
             />

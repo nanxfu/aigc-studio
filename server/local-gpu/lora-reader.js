@@ -44,11 +44,55 @@ async function fetchJson(
     signal: timeoutSignal(timeoutMs),
   })
   if (response.status === 404) return { ok: false, status: 404, reason: 'not_found' }
-  if (!response.ok) return { ok: false, status: response.status, reason: `http_${response.status}` }
+  if (!response.ok) {
+    const retryAfter = response.headers?.get?.('retry-after') || ''
+    return {
+      ok: false,
+      status: response.status,
+      reason: `http_${response.status}`,
+      ...(retryAfter ? { retryAfter } : {}),
+    }
+  }
   const data = await response.json().catch(() => null)
   if (!data || typeof data !== 'object')
     return { ok: false, status: response.status, reason: 'invalid_json' }
   return { ok: true, status: response.status, data }
+}
+
+function parseRetryAfterSeconds(raw) {
+  const n = Number(raw)
+  if (Number.isFinite(n) && n > 0) return Math.ceil(n)
+  return 30
+}
+
+function civitaiHttpFailure(res, hasKey) {
+  if (res.status === 429) {
+    const waitSec = parseRetryAfterSeconds(res.retryAfter)
+    return {
+      ok: false,
+      status: 429,
+      reason: 'rate_limited',
+      retryAfter: waitSec,
+      message: `Civitai 请求过于频繁，请等待 ${waitSec} 秒后重试`,
+    }
+  }
+  if (res.status === 401 || (res.status === 403 && !hasKey)) {
+    return {
+      ok: false,
+      status: res.status,
+      reason: 'auth_required',
+      message: '该模型需要 Civitai 登录鉴权，请在设置中填入 Civitai API Key 后重试',
+    }
+  }
+  if (res.status === 403) {
+    return {
+      ok: false,
+      status: 403,
+      reason: 'forbidden',
+      message: '该模型可能处于 Early Access（需支持者会员）或受访问限制，当前 API Key 无权下载',
+    }
+  }
+  return null
 }
 
 /**
@@ -271,23 +315,57 @@ export async function inspectLoraUrl(rawUrl, options = {}) {
   const allowLlm = options.allowLlm !== false
 
   if (parsed.provider === 'civitai') {
+    const civitaiApiKey = typeof options.civitaiApiKey === 'string' ? options.civitaiApiKey.trim() : ''
+    const hasKey = Boolean(civitaiApiKey)
+    const primaryOrigin =
+      parsed.origin === 'https://civitai.red' ? 'https://civitai.red' : 'https://civitai.com'
+    const fallbackOrigin =
+      primaryOrigin === 'https://civitai.red' ? 'https://civitai.com' : 'https://civitai.red'
+    const civitaiHeaders = hasKey ? { Authorization: `Bearer ${civitaiApiKey}` } : {}
+    const fetchCivitaiJson = async (apiPath) => {
+      const first = await fetchJson(`${primaryOrigin}/api/v1${apiPath}`, {
+        fetchImpl,
+        headers: civitaiHeaders,
+        timeoutMs,
+      })
+      if (first.ok) return first
+      if (first.status === 404 || first.status === 403) {
+        const second = await fetchJson(`${fallbackOrigin}/api/v1${apiPath}`, {
+          fetchImpl,
+          headers: civitaiHeaders,
+          timeoutMs,
+        })
+        if (second.ok) return second
+        return second.status === 401 || second.status === 403 || second.status === 429 ? second : first
+      }
+      return first
+    }
+
     let versionPayload = null
     let modelPayload = null
     if (parsed.versionId) {
-      const res = await fetchJson(`${CIVITAI_API_BASE}/model-versions/${parsed.versionId}`, {
-        fetchImpl,
-        timeoutMs,
-      })
-      if (!res.ok)
-        return { ok: false, reason: res.reason, message: '无法从 Civitai 读取该模型版本信息' }
+      const res = await fetchCivitaiJson(`/model-versions/${parsed.versionId}`)
+      if (!res.ok) {
+        return (
+          civitaiHttpFailure(res, hasKey) || {
+            ok: false,
+            reason: res.reason,
+            message: '无法从 Civitai 读取该模型版本信息',
+          }
+        )
+      }
       versionPayload = res.data
     } else if (parsed.modelId) {
-      const res = await fetchJson(`${CIVITAI_API_BASE}/models/${parsed.modelId}`, {
-        fetchImpl,
-        timeoutMs,
-      })
-      if (!res.ok)
-        return { ok: false, reason: res.reason, message: '无法从 Civitai 读取该模型信息' }
+      const res = await fetchCivitaiJson(`/models/${parsed.modelId}`)
+      if (!res.ok) {
+        return (
+          civitaiHttpFailure(res, hasKey) || {
+            ok: false,
+            reason: res.reason,
+            message: '无法从 Civitai 读取该模型信息',
+          }
+        )
+      }
       modelPayload = res.data
       const versions = Array.isArray(res.data?.modelVersions) ? res.data.modelVersions : []
       versionPayload = versions[0] || null
@@ -296,10 +374,7 @@ export async function inspectLoraUrl(rawUrl, options = {}) {
     }
     let typePayload = null
     if (!modelPayload && versionPayload && !versionPayload.model?.type && versionPayload.modelId) {
-      const modelRes = await fetchJson(`${CIVITAI_API_BASE}/models/${versionPayload.modelId}`, {
-        fetchImpl,
-        timeoutMs,
-      })
+      const modelRes = await fetchCivitaiJson(`/models/${versionPayload.modelId}`)
       if (modelRes.ok) typePayload = modelRes.data
     }
     const layer2 = civitaiVersionToCard(versionPayload, modelPayload || typePayload)
@@ -335,6 +410,7 @@ export async function inspectLoraUrl(rawUrl, options = {}) {
       weight: layer2.fileName || '',
       downloadUrl: layer2.downloadUrl || '',
       sha256: layer2.sha256 || '',
+      bytes: layer2.bytes || 0,
       card,
       trigger: card.requiredTriggers?.[0] || card.triggers?.[0] || '',
       weightRange: card.weightRange,

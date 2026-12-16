@@ -176,6 +176,8 @@ export function formFromSettings(view) {
     modelSource: normalizeModelSource(source.modelSource),
     hfToken: '',
     clearHfToken: false,
+    civitaiApiKey: '',
+    clearCivitaiApiKey: false,
     datasetSourcesText: formatLineList(source.datasetSources),
     localModelsText: formatLocalModels(source.localModels),
     pipConstraintsText: formatLineList(source.pipConstraints),
@@ -246,6 +248,10 @@ export function buildSettingsPayload(form, view) {
   if (source.clearHfToken === true) payload.clearHfToken = true
   else if (token) payload.hfToken = token
 
+  const civitaiKey = typeof source.civitaiApiKey === 'string' ? source.civitaiApiKey.trim() : ''
+  if (source.clearCivitaiApiKey === true) payload.clearCivitaiApiKey = true
+  else if (civitaiKey) payload.civitaiApiKey = civitaiKey
+
   const datasets = parseLineList(source.datasetSourcesText)
   if (!sameLineList(datasets, parseLineList(formatLineList(base.datasetSources)))) {
     payload.datasetSources = datasets
@@ -295,4 +301,10 @@ export function settingsViewOf(result) {
 export function hfTokenSourceKey(source) {
   const value = SETTINGS.hfTokenSources.includes(source) ? source : 'none'
   return `studio.settings.hfToken.sourceValue.${value}`
+}
+
+/** Civitai API Key 来源的文案键；未知来源按 none 处理。 */
+export function civitaiApiKeySourceKey(source) {
+  const value = SETTINGS.hfTokenSources.includes(source) ? source : 'none'
+  return `studio.settings.civitaiApiKey.sourceValue.${value}`
 }

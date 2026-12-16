@@ -35,9 +35,11 @@ const activePreset = {
 function CustomLoraHarness({
   initialLora,
   onPatch,
+  onOpenSettings,
 }: {
   initialLora?: Record<string, unknown> | null
   onPatch: (patch: Record<string, unknown>) => void
+  onOpenSettings?: (...args: unknown[]) => void
 }) {
   const [styleLora, setStyleLora] = useState<Record<string, unknown> | null>(
     initialLora === undefined
@@ -62,13 +64,23 @@ function CustomLoraHarness({
       provider="local-gpu"
       styleLora={styleLora as any}
       patchForm={patchForm}
+      onOpenSettings={onOpenSettings}
     />
   )
 }
 
-function renderCustomLora(initialLora?: Record<string, unknown> | null) {
+function renderCustomLora(
+  initialLora?: Record<string, unknown> | null,
+  onOpenSettings?: (...args: unknown[]) => void,
+) {
   const patchForm = vi.fn()
-  renderWithQuery(<CustomLoraHarness initialLora={initialLora} onPatch={patchForm} />)
+  renderWithQuery(
+    <CustomLoraHarness
+      initialLora={initialLora}
+      onPatch={patchForm}
+      onOpenSettings={onOpenSettings}
+    />,
+  )
   return patchForm
 }
 
@@ -237,6 +249,33 @@ describe('custom LoRA editor', () => {
     const panel = container.querySelector('.ofs-panel')
     expect(root?.contains(dialog)).toBe(true)
     expect(panel?.contains(dialog)).toBe(false)
+  })
+
+  it('shows Civitai API Key settings shortcut when URL inspection fails with auth_required', async () => {
+    const user = userEvent.setup()
+    const onOpenSettings = vi.fn()
+    renderCustomLora(undefined, onOpenSettings)
+    await openPicker(user)
+    await user.click(screen.getByRole('radio', { name: /Remote URL/i }))
+
+    const urlInput = screen.getByRole('textbox', {
+      name: 'Paste Civitai / HuggingFace / ModelScope URL',
+    })
+    await user.type(urlInput, 'https://civitai.com/models/999')
+    api.inspectLoraUrl.mockResolvedValue({
+      ok: false,
+      status: 401,
+      code: 'auth_required',
+      reason: 'auth_required',
+      message: 'Civitai API Key required',
+    })
+    await user.click(screen.getByRole('button', { name: 'Read card' }))
+
+    const jumpBtn = await screen.findByRole('button', {
+      name: 'Open settings for Civitai API Key',
+    })
+    await user.click(jumpBtn)
+    expect(onOpenSettings).toHaveBeenCalledWith(null, 'compute', { field: 'civitaiApiKey' })
   })
 })
 

@@ -155,6 +155,10 @@ export const ROUTES = {
   outputAttribution: { method: 'GET', path: '/api/outputs/attribution' },
   outputEvaluate: { method: 'POST', path: '/api/outputs/evaluate' },
   inspirations: { method: 'GET', path: '/api/inspirations' },
+  inspirationBookmarks: { method: 'GET', path: '/api/inspirations/bookmarks' },
+  inspirationBookmarkSave: { method: 'POST', path: '/api/inspirations/bookmarks' },
+  inspirationBookmarkDelete: { method: 'DELETE', path: '/api/inspirations/bookmarks' },
+  inspirationBookmarkThumb: { method: 'GET', path: '/api/inspirations/bookmarks/thumb' },
   // 姿势库代理（ai-pose-gallery-zh 按需缓存）：目录聚合（SFW 默认过滤）与缩略图/深度图读取。
   posesCatalog: { method: 'GET', path: '/api/poses/catalog' },
   posesAsset: { method: 'GET', path: '/api/poses/asset' },

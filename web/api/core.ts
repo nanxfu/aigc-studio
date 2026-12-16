@@ -3,7 +3,7 @@
  */
 
 import { LIMITS } from '../../shared/contract.js'
-import { type ApiResult, request, routePath } from '../api.ts'
+import { type ApiResult, apiUrl, request, routePath } from '../api.ts'
 
 export function optionalRoutePath(name: string): string {
   try {
@@ -421,4 +421,26 @@ export function fetchInspirationTagSuggestions({
   if (rating === 'nsfw') params.set('rating', 'nsfw')
   if (Number.isFinite(Number(limit)) && Number(limit) > 0) params.set('limit', String(Math.round(Number(limit))))
   return request(`${routePath('inspirations')}?${params.toString()}`, { method: 'GET', signal })
+}
+
+export function fetchInspirationBookmarks({ signal }: { signal?: AbortSignal } = {}) {
+  return request(routePath('inspirationBookmarks'), { method: 'GET', signal })
+}
+
+export function saveInspirationBookmark(item: Record<string, unknown>) {
+  return request(routePath('inspirationBookmarkSave'), {
+    method: 'POST',
+    body: JSON.stringify({ item }),
+  })
+}
+
+export function deleteInspirationBookmark(id: string) {
+  const params = new URLSearchParams({ id })
+  return request(`${routePath('inspirationBookmarkDelete')}?${params.toString()}`, {
+    method: 'DELETE',
+  })
+}
+
+export function inspirationBookmarkThumbUrl(id: string): string {
+  return apiUrl(`${routePath('inspirationBookmarkThumb')}?id=${encodeURIComponent(id)}`)
 }

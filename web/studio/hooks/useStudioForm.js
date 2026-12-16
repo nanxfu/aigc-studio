@@ -1400,7 +1400,7 @@ export function useStudioForm({
       const layers = resolveNegativeLayers(formRef.current, presets)
       Object.assign(patch, negativeLayersPatch({
         model: layers.model,
-        user: rawNegative.slice(0, LIMITS.negative.maxChars),
+        user: rawNegative.slice(0, LIMITS.negativePrompt.maxChars),
       }))
     }
 

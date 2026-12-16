@@ -722,6 +722,13 @@ export function taskPayload(queue, job, preset, index, reference = null, referen
   payload.probeLatents = true
   // 协议 v2：binary 时远端只回元数据，Host 用 GET /artifact 下载；旧 daemon 忽略该字段。
   if (resultMode === 'binary') payload.result_mode = 'binary'
+  if (job.provider !== 'local-gpu') {
+    const loraUrl = String(styleLora?.downloadUrl || styleLora?.url || '')
+    if (/civitai\.(?:com|red)/i.test(loraUrl)) {
+      const civitaiKey = String(queue.options?.getCivitaiApiKey?.() || '').trim()
+      if (civitaiKey) payload.civitai_api_key = civitaiKey
+    }
+  }
   return payload
 }
 
@@ -1239,6 +1246,16 @@ export async function generate(queue, job) {
       },
     }
     if (binary) payload.result_mode = 'binary'
+    if (job.provider !== 'local-gpu') {
+      const videoLoras = [
+        ...(Array.isArray(params.loras?.highNoise) ? params.loras.highNoise : []),
+        ...(Array.isArray(params.loras?.lowNoise) ? params.loras.lowNoise : []),
+      ]
+      if (videoLoras.some((entry) => /civitai\.(?:com|red)/i.test(String(entry?.downloadUrl || entry?.url || entry?.repo || '')))) {
+        const civitaiKey = String(queue.options?.getCivitaiApiKey?.() || '').trim()
+        if (civitaiKey) payload.civitai_api_key = civitaiKey
+      }
+    }
 
     const response = await queue.runRemoteImage(job, payload, { endpoint, token, total, done: 0, remainingMs })
     const prepared = binary

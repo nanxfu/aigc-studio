@@ -1,8 +1,11 @@
+import { EventEmitter } from 'node:events'
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+
+import { createInspirationBookmarks } from '../server/inspiration-bookmarks.js'
 
 import {
   buildCivitaiSizedUrl,
@@ -31,15 +34,19 @@ const upstreamResponse = (id = 42) => ({
   },
 })
 
-test('buildCivitaiSizedUrl rewrites original=true and existing width segments', () => {
+test('buildCivitaiSizedUrl rewrites original=true and existing width segments with optimized=true', () => {
   const raw = 'https://image.civitai.com/abc/def/original=true/def.jpeg'
   assert.equal(
     buildCivitaiSizedUrl(raw, 480),
-    'https://image.civitai.com/abc/def/width=480/def.jpeg',
+    'https://image.civitai.com/abc/def/width=480,optimized=true/def.jpeg',
   )
   assert.equal(
     buildCivitaiSizedUrl('https://image.civitai.com/abc/def/width=450/def.jpeg', 1280),
-    'https://image.civitai.com/abc/def/width=1280/def.jpeg',
+    'https://image.civitai.com/abc/def/width=1280,optimized=true/def.jpeg',
+  )
+  assert.equal(
+    buildCivitaiSizedUrl('https://image.civitai.com/abc/def/width=450,optimized=true/def.jpeg', 720),
+    'https://image.civitai.com/abc/def/width=720,optimized=true/def.jpeg',
   )
 })
 
@@ -71,14 +78,36 @@ test('normalizeCivitaiItem filters video, nsfw, and promptless entries', () => {
   assert.equal(normalized.prompt, 'cinematic portrait in rain')
   assert.equal(normalized.negativePrompt, 'blurry')
   assert.equal(normalized.reactions, 155)
-  assert.match(normalized.thumbUrl, /\/width=480\//)
-  assert.match(normalized.previewUrl, /\/width=1280\//)
+  assert.match(normalized.thumbUrl, /\/width=480,optimized=true\//)
+  assert.match(normalized.previewUrl, /\/width=1280,optimized=true\//)
 
   assert.equal(normalizeCivitaiItem({ ...base, type: 'video' }), null)
   assert.equal(normalizeCivitaiItem({ ...base, nsfw: true }), null)
   assert.equal(normalizeCivitaiItem({ ...base, nsfwLevel: 'Mature' }), null)
   assert.equal(normalizeCivitaiItem({ ...base, meta: null }), null)
   assert.equal(normalizeCivitaiItem({ ...base, meta: { prompt: '   ' } }), null)
+
+  const withResources = normalizeCivitaiItem({
+    ...base,
+    meta: {
+      ...base.meta,
+      civitaiResources: [
+        { type: 'lora', modelVersionId: 778899, modelName: 'Cyber Ink', weight: 0.75 },
+        { type: 'checkpoint', modelVersionId: 112233, modelName: 'BaseModel' },
+        { type: 'lora', weight: 0.5 },
+      ],
+    },
+  })
+  assert.equal(withResources.resources.length, 2)
+  assert.deepEqual(withResources.resources[0], {
+    type: 'lora',
+    modelVersionId: '778899',
+    modelName: 'Cyber Ink',
+    versionName: '',
+    baseModel: 'Krea 2',
+    weight: 0.75,
+    triggers: [],
+  })
 })
 
 test('fetchInspirationFeed queries withMeta=true & nsfw=None and caches results', async () => {
@@ -768,4 +797,169 @@ test('extractSuggestedTags ranks high-frequency tags and excludes active filter 
     { tag: 'landscape', count: 2 },
     { tag: '3d', count: 1 },
   ])
+})
+
+test('createInspirationBookmarks persists snapshots, caches thumbnails, filters, and cleans up on remove', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aigc-inspire-bm-'))
+  const file = join(dir, 'cache', 'inspiration-bookmarks.json')
+  const thumbDir = join(dir, 'cache', 'inspiration-thumbs')
+  let clock = 1_800_000_000_000
+  let thumbFetchCount = 0
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02])
+
+  const mockFetch = async (url) => {
+    thumbFetchCount += 1
+    assert.equal(url, 'https://image.civitai.com/a/b/width=480/b.webp')
+    return {
+      ok: true,
+      status: 200,
+      headers: {
+        get: (name) => {
+          if (name.toLowerCase() === 'content-type') return 'image/png'
+          if (name.toLowerCase() === 'content-length') return String(pngBytes.length)
+          return null
+        },
+      },
+      async arrayBuffer() {
+        return pngBytes.buffer.slice(pngBytes.byteOffset, pngBytes.byteOffset + pngBytes.byteLength)
+      },
+    }
+  }
+
+  const store = createInspirationBookmarks({ file, thumbDir, fetchImpl: mockFetch, now: () => clock })
+  await assert.rejects(store.add({ id: '../bad', prompt: 'x', originalUrl: 'https://a.com/x.png' }), /缺少有效/)
+  await assert.rejects(store.add({ id: '123', prompt: '   ', originalUrl: 'https://a.com/x.png' }), /缺少有效/)
+
+  const added = await store.add({
+    id: '501',
+    mediaType: 'image',
+    rating: 'sfw',
+    thumbUrl: 'https://image.civitai.com/a/b/width=480/b.webp',
+    previewUrl: 'https://image.civitai.com/a/b/width=1280/b.webp',
+    originalUrl: 'https://image.civitai.com/a/b/original=true/b.webp',
+    width: 832,
+    height: 1216,
+    prompt: 'cinematic portrait in rain, neon lights',
+    negativePrompt: 'blurry',
+    tags: ['Portrait', 'Neon'],
+    baseModel: 'Flux.1 D',
+  })
+  assert.equal(added.added, true)
+  assert.equal(added.counts.image.sfw, 1)
+
+  // 等待后台缩略图预热完成，再请求 getThumb 应该直接命中本地缓存而不再触发网络请求。
+  await new Promise((r) => setTimeout(r, 40))
+  const thumbRes = await store.getThumb({ id: '501' })
+  assert.equal(thumbRes.cached, true)
+  assert.equal(thumbRes.contentType, 'image/png')
+  assert.deepEqual(thumbRes.buffer, pngBytes)
+  assert.equal(thumbFetchCount, 1)
+
+  // 添加一条 video + nsfw 收藏，验证筛选与跨重启持久化。
+  clock += 5000
+  await store.add({
+    id: '502',
+    mediaType: 'video',
+    rating: 'nsfw',
+    posterUrl: 'https://image.civitai.com/v/502/poster.jpg',
+    videoUrl: 'https://image.civitai.com/v/502/video.mp4',
+    originalUrl: 'https://image.civitai.com/v/502/video.mp4',
+    prompt: 'cyberpunk drone flythrough',
+    tags: ['cyberpunk', 'drone'],
+  }, {
+    fetchImpl: async () => ({ ok: false, status: 503 }),
+  })
+
+  const restarted = createInspirationBookmarks({ file, thumbDir, fetchImpl: mockFetch, now: () => clock })
+  const sfwImages = await restarted.list({ mediaType: 'image', rating: 'sfw', include: 'neon' })
+  assert.equal(sfwImages.items.length, 1)
+  assert.equal(sfwImages.items[0].id, '501')
+  assert.equal(sfwImages.items[0].hasLocalThumb, true)
+  assert.equal(sfwImages.counts.total, 2)
+  assert.equal(sfwImages.counts.video.nsfw, 1)
+
+  const excluded = await restarted.list({ mediaType: 'image', rating: 'sfw', exclude: 'portrait' })
+  assert.equal(excluded.items.length, 0)
+
+  // 取消收藏应同时删除本地缩略图文件。
+  const removed = await restarted.remove('501')
+  assert.equal(removed.removed, true)
+  assert.equal(removed.counts.total, 1)
+  const remainingThumbFiles = await readdir(thumbDir)
+  assert.equal(remainingThumbFiles.some((name) => name.startsWith('501.')), false)
+})
+
+test('createInspirationRoutes serves bookmark CRUD and cached thumb endpoints', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aigc-inspire-routes-'))
+  const routes = createInspirationRoutes({
+    cacheFile: join(dir, 'inspirations.json'),
+    bookmarksFile: join(dir, 'bookmarks.json'),
+    bookmarkThumbDir: join(dir, 'thumbs'),
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: (k) => (k.toLowerCase() === 'content-type' ? 'image/jpeg' : null) },
+      async arrayBuffer() {
+        return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer
+      },
+    }),
+  })
+  const bmRoute = routes.find((r) => r.name === 'inspirationBookmarks')
+  const thumbRoute = routes.find((r) => r.name === 'inspirationBookmarkThumb')
+  assert.ok(bmRoute && thumbRoute)
+
+  function invokeRoute(route, { method = 'GET', url, body } = {}) {
+    return new Promise((resolve) => {
+      const req = new EventEmitter()
+      req.method = method
+      req.url = url
+      const res = {
+        statusCode: 200,
+        headers: {},
+        writeHead(code, hdrs = {}) {
+          this.statusCode = code
+          this.headers = hdrs
+        },
+        end(chunk) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk || '')
+          resolve({ status: this.statusCode, headers: this.headers, body: buf })
+        },
+      }
+      void route.handler(req, res)
+      if (body !== undefined) {
+        req.emit('data', Buffer.from(JSON.stringify(body), 'utf8'))
+      }
+      req.emit('end')
+    })
+  }
+
+  const saveRes = await invokeRoute(bmRoute, {
+    method: 'POST',
+    url: '/api/inspirations/bookmarks',
+    body: {
+      item: {
+        id: '901',
+        mediaType: 'image',
+        rating: 'sfw',
+        thumbUrl: 'https://image.civitai.com/901/thumb.jpg',
+        originalUrl: 'https://image.civitai.com/901/orig.jpg',
+        prompt: 'minimalist studio lighting portrait',
+      },
+    },
+  })
+  assert.equal(saveRes.status, 200)
+  assert.equal(JSON.parse(saveRes.body.toString('utf8')).item.id, '901')
+
+  const listRes = await invokeRoute(bmRoute, { method: 'GET', url: '/api/inspirations/bookmarks' })
+  assert.equal(listRes.status, 200)
+  assert.equal(JSON.parse(listRes.body.toString('utf8')).items.length, 1)
+
+  const imgRes = await invokeRoute(thumbRoute, { method: 'GET', url: '/api/inspirations/bookmarks/thumb?id=901' })
+  assert.equal(imgRes.status, 200)
+  assert.equal(imgRes.headers['content-type'], 'image/jpeg')
+  assert.deepEqual(imgRes.body, Buffer.from([0xff, 0xd8, 0xff, 0xd9]))
+
+  const delRes = await invokeRoute(bmRoute, { method: 'DELETE', url: '/api/inspirations/bookmarks?id=901' })
+  assert.equal(delRes.status, 200)
+  assert.equal(JSON.parse(delRes.body.toString('utf8')).removed, true)
 })

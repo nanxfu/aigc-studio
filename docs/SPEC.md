@@ -359,6 +359,8 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | GET | `/api/outputs/attribution` | 读取成图白盒/黑盒热力图 sidecar（`<stem>.attr.json.gz`，64×64 uint8） |
 | POST | `/api/outputs/evaluate` | 成图后提示词生效度复盘与交叉根因诊断（支持客户端断线/取消 `AbortSignal` 透传；本机 `sd-server` 默认单探针步 × 最多 4 段删词，返回漏画从句 `annotations` 回流编辑器） |
 | GET | `/api/inspirations` | 代理拉取公开生图 / 视频灵感作品流与提示词元数据（按 `type=image\|video` 隔离缓存 + SFW 过滤；上游不可达回 `502 inspirations_upstream_failed`） |
+| GET / POST / DELETE | `/api/inspirations/bookmarks` | 全局灵感收藏（书签）：按 `appConfig.root/cache/inspiration-bookmarks.json` 持久化完整作品快照并触发后台缩略图预热，支持按媒体类型/分级/关键词过滤 |
+| GET | `/api/inspirations/bookmarks/thumb` | 读取本地缓存的灵感收藏缩略图（`appConfig.root/cache/inspiration-thumbs/`）；未命中时按需回源并落盘 |
 | GET | `/api/poses/catalog` | 代理并缓存姿势库中文索引（按姿势组聚合，默认 SFW 过滤；上游不可达回 `502 poses_upstream_failed`） |
 | GET | `/api/poses/asset` | 按姿势 ID 按需拉取并缓存素体白模缩略图（`thumb`）或高清深度图（`depth`）；上游不可达回 `502 poses_upstream_failed` |
 | POST | `/api/reveal` | 在文件管理器中打开产物目录 |

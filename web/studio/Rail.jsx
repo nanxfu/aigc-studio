@@ -503,6 +503,7 @@ export function Rail(props) {
           styleLocked={fields.styleLocked === true}
           patchForm={patchForm}
           changed={styleChanged}
+          onOpenSettings={ui?.openSettings}
         />
 
         <ParamsSection

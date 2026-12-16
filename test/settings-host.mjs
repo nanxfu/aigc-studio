@@ -58,10 +58,12 @@ function postBody(origin, value) {
 function assertViewShape(view) {
   assert.deepEqual(Object.keys(view).sort(), [
     'accelerator',
+    'civitaiApiKeySource',
     'colabGpu',
     'colabHighRam',
     'datasetSources',
     'effectiveOnNextSession',
+    'hasCivitaiApiKey',
     'hasHfToken',
     'hfTokenSource',
     'idleTimeoutSec',
@@ -69,13 +71,14 @@ function assertViewShape(view) {
     'localModels',
     'modelSource',
     'pipConstraints',
-
     'provider',
     'workshopCloudProvider',
   ])
   assert.ok(SETTINGS.hfTokenSources.includes(view.hfTokenSource), `非法 hfTokenSource：${view.hfTokenSource}`)
-  // 安全红线：任何视图都不能带 Token 的任何形状。
+  assert.ok(SETTINGS.hfTokenSources.includes(view.civitaiApiKeySource), `非法 civitaiApiKeySource：${view.civitaiApiKeySource}`)
+  // 安全红线：任何视图都不能带 Token / Key 的任何形状。
   assert.equal(Object.hasOwn(view, 'hfToken'), false)
+  assert.equal(Object.hasOwn(view, 'civitaiApiKey'), false)
 }
 
 // ── 纯函数：校验 / 合并 / 脱敏 ─────────────────────────────
@@ -249,11 +252,14 @@ async function scenarioPureFunctions() {
     assert.ok(!JSON.stringify(fromConfig).includes('hf_config_secret'), '视图不得出现 Token 原文')
 
     const fromSettings = publicSettingsView(
-      { ...base, hfToken: 'hf_settings_secret' },
-      { hasConfigHfToken: true, hasSettingsHfToken: true },
+      { ...base, hfToken: 'hf_settings_secret', civitaiApiKey: 'civ_settings_secret' },
+      { hasConfigHfToken: true, hasSettingsHfToken: true, hasSettingsCivitaiApiKey: true },
     )
     assert.equal(fromSettings.hfTokenSource, 'settings')
+    assert.equal(fromSettings.hasCivitaiApiKey, true)
+    assert.equal(fromSettings.civitaiApiKeySource, 'settings')
     assert.ok(!JSON.stringify(fromSettings).includes('hf_settings_secret'))
+    assert.ok(!JSON.stringify(fromSettings).includes('civ_settings_secret'))
 
     const active = publicSettingsView({ ...base, hfToken: null }, { sessionActive: true })
     assert.equal(active.effectiveOnNextSession, true)

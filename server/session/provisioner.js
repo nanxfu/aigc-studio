@@ -44,6 +44,7 @@ export function buildKernelConfig({
   topic,
   idleTimeoutSec,
   hfToken = null,
+  civitaiApiKey = null,
   modelSource = SETTINGS.defaultModelSource,
   pipConstraints = [],
   fallbackTunnelCommand = [],
@@ -72,6 +73,9 @@ export function buildKernelConfig({
 
   // 可选注入：空值/默认值不输出，保持与旧 Host 相同的配置键集合。
   if (typeof hfToken === 'string' && hfToken.trim()) config.hf_token = hfToken.trim()
+  if (typeof civitaiApiKey === 'string' && civitaiApiKey.trim()) {
+    config.civitai_api_key = civitaiApiKey.trim()
+  }
   const source = normalizeModelSource(modelSource)
   if (source !== SETTINGS.defaultModelSource) config.model_source = source
 

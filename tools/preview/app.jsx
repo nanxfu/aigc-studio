@@ -148,21 +148,23 @@ function installApiMock(scenario, library) {
       if (mediaType === 'video') {
         return jsonResponse({ ok: true, items: [], nextCursor: null, cachedAt: Date.now(), stale: false })
       }
-      const items = scenario.history.slice(0, 12).map((item, index) => {
-        const image = item.images?.[0] || {}
-        return {
-          id: `preview-inspire-${index + 1}`,
-          prompt: item.prompt || '',
-          modelName: item.presetId || '',
-          baseModel: item.params?.family || '',
-          width: Number(image.width) || 1024,
-          height: Number(image.height) || 1024,
-          reactions: 200 - index * 7,
-          thumbUrl: image.url,
-          previewUrl: image.url,
-          originalUrl: image.url,
-        }
-      })
+      const items = Array.isArray(scenario.inspirations)
+        ? scenario.inspirations
+        : scenario.history.slice(0, 12).map((item, index) => {
+            const image = item.images?.[0] || {}
+            return {
+              id: `preview-inspire-${index + 1}`,
+              prompt: item.prompt || '',
+              modelName: item.presetId || '',
+              baseModel: item.params?.family || '',
+              width: Number(image.width) || 1024,
+              height: Number(image.height) || 1024,
+              reactions: 200 - index * 7,
+              thumbUrl: image.url,
+              previewUrl: image.url,
+              originalUrl: image.url,
+            }
+          })
       return jsonResponse({
         ok: true,
         items,

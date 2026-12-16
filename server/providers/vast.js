@@ -300,6 +300,10 @@ export function createVastProvider({
         // Worker 原生读取该环境变量作为 Bearer Token；不写进命令行、不进日志。
         AIGC_WORKER_TOKEN: token,
         AIGC_WORKER_PORT: String(VAST.workerPort),
+        ...(options.getHfToken?.() ? { HF_TOKEN: String(options.getHfToken()).trim() } : {}),
+        ...(options.getCivitaiApiKey?.()
+          ? { CIVITAI_API_KEY: String(options.getCivitaiApiKey()).trim() }
+          : {}),
         HF_HOME: '/workspace/hf',
         HF_HUB_CACHE: '/workspace/hf/hub',
         HF_XET_HIGH_PERFORMANCE: '1',

@@ -10,12 +10,33 @@ import React from 'react'
 import { createPortal } from 'react-dom'
 
 import {
+  LORA_SCALE_BOUNDS,
+  loraFamilyLabel,
+  loraFamilyOf,
+} from '../../../shared/game-styles.js'
+import { buildCivitaiDownloadUrl, familiesCompatible } from '../../../shared/lora-card.js'
+import {
   flattenInspirations,
+  useInspirationBookmarksQuery,
   useInspirationsInfiniteQuery,
   useInspirationTagSuggestionsQuery,
+  useToggleInspirationBookmarkMutation,
 } from '../../query/useInspirationQueries.ts'
+import {
+  useImportLoraFromUrlMutation,
+  useInspectLoraUrlMutation,
+} from '../../query/useLoraLibraryQueries.ts'
 import { formatText } from '../../logic/format.js'
-import { extractSuggestedTags, matchPresetForInspiration, matchRatioIdForDimensions } from '../../logic/inspiration.js'
+import {
+  extractSuggestedTags,
+  matchesInspirationFilterTerms,
+  matchPresetForInspiration,
+  matchRatioIdForDimensions,
+} from '../../logic/inspiration.js'
+import {
+  getCachedInspirationBookmarkThumbUrl,
+  loadInspirationBookmarkThumbUrl,
+} from '../../logic/inspirationBookmarkThumb.ts'
 import { inspirationCache } from '../../logic/inspirationCache.js'
 import { Icon } from '../icons.jsx'
 import { useFocusTrap } from '../hooks/useFocusTrap.js'
@@ -78,29 +99,57 @@ function InspirationCard({
   item,
   t,
   applied,
+  bookmarked = false,
+  preferLocalThumb = false,
   hoverPlaying = false,
   onHoverChange,
   onOpen,
   onQuickUse,
+  onToggleBookmark,
 }) {
   const isVideo = item.mediaType === 'video'
   const posterSrc = item.posterUrl || item.thumbUrl || item.previewUrl || item.originalUrl || ''
+  const cachedLocalSrc = bookmarked && preferLocalThumb && item.hasLocalThumb
+    ? getCachedInspirationBookmarkThumbUrl(item.id)
+    : ''
+  const initialSrc = cachedLocalSrc || posterSrc
   const [loaded, setLoaded] = React.useState(false)
-  const [failed, setFailed] = React.useState(!posterSrc)
-  const [src, setSrc] = React.useState(posterSrc)
+  const [failed, setFailed] = React.useState(!initialSrc)
+  const [src, setSrc] = React.useState(initialSrc)
+  const [localFallbackTried, setLocalFallbackTried] = React.useState(Boolean(cachedLocalSrc))
   const [videoReady, setVideoReady] = React.useState(false)
   const imageRef = React.useRef(null)
   const allowHoverVideo = isVideo && motionAllowed()
 
   React.useLayoutEffect(() => {
     void item.id
-    const nextSrc = item.posterUrl || item.thumbUrl || item.previewUrl || item.originalUrl || ''
+    const memLocal = bookmarked && preferLocalThumb && item.hasLocalThumb
+      ? getCachedInspirationBookmarkThumbUrl(item.id)
+      : ''
+    const nextSrc = memLocal || item.posterUrl || item.thumbUrl || item.previewUrl || item.originalUrl || ''
     setSrc(nextSrc)
+    setLocalFallbackTried(Boolean(memLocal))
     // 命中浏览器图片缓存时可能早于 effect 完成加载，直接读取解码状态避免重复显影。
     const image = imageRef.current
     setLoaded(Boolean(nextSrc && image?.getAttribute('src') === nextSrc && image.complete && image.naturalWidth > 0))
     setFailed(!nextSrc)
-  }, [item.id, item.posterUrl, item.thumbUrl, item.previewUrl, item.originalUrl])
+  }, [item.id, item.posterUrl, item.thumbUrl, item.previewUrl, item.originalUrl, bookmarked, preferLocalThumb, item.hasLocalThumb])
+
+  React.useEffect(() => {
+    if (!bookmarked || !preferLocalThumb || !item.hasLocalThumb) return undefined
+    let cancelled = false
+    loadInspirationBookmarkThumbUrl(item.id)
+      .then((objectUrl) => {
+        if (cancelled || !objectUrl) return
+        setSrc(objectUrl)
+        setFailed(false)
+        setLocalFallbackTried(true)
+      })
+      .catch(() => {
+        // 本地缩略图拉取失败时保留远程 URL。
+      })
+    return () => { cancelled = true }
+  }, [item.id, bookmarked, preferLocalThumb, item.hasLocalThumb])
 
   React.useEffect(() => {
     void item.id
@@ -138,8 +187,20 @@ function InspirationCard({
               referrerPolicy="no-referrer"
               onLoad={() => setLoaded(true)}
               onError={() => {
-                if (!isVideo && src !== item.originalUrl && item.originalUrl) {
+                if (!isVideo && src !== item.originalUrl && item.originalUrl && !src.startsWith('blob:')) {
                   setSrc(item.originalUrl)
+                } else if (bookmarked && !localFallbackTried) {
+                  setLocalFallbackTried(true)
+                  loadInspirationBookmarkThumbUrl(item.id)
+                    .then((objectUrl) => {
+                      if (objectUrl) {
+                        setSrc(objectUrl)
+                        setFailed(false)
+                      } else {
+                        setFailed(true)
+                      }
+                    })
+                    .catch(() => setFailed(true))
                 } else {
                   setFailed(true)
                 }
@@ -177,6 +238,10 @@ function InspirationCard({
             <Icon name="check" size={11} />
             <span>{t('studio.inspire.appliedShort')}</span>
           </span>
+        ) : bookmarked ? (
+          <span className="ofs-inspire-bookmarked-pill" aria-hidden="true">
+            <Icon name="bookmarkFilled" size={11} />
+          </span>
         ) : null}
         <div className="ofs-inspire-card-overlay">
           <div className="ofs-inspire-card-meta">
@@ -190,17 +255,34 @@ function InspirationCard({
           </div>
           <div className="ofs-inspire-card-foot">
             <p className="ofs-inspire-card-prompt">{item.prompt}</p>
-            <button
-              type="button"
-              className={`ofs-inspire-quick-btn${applied ? ' is-applied' : ''}`}
-              onClick={(event) => {
-                event.stopPropagation()
-                onQuickUse(item)
-              }}
-            >
-              <Icon name={applied ? 'check' : 'sparkles'} size={12} />
-              <span>{applied ? t('studio.inspire.appliedShort') : t('studio.inspire.useNow')}</span>
-            </button>
+            <div className="ofs-inspire-card-actions">
+              {typeof onToggleBookmark === 'function' ? (
+                <button
+                  type="button"
+                  className={`ofs-inspire-bookmark-btn${bookmarked ? ' is-bookmarked' : ''}`}
+                  aria-pressed={bookmarked}
+                  aria-label={t(bookmarked ? 'studio.inspire.bookmarkRemove' : 'studio.inspire.bookmarkAdd')}
+                  title={t(bookmarked ? 'studio.inspire.bookmarkRemove' : 'studio.inspire.bookmarkAdd')}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onToggleBookmark(item)
+                  }}
+                >
+                  <Icon name={bookmarked ? 'bookmarkFilled' : 'bookmark'} size={13} />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className={`ofs-inspire-quick-btn${applied ? ' is-applied' : ''}`}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onQuickUse(item)
+                }}
+              >
+                <Icon name={applied ? 'check' : 'sparkles'} size={12} />
+                <span>{applied ? t('studio.inspire.appliedShort') : t('studio.inspire.useNow')}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -219,17 +301,23 @@ function InspirationPreviewModal({
   index,
   total,
   presets,
+  activePreset = null,
   provider,
+  bookmarked = false,
   frameBusy = false,
   includeTerms = [],
   excludeTerms = [],
+  adjacentPreviewUrls = [],
   onClose,
   onPrev,
   onNext,
   onApply,
   onApplyWithFirstFrame,
+  onApplyLora,
+  onOpenSettings,
   onPrefetchMore,
   onToggleIncludeTag,
+  onToggleBookmark,
 }) {
   const isVideo = item.mediaType === 'video'
   const initialImgSrc = item.previewUrl || item.originalUrl || ''
@@ -237,6 +325,7 @@ function InspirationPreviewModal({
   const [imgLoaded, setImgLoaded] = React.useState(false)
   const [copyState, setCopyState] = React.useState('')
   const [imgFailed, setImgFailed] = React.useState(!isVideo && !initialImgSrc)
+  const [localFallbackTried, setLocalFallbackTried] = React.useState(false)
   const panelRef = React.useRef(null)
   const closeRef = React.useRef(null)
   const returnFocusRef = React.useRef(typeof document !== 'undefined' ? document.activeElement : null)
@@ -253,6 +342,29 @@ function InspirationPreviewModal({
   const viewRef = React.useRef(view)
   const [dragging, setDragging] = React.useState(false)
   const [tagsExpanded, setTagsExpanded] = React.useState(false)
+  const [loraState, setLoraState] = React.useState({
+    busyId: '',
+    message: '',
+    error: false,
+    authRequired: false,
+    appliedVersionId: '',
+    downloadedVersionId: '',
+    activeLora: null,
+  })
+  const inspectLoraMutation = useInspectLoraUrlMutation()
+  const importLoraMutation = useImportLoraFromUrlMutation()
+
+  React.useEffect(() => {
+    setLoraState({
+      busyId: '',
+      message: '',
+      error: false,
+      authRequired: false,
+      appliedVersionId: '',
+      downloadedVersionId: '',
+      activeLora: null,
+    })
+  }, [item.id])
 
   function constrainView(next) {
     const viewport = viewportRef.current
@@ -321,6 +433,7 @@ function InspirationPreviewModal({
     setCopyState('')
     copyRequestRef.current += 1
     setImgFailed(!isVideo && !nextImgSrc)
+    setLocalFallbackTried(false)
     clearTimeout(copyTimerRef.current)
     updateView(MODAL_FIT)
     setDragging(false)
@@ -332,6 +445,19 @@ function InspirationPreviewModal({
   React.useEffect(() => {
     if (index >= total - 3 && typeof onPrefetchMore === 'function') onPrefetchMore()
   }, [index, total, onPrefetchMore])
+
+  React.useEffect(() => {
+    if (typeof Image === 'undefined' || adjacentPreviewUrls.length === 0) return undefined
+    const loaders = adjacentPreviewUrls.map((url) => {
+      const img = new Image()
+      img.referrerPolicy = 'no-referrer'
+      img.src = url
+      return img
+    })
+    return () => {
+      for (const img of loaders) img.src = ''
+    }
+  }, [adjacentPreviewUrls])
 
   function toggleZoom(event) {
     const anchor = event?.clientX != null ? pointOf(event) : { x: 0, y: 0 }
@@ -380,11 +506,14 @@ function InspirationPreviewModal({
       } else if (event.key === 'ArrowRight' && index < total - 1) {
         event.preventDefault()
         onNext()
+      } else if ((event.key === 'b' || event.key === 'B') && !event.metaKey && !event.ctrlKey && !event.altKey && typeof onToggleBookmark === 'function') {
+        event.preventDefault()
+        onToggleBookmark(item)
       }
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [index, total, onPrev, onNext])
+  }, [index, total, onPrev, onNext, onToggleBookmark, item])
 
   const matchedPreset = React.useMemo(
     () => matchPresetForInspiration({
@@ -416,6 +545,162 @@ function InspirationPreviewModal({
     }
     clearTimeout(copyTimerRef.current)
     copyTimerRef.current = setTimeout(() => setCopyState(''), 2400)
+  }
+
+  const loraResources = React.useMemo(
+    () =>
+      Array.isArray(item.resources)
+        ? item.resources.filter(
+            (r) =>
+              r &&
+              ['lora', 'locon', 'dora'].includes(String(r.type || '').toLowerCase()) &&
+              r.modelVersionId,
+          )
+        : [],
+    [item.resources],
+  )
+
+  async function handleApplyLoraResource(res) {
+    if (!res?.modelVersionId || typeof onApplyLora !== 'function' || loraState.busyId) return
+    const versionId = String(res.modelVersionId)
+    const targetUrl = buildCivitaiDownloadUrl(versionId, { nsfw: item.rating === 'nsfw' })
+    const targetPreset = matchedPreset || activePreset
+    const targetFamily = loraFamilyOf(targetPreset)
+    setLoraState((prev) => ({
+      ...prev,
+      busyId: versionId,
+      message: '',
+      error: false,
+      authRequired: false,
+    }))
+    try {
+      const data = await inspectLoraMutation.mutateAsync({
+        url: targetUrl,
+        family: targetFamily,
+        saveCard: true,
+      })
+      const info = data?.inspected || {}
+      const inspectedFamily = info?.card?.family || info?.family || ''
+      if (inspectedFamily && targetFamily && !familiesCompatible(inspectedFamily, targetFamily)) {
+        setLoraState((prev) => ({
+          ...prev,
+          busyId: '',
+          error: true,
+          authRequired: false,
+          message: formatText(t('studio.inspire.loraIncompatible'), {
+            expected: loraFamilyLabel(inspectedFamily) || inspectedFamily,
+            current: loraFamilyLabel(targetFamily) || targetFamily,
+          }),
+        }))
+        return
+      }
+      const range =
+        info?.weightRange &&
+        Number.isFinite(info.weightRange.min) &&
+        Number.isFinite(info.weightRange.max)
+          ? info.weightRange
+          : null
+      const suggestedScale = Number.isFinite(Number(res.weight))
+        ? Number(res.weight)
+        : range
+          ? Math.round(((range.min + range.max) / 2) * 100) / 100
+          : LORA_SCALE_BOUNDS.default
+      const trigger =
+        info?.card?.requiredTriggers?.[0] ||
+        info?.card?.triggers?.[0] ||
+        info?.trigger ||
+        res?.triggers?.[0] ||
+        ''
+      const nextLora = {
+        id: 'custom',
+        source: 'url',
+        provider: info?.provider || 'civitai',
+        url: info?.url || targetUrl,
+        downloadUrl: info?.downloadUrl || targetUrl,
+        name: info?.card?.name || res.modelName || res.name || '',
+        family: inspectedFamily || targetFamily,
+        compatibleModes: ['fast', 'quality'],
+        scale: suggestedScale,
+        trigger,
+        ...(info?.bytes ? { bytes: info.bytes } : {}),
+        ...(info?.sha256 ? { sha256: info.sha256 } : {}),
+        ...(range ? { weightRange: range } : {}),
+        ...(info?.card ? { card: info.card } : {}),
+      }
+      onApplyLora(nextLora)
+      setLoraState({
+        busyId: '',
+        message: t('studio.inspire.loraApplied'),
+        error: false,
+        authRequired: false,
+        appliedVersionId: versionId,
+        downloadedVersionId: '',
+        activeLora: nextLora,
+      })
+    } catch (err) {
+      const authRequired =
+        err?.code === 'auth_required' || err?.status === 401 || err?.status === 403
+      setLoraState((prev) => ({
+        ...prev,
+        busyId: '',
+        error: true,
+        authRequired,
+        message: err?.message || t('studio.inspire.loraInspectFailed'),
+      }))
+    }
+  }
+
+  async function handleDownloadLoraResource(res) {
+    if (!res?.modelVersionId || !loraState.activeLora || loraState.busyId) return
+    const versionId = String(res.modelVersionId)
+    const lora = loraState.activeLora
+    setLoraState((prev) => ({
+      ...prev,
+      busyId: `dl:${versionId}`,
+      message: '',
+      error: false,
+      authRequired: false,
+    }))
+    try {
+      const data = await importLoraMutation.mutateAsync({
+        downloadUrl: lora.downloadUrl || lora.url,
+        url: lora.url || '',
+        family: lora.family || '',
+        name: lora.name || '',
+        card: lora.card || null,
+        trigger: lora.trigger || '',
+        weightRange: lora.weightRange || null,
+        bytes: lora.bytes || null,
+        sha256: lora.sha256 || '',
+        allowRemoteLookup: true,
+      })
+      if (data?.lora && typeof onApplyLora === 'function') {
+        onApplyLora({
+          ...data.lora,
+          compatibleModes: ['fast', 'quality'],
+          scale: lora.scale ?? LORA_SCALE_BOUNDS.default,
+          trigger: lora.trigger || data.lora.trigger || '',
+        })
+      }
+      setLoraState((prev) => ({
+        ...prev,
+        busyId: '',
+        message: t('studio.style.downloadedToLocal'),
+        error: false,
+        authRequired: false,
+        downloadedVersionId: versionId,
+      }))
+    } catch (err) {
+      const authRequired =
+        err?.code === 'auth_required' || err?.status === 401 || err?.status === 403
+      setLoraState((prev) => ({
+        ...prev,
+        busyId: '',
+        error: true,
+        authRequired,
+        message: err?.message || t('studio.style.downloadFailed'),
+      }))
+    }
   }
 
   const specParts = [
@@ -476,6 +761,15 @@ function InspirationPreviewModal({
             </>
           ) : (
             <>
+              {!imgLoaded && !imgFailed && item.thumbUrl && item.thumbUrl !== imgSrc ? (
+                <img
+                  className="ofs-inspire-modal-thumb"
+                  src={item.thumbUrl}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                />
+              ) : null}
                 <img
                 key={`${item.id}:${imgSrc}`}
                 ref={imageRef}
@@ -520,14 +814,26 @@ function InspirationPreviewModal({
                   }
                 }}
                 onError={() => {
-                  if (imgSrc !== item.originalUrl && item.originalUrl) {
+                  if (imgSrc !== item.originalUrl && item.originalUrl && !imgSrc.startsWith('blob:')) {
                     setImgSrc(item.originalUrl)
+                  } else if (bookmarked && !localFallbackTried) {
+                    setLocalFallbackTried(true)
+                    loadInspirationBookmarkThumbUrl(item.id)
+                      .then((objectUrl) => {
+                        if (objectUrl) {
+                          setImgSrc(objectUrl)
+                          setImgFailed(false)
+                        } else {
+                          setImgFailed(true)
+                        }
+                      })
+                      .catch(() => setImgFailed(true))
                   } else {
                     setImgFailed(true)
                   }
                 }}
               />
-              {!imgLoaded ? <div className="ofs-inspire-modal-image-status" role="status">
+              {!imgLoaded && (imgFailed || !item.thumbUrl) ? <div className="ofs-inspire-modal-image-status" role="status">
                 <Icon name="image" size={24} />
                 <span>{t(imgFailed ? 'studio.inspire.imageFailed' : 'studio.inspire.imageLoading')}</span>
                 {imgFailed ? <button type="button" className="ofs-inspire-image-retry" onClick={() => {
@@ -674,6 +980,85 @@ function InspirationPreviewModal({
               )
             })()}
 
+            {loraResources.length > 0 && typeof onApplyLora === 'function' ? (
+              <div className="ofs-inspire-modal-block">
+                <div className="ofs-inspire-modal-block-head">
+                  <span>{t('studio.inspire.loraResourcesTitle')}</span>
+                </div>
+                <div className="ofs-inspire-lora-list">
+                  {loraResources.map((res) => {
+                    const versionId = String(res.modelVersionId)
+                    const isBusy = loraState.busyId === versionId
+                    const isDownloading = loraState.busyId === `dl:${versionId}`
+                    const isApplied = loraState.appliedVersionId === versionId
+                    const isDownloaded = loraState.downloadedVersionId === versionId
+                    return (
+                      <div key={versionId} className="ofs-inspire-lora-row">
+                        <span className="ofs-inspire-lora-name">
+                          {res.modelName || res.name || `LoRA #${versionId}`}
+                          {Number.isFinite(Number(res.weight)) ? ` · ${Number(res.weight)}` : ''}
+                        </span>
+                        <div className="ofs-inspire-lora-actions">
+                          <button
+                            type="button"
+                            className={`ofs-chip${isApplied ? ' is-on' : ''}`}
+                            disabled={Boolean(loraState.busyId)}
+                            onClick={() => void handleApplyLoraResource(res)}
+                          >
+                            <Icon name={isApplied ? 'check' : 'sparkles'} size={12} />
+                            <span>
+                              {t(
+                                isBusy
+                                  ? 'studio.inspire.applyingLora'
+                                  : isApplied
+                                    ? 'studio.inspire.loraAppliedBtn'
+                                    : 'studio.inspire.applyLora',
+                              )}
+                            </span>
+                          </button>
+                          {provider === 'local-gpu' && isApplied && !isDownloaded ? (
+                            <button
+                              type="button"
+                              className="ofs-chip"
+                              disabled={Boolean(loraState.busyId)}
+                              onClick={() => void handleDownloadLoraResource(res)}
+                            >
+                              <Icon name="download" size={12} />
+                              <span>
+                                {t(
+                                  isDownloading
+                                    ? 'studio.style.downloadingToLocal'
+                                    : 'studio.inspire.downloadLoraLocal',
+                                )}
+                              </span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+                {loraState.message ? (
+                  <p
+                    className={`ofs-inspire-lora-status${loraState.error ? ' is-error' : ''}`}
+                    role="status"
+                  >
+                    {loraState.message}
+                  </p>
+                ) : null}
+                {loraState.authRequired && typeof onOpenSettings === 'function' ? (
+                  <button
+                    type="button"
+                    className="ofs-chip"
+                    onClick={() => onOpenSettings(null, 'compute', { field: 'civitaiApiKey' })}
+                  >
+                    <Icon name="settings" size={12} />
+                    <span>{t('studio.style.openCivitaiSettings')}</span>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+
             <div className="ofs-inspire-modal-match">
               <Icon name="sparkles" size={13} />
               <span>
@@ -707,14 +1092,27 @@ function InspirationPreviewModal({
                 <span>{t(frameBusy ? 'studio.inspire.applyingCoverFrame' : 'studio.inspire.applyWithCoverFrame')}</span>
               </button>
             ) : null}
-            <button
-              type="button"
-              className="ofs-inspire-cta-secondary"
-              disabled={frameBusy}
-              onClick={() => onApply(item, { switchModel: false, applyFrame: false })}
-            >
-              {t('studio.inspire.applyPromptOnly')}
-            </button>
+            <div className="ofs-inspire-modal-secondary-row">
+              <button
+                type="button"
+                className="ofs-inspire-cta-secondary"
+                disabled={frameBusy}
+                onClick={() => onApply(item, { switchModel: false, applyFrame: false })}
+              >
+                {t('studio.inspire.applyPromptOnly')}
+              </button>
+              {typeof onToggleBookmark === 'function' ? (
+                <button
+                  type="button"
+                  className={`ofs-inspire-cta-secondary ofs-inspire-cta-bookmark${bookmarked ? ' is-bookmarked' : ''}`}
+                  aria-pressed={bookmarked}
+                  onClick={() => onToggleBookmark(item)}
+                >
+                  <Icon name={bookmarked ? 'bookmarkFilled' : 'bookmark'} size={14} />
+                  <span>{t(bookmarked ? 'studio.inspire.bookmarked' : 'studio.inspire.bookmarkAdd')}</span>
+                </button>
+              ) : null}
+            </div>
           </div>
         </aside>
       </div>
@@ -864,6 +1262,7 @@ function FilterTermField({
               } else if (e.key === 'Escape') {
                 if (showDropdown) {
                   e.preventDefault()
+                  e.stopPropagation()
                   setDropdownDismissed(true)
                   setActiveIndex(-1)
                 }
@@ -926,10 +1325,13 @@ export function InspirationWall({
   stopped = false,
   fallbackKeys = [],
   presets = [],
+  activePreset = null,
   provider = '',
   onUseText,
   onApplyItem,
   onApplyWithFirstFrame,
+  onApplyLora,
+  onOpenSettings,
   onToast,
 }) {
   const feedType = mediaType === 'video' ? 'video' : 'image'
@@ -944,6 +1346,7 @@ export function InspirationWall({
       bucket: inspirationCache.read(selection.sort, selection.period, feedType, 'sfw', includeStr, excludeStr),
     }
   })
+  const [viewMode, setViewMode] = React.useState('feed')
   const [rating, setRating] = React.useState('sfw')
   const [sort, setSort] = React.useState(initial.sort)
   const [period, setPeriod] = React.useState(initial.period)
@@ -951,9 +1354,8 @@ export function InspirationWall({
   const [excludeTerms, setExcludeTerms] = React.useState(initial.savedFilters.exclude)
   const [includeInput, setIncludeInput] = React.useState('')
   const [excludeInput, setExcludeInput] = React.useState('')
-  const [filtersOpen, setFiltersOpen] = React.useState(
-    () => initial.savedFilters.include.length > 0 || initial.savedFilters.exclude.length > 0,
-  )
+  const [filtersOpen, setFiltersOpen] = React.useState(false)
+  const [periodOpen, setPeriodOpen] = React.useState(false)
   const [previewIndex, setPreviewIndex] = React.useState(-1)
   const [hoveredId, setHoveredId] = React.useState('')
   const [frameBusy, setFrameBusy] = React.useState(false)
@@ -966,8 +1368,9 @@ export function InspirationWall({
   const includeParam = React.useMemo(() => includeTerms.join(','), [includeTerms])
   const excludeParam = React.useMemo(() => excludeTerms.join(','), [excludeTerms])
   const activeFilterCount = includeTerms.length + excludeTerms.length
+  const isBookmarksView = viewMode === 'bookmarks'
   // 冷启动首帧：宿主还没响应时先用本地缓存填充，和迁移前的「缓存先行」一致（仅 SFW 默认流）。
-  const initialItems = rating === 'sfw' && sort === initial.sort && period === initial.period && initial.bucket
+  const initialItems = !isBookmarksView && rating === 'sfw' && sort === initial.sort && period === initial.period && initial.bucket
     ? initial.bucket.items
     : []
 
@@ -978,6 +1381,38 @@ export function InspirationWall({
   const gridRef = React.useRef(null)
   const scrollRef = React.useRef(null)
   const sentinelRef = React.useRef(null)
+  const filterTriggerRef = React.useRef(null)
+  const filterPopoverRef = React.useRef(null)
+  const periodMenuRef = React.useRef(null)
+  // 点击外部或按 Escape 时收起时间下拉与筛选浮层。
+  React.useEffect(() => {
+    if (!filtersOpen && !periodOpen) return undefined
+    const handlePointerDown = (event) => {
+      const target = event.target
+      if (periodOpen && periodMenuRef.current && !periodMenuRef.current.contains(target)) {
+        setPeriodOpen(false)
+      }
+      if (
+        filtersOpen
+        && filterPopoverRef.current
+        && !filterPopoverRef.current.contains(target)
+        && !(filterTriggerRef.current && filterTriggerRef.current.contains(target))
+      ) {
+        setFiltersOpen(false)
+      }
+    }
+    const handleKeyDown = (event) => {
+      if (event.key !== 'Escape') return
+      if (periodOpen) setPeriodOpen(false)
+      if (filtersOpen) setFiltersOpen(false)
+    }
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [filtersOpen, periodOpen])
   // 监听容器宽度动态调整瀑布流列数。
   React.useEffect(() => {
     const node = gridRef.current
@@ -989,36 +1424,66 @@ export function InspirationWall({
     return () => observer.disconnect()
   }, [])
 
+  const bookmarksQuery = useInspirationBookmarksQuery()
+  const toggleBookmarkMutation = useToggleInspirationBookmarkMutation()
+  const allBookmarks = bookmarksQuery.data?.items ?? []
+  const bookmarkMap = React.useMemo(
+    () => new Map(allBookmarks.map((b) => [b.id, b])),
+    [allBookmarks],
+  )
+  const scopedBookmarks = React.useMemo(
+    () => allBookmarks.filter((b) => (b.mediaType || 'image') === feedType && (b.rating || 'sfw') === rating),
+    [allBookmarks, feedType, rating],
+  )
+  const filteredBookmarks = React.useMemo(
+    () => (activeFilterCount > 0
+      ? scopedBookmarks.filter((b) => matchesInspirationFilterTerms(b, { include: includeTerms, exclude: excludeTerms }))
+      : scopedBookmarks),
+    [scopedBookmarks, activeFilterCount, includeTerms, excludeTerms],
+  )
+  const activeBookmarkCount = scopedBookmarks.length
+
   const feed = useInspirationsInfiniteQuery(
     { type: feedType, rating, sort, period, include: includeParam, exclude: excludeParam },
-    { forceRefreshRef },
+    { enabled: !isBookmarksView, forceRefreshRef },
   )
   const fetchedItems = React.useMemo(() => flattenInspirations(feed.data), [feed.data])
-  const items = feed.data ? fetchedItems : initialItems
-  const nextCursor = feed.hasNextPage ? (feed.data?.pages.at(-1)?.nextCursor ?? null) : null
-  const loading = feed.isPending && initialItems.length === 0
-  const refreshing = feed.isFetching && !feed.isFetchingNextPage
+  const feedItems = feed.data ? fetchedItems : initialItems
+  const items = isBookmarksView ? filteredBookmarks : feedItems
+  const nextCursor = !isBookmarksView && feed.hasNextPage ? (feed.data?.pages.at(-1)?.nextCursor ?? null) : null
+  const loading = isBookmarksView
+    ? (bookmarksQuery.isPending && allBookmarks.length === 0)
+    : (feed.isPending && initialItems.length === 0)
+  const refreshing = isBookmarksView
+    ? false
+    : (feed.isFetching && !feed.isFetchingNextPage)
   const busy = loading || refreshing
-  const loadingMore = feed.isFetchingNextPage
-  const error = feed.isError ? feed.error.message || t('studio.inspire.loadFailed') : ''
-  const nextPageError = Boolean(error && items.length > 0 && feed.isFetchNextPageError)
-  const showingCached = Boolean(feed.data?.pages[0]?.fromCache) && Boolean(error) && !nextPageError
+  const loadingMore = !isBookmarksView && feed.isFetchingNextPage
+  const error = isBookmarksView
+    ? (bookmarksQuery.isError ? bookmarksQuery.error.message || t('studio.inspire.loadFailed') : '')
+    : (feed.isError ? feed.error.message || t('studio.inspire.loadFailed') : '')
+  const nextPageError = !isBookmarksView && Boolean(error && feedItems.length > 0 && feed.isFetchNextPageError)
+  const showingCached = !isBookmarksView && Boolean(feed.data?.pages[0]?.fromCache) && Boolean(error) && !nextPageError
 
   const prefetchMore = React.useCallback(() => {
-    if (nextCursor && !feed.isFetchingNextPage && !error) void feed.fetchNextPage()
-  }, [nextCursor, feed, error])
+    if (!isBookmarksView && nextCursor && !feed.isFetchingNextPage && !error) void feed.fetchNextPage()
+  }, [isBookmarksView, nextCursor, feed, error])
 
   /** 手动刷新：翻页游标一并重置，从第一页重新取。 */
   const reload = React.useCallback(
     (options = {}) => {
+      if (isBookmarksView) {
+        void bookmarksQuery.refetch()
+        return
+      }
       if (options.reset !== false && scrollRef.current) scrollRef.current.scrollTop = 0
       if (options.force) forceRefreshRef.current = true
       void feed.refetch()
     },
-    [feed],
+    [isBookmarksView, bookmarksQuery, feed],
   )
 
-  // 媒体类型、分级或筛选变化时在绘制前切换桶，避免短暂显示上一模式/筛选的卡片。
+  // 媒体类型、视图、分级或筛选变化时在绘制前切换桶，避免短暂显示上一模式/筛选的卡片。
   React.useLayoutEffect(() => {
     if (prevFeedTypeRef.current !== feedType) {
       prevFeedTypeRef.current = feedType
@@ -1033,9 +1498,15 @@ export function InspirationWall({
     setHoveredId('')
     setPreviewIndex(-1)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
-  }, [feedType, rating, sort, period, includeParam, excludeParam])
+  }, [feedType, viewMode, rating, sort, period, includeParam, excludeParam])
 
-  // 滚到底部自动翻页。
+  React.useEffect(() => {
+    if (previewIndex >= items.length) {
+      setPreviewIndex(items.length - 1)
+    }
+  }, [previewIndex, items.length])
+
+  // 滚到底部提前翻页（放大视口缓冲以掩盖上游网络延迟）。
   React.useEffect(() => {
     const sentinel = sentinelRef.current
     if (!sentinel || !nextCursor || loading || loadingMore || error || typeof IntersectionObserver !== 'function') {
@@ -1045,17 +1516,36 @@ export function InspirationWall({
       if (!feed.isFetchingNextPage && entries.some((entry) => entry.isIntersecting)) {
         void feed.fetchNextPage()
       }
-    }, { root: scrollRef.current, rootMargin: '320px 0px' })
+    }, { root: scrollRef.current, rootMargin: '1200px 0px' })
     observer.observe(sentinel)
     return () => observer.disconnect()
   }, [nextCursor, loading, loadingMore, error, feed])
 
+  // NSFW 或带筛选条件首屏就绪后，静默预取下一页，缩短用户下划等待时间。
+  React.useEffect(() => {
+    if (rating !== 'nsfw' && activeFilterCount === 0) return
+    if (feed.data?.pages.length === 1 && nextCursor && !feed.isFetching && !error) {
+      void feed.fetchNextPage()
+    }
+  }, [rating, activeFilterCount, feed, nextCursor, error])
+
   const columns = React.useMemo(() => distributeColumns(items, columnCount), [items, columnCount])
   const suggestedTags = React.useMemo(
-    () => extractSuggestedTags(items, { include: includeTerms, exclude: excludeTerms, limit: 14 }),
+    () => extractSuggestedTags(items, { include: includeTerms, exclude: excludeTerms, limit: 10 }),
     [items, includeTerms, excludeTerms],
   )
   const activePreviewItem = previewIndex >= 0 && previewIndex < items.length ? items[previewIndex] : null
+  const adjacentPreviewUrls = React.useMemo(() => {
+    if (previewIndex < 0) return []
+    const urls = []
+    for (const offset of [1, 2, -1]) {
+      const target = items[previewIndex + offset]
+      if (!target || target.mediaType === 'video') continue
+      const u = target.previewUrl || target.originalUrl
+      if (u) urls.push(u)
+    }
+    return urls
+  }, [items, previewIndex])
 
   // 每取到新页就同步本地缓存：冷启动（宿主未起来）时用它做首帧，与迁移前一致。
   React.useEffect(() => {
@@ -1146,131 +1636,263 @@ export function InspirationWall({
     }
   }
 
+  function flashNotice(message) {
+    if (!message) return
+    setNotice(message)
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current)
+    noticeTimerRef.current = setTimeout(() => setNotice(''), 3800)
+    if (typeof onToast === 'function') onToast(message)
+  }
+
+  async function handleToggleBookmark(item) {
+    if (!item?.id) return
+    const wasBookmarked = bookmarkMap.has(item.id)
+    try {
+      await toggleBookmarkMutation.mutateAsync({
+        item: { ...item, mediaType: item.mediaType || feedType, rating: item.rating || rating },
+        bookmarked: wasBookmarked,
+      })
+      flashNotice(t(wasBookmarked ? 'studio.inspire.bookmarkRemovedNotice' : 'studio.inspire.bookmarkAddedNotice'))
+    } catch {
+      flashNotice(t('studio.inspire.bookmarkFailedNotice'))
+    }
+  }
+
+  const activePeriodOption = PERIOD_OPTIONS.find((opt) => opt.id === period) || PERIOD_OPTIONS[PERIOD_OPTIONS.length - 1]
+  const headingSubtitle = isBookmarksView
+    ? t('studio.inspire.bookmarksSubtitle')
+    : t(feedType === 'video' ? 'studio.inspire.videoWallSubtitle' : 'studio.inspire.wallSubtitle')
+
   return (
     <div className="ofs-inspire-wall" ref={gridRef}>
       <header className="ofs-inspire-bar">
-        <div className="ofs-inspire-bar-title">
-          <h2 className="ofs-inspire-heading">
-            {t(feedType === 'video' ? 'studio.inspire.videoWallTitle' : 'studio.inspire.wallTitle')}
-          </h2>
-          <p className="ofs-inspire-sub" aria-live="polite">
+        <div className="ofs-inspire-bar-row">
+          <div className="ofs-inspire-bar-lead">
+            <h2 className="ofs-inspire-heading" title={headingSubtitle}>
+              {isBookmarksView
+                ? t('studio.inspire.bookmarksTitle')
+                : t(feedType === 'video' ? 'studio.inspire.videoWallTitle' : 'studio.inspire.wallTitle')}
+            </h2>
+
+            <button
+              type="button"
+              className={`ofs-inspire-filter-btn ofs-inspire-bookmark-tab${isBookmarksView ? ' is-on' : ''}`}
+              aria-pressed={isBookmarksView}
+              aria-label={t('studio.inspire.bookmarksToggleHint')}
+              title={t('studio.inspire.bookmarksToggleHint')}
+              onClick={() => setViewMode((prev) => (prev === 'bookmarks' ? 'feed' : 'bookmarks'))}
+            >
+              <Icon name={isBookmarksView ? 'bookmarkFilled' : 'bookmark'} size={14} />
+              <span>{t('studio.inspire.bookmarks')}</span>
+              {activeBookmarkCount > 0 ? (
+                <span className="ofs-inspire-filter-badge">{activeBookmarkCount}</span>
+              ) : null}
+            </button>
+
             {notice ? (
-              <span className="ofs-inspire-notice" role="status">
+              <span className="ofs-inspire-status-pill is-notice" role="status" aria-live="polite">
                 <Icon name="check" size={12} />
-                {notice}
+                <span>{notice}</span>
               </span>
-            ) : (stopped ? t('studio.stage.stoppedHint') : t(feedType === 'video' ? 'studio.inspire.videoWallSubtitle' : 'studio.inspire.wallSubtitle'))}
-          </p>
-        </div>
-
-        <div className="ofs-inspire-controls">
-          <div className="ofs-inspire-seg is-sort" role="group" aria-label={t('studio.inspire.sortLabel')}>
-            {SORT_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={sort === opt.id}
-                className={`ofs-inspire-seg-btn${sort === opt.id ? ' is-on' : ''}`}
-                onClick={() => setSort(opt.id)}
-              >
-                {t(opt.labelKey)}
-              </button>
-            ))}
-          </div>
-
-          <div className="ofs-inspire-seg" role="group" aria-label={t('studio.inspire.periodLabel')}>
-            {PERIOD_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={period === opt.id}
-                className={`ofs-inspire-seg-btn${period === opt.id ? ' is-on' : ''}`}
-                onClick={() => setPeriod(opt.id)}
-              >
-                {t(opt.labelKey)}
-              </button>
-            ))}
-          </div>
-
-          <div className="ofs-inspire-seg is-rating" role="group" aria-label={t('studio.inspire.ratingLabel')}>
-            {RATING_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                aria-pressed={rating === opt.id}
-                className={`ofs-inspire-seg-btn${opt.id === 'nsfw' ? ' is-nsfw' : ''}${rating === opt.id ? ' is-on' : ''}`}
-                onClick={() => setRating(opt.id)}
-              >
-                {t(opt.labelKey)}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            className={`ofs-inspire-filter-btn${filtersOpen || activeFilterCount > 0 ? ' is-on' : ''}`}
-            aria-expanded={filtersOpen}
-            aria-label={t('studio.inspire.filterToggle')}
-            title={t('studio.inspire.filterToggle')}
-            onClick={() => setFiltersOpen((prev) => !prev)}
-          >
-            <Icon name="sliders" size={14} />
-            <span>{t('studio.inspire.filter')}</span>
-            {activeFilterCount > 0 ? (
-              <span className="ofs-inspire-filter-badge">{activeFilterCount}</span>
+            ) : stopped ? (
+              <span className="ofs-inspire-status-pill is-stopped" aria-live="polite">
+                {t('studio.stage.stoppedHint')}
+              </span>
             ) : null}
-          </button>
+          </div>
 
-          <button
-            type="button"
-            className={`ofs-inspire-refresh${busy ? ' is-spinning' : ''}`}
-            title={t('studio.inspire.refresh')}
-            aria-label={t('studio.inspire.refresh')}
-            disabled={busy}
-            onClick={() => reload({ force: true })}
-          >
-            <Icon name="refresh" size={14} />
-          </button>
+          <div className="ofs-inspire-controls">
+            {!isBookmarksView ? (
+              <div className="ofs-inspire-control-cluster">
+                <div className="ofs-inspire-seg is-sort" role="group" aria-label={t('studio.inspire.sortLabel')}>
+                  {SORT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={sort === opt.id}
+                      className={`ofs-inspire-seg-btn${sort === opt.id ? ' is-on' : ''}`}
+                      onClick={() => setSort(opt.id)}
+                    >
+                      {t(opt.labelKey)}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="ofs-inspire-period" ref={periodMenuRef}>
+                  <button
+                    type="button"
+                    className={`ofs-inspire-period-btn${periodOpen ? ' is-open' : ''}`}
+                    aria-haspopup="listbox"
+                    aria-expanded={periodOpen}
+                    aria-label={`${t('studio.inspire.periodLabel')}: ${t(activePeriodOption.labelKey)}`}
+                    title={t('studio.inspire.periodLabel')}
+                    onClick={() => {
+                      setFiltersOpen(false)
+                      setPeriodOpen((prev) => !prev)
+                    }}
+                  >
+                    <span>{t(activePeriodOption.labelKey)}</span>
+                    <Icon name="chevronDown" size={12} />
+                  </button>
+                  {periodOpen ? (
+                    <ul className="ofs-inspire-period-menu" role="listbox" aria-label={t('studio.inspire.periodLabel')}>
+                      {PERIOD_OPTIONS.map((opt) => (
+                        <li
+                          key={opt.id}
+                          role="option"
+                          aria-selected={period === opt.id}
+                          className={`ofs-inspire-period-option${period === opt.id ? ' is-selected' : ''}`}
+                          onClick={() => {
+                            setPeriod(opt.id)
+                            setPeriodOpen(false)
+                          }}
+                        >
+                          <span>{t(opt.labelKey)}</span>
+                          {period === opt.id ? <Icon name="check" size={12} /> : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            <div className="ofs-inspire-seg is-rating" role="group" aria-label={t('studio.inspire.ratingLabel')}>
+              {RATING_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  aria-pressed={rating === opt.id}
+                  className={`ofs-inspire-seg-btn${opt.id === 'nsfw' ? ' is-nsfw' : ''}${rating === opt.id ? ' is-on' : ''}`}
+                  onClick={() => setRating(opt.id)}
+                >
+                  {t(opt.labelKey)}
+                </button>
+              ))}
+            </div>
+
+            <button
+              ref={filterTriggerRef}
+              type="button"
+              className={`ofs-inspire-filter-btn${filtersOpen || activeFilterCount > 0 ? ' is-on' : ''}`}
+              aria-expanded={filtersOpen}
+              aria-label={t('studio.inspire.filterToggle')}
+              title={t('studio.inspire.filterToggle')}
+              onClick={() => {
+                setPeriodOpen(false)
+                setFiltersOpen((prev) => !prev)
+              }}
+            >
+              <Icon name="sliders" size={14} />
+              <span>{t('studio.inspire.filter')}</span>
+              {activeFilterCount > 0 ? (
+                <span className="ofs-inspire-filter-badge">{activeFilterCount}</span>
+              ) : null}
+            </button>
+
+            {!isBookmarksView ? (
+              <button
+                type="button"
+                className={`ofs-inspire-refresh${busy ? ' is-spinning' : ''}`}
+                title={t('studio.inspire.refresh')}
+                aria-label={t('studio.inspire.refresh')}
+                disabled={busy}
+                onClick={() => reload({ force: true })}
+              >
+                <Icon name="refresh" size={14} />
+              </button>
+            ) : null}
+          </div>
         </div>
+
+        {!filtersOpen && activeFilterCount > 0 ? (
+          <div className="ofs-inspire-active-strip" role="region" aria-label={t('studio.inspire.filterToggle')}>
+            <div className="ofs-inspire-active-chips">
+              {includeTerms.map((term) => (
+                <span key={`inc-${term}`} className="ofs-inspire-filter-chip">
+                  <span>+ {term}</span>
+                  <button
+                    type="button"
+                    className="ofs-inspire-filter-chip-x"
+                    aria-label={`${t('studio.inspire.filterRemove')} ${term}`}
+                    onClick={() => removeFilterTerm('include', term)}
+                  >
+                    <Icon name="close" size={11} />
+                  </button>
+                </span>
+              ))}
+              {excludeTerms.map((term) => (
+                <span key={`exc-${term}`} className="ofs-inspire-filter-chip is-exclude">
+                  <span>− {term}</span>
+                  <button
+                    type="button"
+                    className="ofs-inspire-filter-chip-x"
+                    aria-label={`${t('studio.inspire.filterRemove')} ${term}`}
+                    onClick={() => removeFilterTerm('exclude', term)}
+                  >
+                    <Icon name="close" size={11} />
+                  </button>
+                </span>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="ofs-inspire-filter-clear"
+              onClick={clearAllFilterTerms}
+            >
+              {t('studio.inspire.filterClear')}
+            </button>
+          </div>
+        ) : null}
 
         {filtersOpen ? (
-          <div className="ofs-inspire-filter-bar" role="region" aria-label={t('studio.inspire.filterToggle')}>
-            <FilterTermField
-              label={t('studio.inspire.filterInclude')}
-              terms={includeTerms}
-              value={includeInput}
-              onChange={setIncludeInput}
-              onAdd={(val) => addFilterTerm('include', val)}
-              onRemove={(term) => removeFilterTerm('include', term)}
-              placeholder={t('studio.inspire.filterIncludePlaceholder')}
-              rating={rating}
-              localTags={suggestedTags}
-              t={t}
-            />
+          <div
+            ref={filterPopoverRef}
+            className="ofs-inspire-filter-popover"
+            role="region"
+            aria-label={t('studio.inspire.filterToggle')}
+          >
+            <div className="ofs-inspire-filter-popover-head">
+              <span className="ofs-inspire-filter-popover-title">{t('studio.inspire.filterToggle')}</span>
+              {activeFilterCount > 0 ? (
+                <button
+                  type="button"
+                  className="ofs-inspire-filter-clear"
+                  onClick={clearAllFilterTerms}
+                >
+                  {t('studio.inspire.filterClear')}
+                </button>
+              ) : null}
+            </div>
 
-            <FilterTermField
-              label={t('studio.inspire.filterExclude')}
-              terms={excludeTerms}
-              value={excludeInput}
-              onChange={setExcludeInput}
-              onAdd={(val) => addFilterTerm('exclude', val)}
-              onRemove={(term) => removeFilterTerm('exclude', term)}
-              placeholder={t('studio.inspire.filterExcludePlaceholder')}
-              rating={rating}
-              localTags={suggestedTags}
-              isExclude
-              t={t}
-            />
+            <div className="ofs-inspire-filter-fields">
+              <FilterTermField
+                label={t('studio.inspire.filterInclude')}
+                terms={includeTerms}
+                value={includeInput}
+                onChange={setIncludeInput}
+                onAdd={(val) => addFilterTerm('include', val)}
+                onRemove={(term) => removeFilterTerm('include', term)}
+                placeholder={t('studio.inspire.filterIncludePlaceholder')}
+                rating={rating}
+                localTags={suggestedTags}
+                t={t}
+              />
 
-            {activeFilterCount > 0 ? (
-              <button
-                type="button"
-                className="ofs-inspire-filter-clear"
-                onClick={clearAllFilterTerms}
-              >
-                {t('studio.inspire.filterClear')}
-              </button>
-            ) : null}
+              <FilterTermField
+                label={t('studio.inspire.filterExclude')}
+                terms={excludeTerms}
+                value={excludeInput}
+                onChange={setExcludeInput}
+                onAdd={(val) => addFilterTerm('exclude', val)}
+                onRemove={(term) => removeFilterTerm('exclude', term)}
+                placeholder={t('studio.inspire.filterExcludePlaceholder')}
+                rating={rating}
+                localTags={suggestedTags}
+                isExclude
+                t={t}
+              />
+            </div>
 
             {suggestedTags.length > 0 ? (
               <div className="ofs-inspire-filter-suggestions">
@@ -1293,7 +1915,7 @@ export function InspirationWall({
                         title={t('studio.inspire.filterSuggestedExcludeHint')}
                         onClick={() => addFilterTerm('exclude', tag)}
                       >
-                        −
+                        <Icon name="minus" size={11} />
                       </button>
                     </span>
                   ))}
@@ -1350,10 +1972,14 @@ export function InspirationWall({
         ) : !loading && items.length === 0 ? (
           <div className="ofs-inspire-fallback" role="status">
             <div className="ofs-inspire-error-box">
-              <Icon name={feedType === 'video' ? 'film' : 'image'} size={24} />
-              <p className="ofs-inspire-error-title">{t('studio.inspire.emptyTitle')}</p>
+              <Icon name={isBookmarksView ? 'bookmark' : (feedType === 'video' ? 'film' : 'image')} size={24} />
+              <p className="ofs-inspire-error-title">
+                {t(isBookmarksView && activeFilterCount === 0 ? 'studio.inspire.bookmarksEmptyTitle' : 'studio.inspire.emptyTitle')}
+              </p>
               <p className="ofs-inspire-error-msg">
-                {t(activeFilterCount > 0 ? 'studio.inspire.emptyFilteredHint' : 'studio.inspire.emptyHint')}
+                {t(isBookmarksView
+                  ? (activeFilterCount > 0 ? 'studio.inspire.emptyFilteredHint' : 'studio.inspire.bookmarksEmptyHint')
+                  : (activeFilterCount > 0 ? 'studio.inspire.emptyFilteredHint' : 'studio.inspire.emptyHint'))}
               </p>
               <div className="ofs-inspire-empty-actions">
                 {activeFilterCount > 0 ? (
@@ -1364,6 +1990,16 @@ export function InspirationWall({
                   >
                     <Icon name="close" size={12} />
                     <span>{t('studio.inspire.filterClear')}</span>
+                  </button>
+                ) : null}
+                {isBookmarksView ? (
+                  <button
+                    type="button"
+                    className="ofs-inspire-retry-btn"
+                    onClick={() => setViewMode('feed')}
+                  >
+                    <Icon name="sparkles" size={13} />
+                    <span>{t('studio.inspire.bookmarksBackToFeed')}</span>
                   </button>
                 ) : null}
                 {nextCursor ? (
@@ -1379,7 +2015,7 @@ export function InspirationWall({
                 ) : null}
               </div>
             </div>
-            {fallbackKeys.length > 0 && typeof onUseText === 'function' ? (
+            {!isBookmarksView && fallbackKeys.length > 0 && typeof onUseText === 'function' ? (
               <div className="ofs-inspire-local-wrap"><InspirationPicker t={t} keys={fallbackKeys} onUse={onUseText} /></div>
             ) : null}
           </div>
@@ -1388,21 +2024,28 @@ export function InspirationWall({
             <div className="ofs-inspire-masonry" style={{ '--ofs-inspire-cols': String(columnCount) }}>
               {columns.map((col, colIndex) => (
                 <div key={colIndex} className="ofs-inspire-col">
-                  {col.map(({ item, index }) => (
-                    <InspirationCard
-                      key={item.id}
-                      item={item}
-                      t={t}
-                      applied={appliedId === item.id}
-                      hoverPlaying={previewIndex < 0 && hoveredId === item.id}
-                      onHoverChange={setHoveredId}
-                      onOpen={() => {
-                        setHoveredId('')
-                        setPreviewIndex(index)
-                      }}
-                      onQuickUse={(picked) => handleApply(picked, { switchModel: true, applyFrame: true })}
-                    />
-                  ))}
+                  {col.map(({ item, index }) => {
+                    const bookmarkedEntry = bookmarkMap.get(item.id)
+                    const cardItem = bookmarkedEntry && isBookmarksView ? bookmarkedEntry : item
+                    return (
+                      <InspirationCard
+                        key={cardItem.id}
+                        item={cardItem}
+                        t={t}
+                        applied={appliedId === cardItem.id}
+                        bookmarked={Boolean(bookmarkedEntry)}
+                        preferLocalThumb={isBookmarksView}
+                        hoverPlaying={previewIndex < 0 && hoveredId === cardItem.id}
+                        onHoverChange={setHoveredId}
+                        onOpen={() => {
+                          setHoveredId('')
+                          setPreviewIndex(index)
+                        }}
+                        onQuickUse={(picked) => handleApply(picked, { switchModel: true, applyFrame: true })}
+                        onToggleBookmark={handleToggleBookmark}
+                      />
+                    )
+                  })}
                 </div>
               ))}
             </div>
@@ -1431,7 +2074,7 @@ export function InspirationWall({
                 >
                   {t('studio.inspire.loadMore')}
                 </button>
-              ) : items.length > 0 ? (
+              ) : items.length > 0 && !isBookmarksView ? (
                 <span className="ofs-inspire-more-hint">{t('studio.inspire.noMore')}</span>
               ) : null}
             </div>
@@ -1446,16 +2089,22 @@ export function InspirationWall({
           index={previewIndex}
           total={items.length}
           presets={presets}
+          activePreset={activePreset}
           provider={provider}
+          bookmarked={bookmarkMap.has(activePreviewItem.id)}
           frameBusy={frameBusy}
           includeTerms={includeTerms}
           excludeTerms={excludeTerms}
+          adjacentPreviewUrls={adjacentPreviewUrls}
           onClose={() => setPreviewIndex(-1)}
           onPrev={() => setPreviewIndex((i) => Math.max(0, i - 1))}
           onNext={() => setPreviewIndex((i) => Math.min(items.length - 1, i + 1))}
           onApply={handleApply}
           onApplyWithFirstFrame={feedType === 'video' ? handleApplyWithFirstFrame : undefined}
+          onApplyLora={onApplyLora}
+          onOpenSettings={onOpenSettings}
           onPrefetchMore={prefetchMore}
+          onToggleBookmark={handleToggleBookmark}
           onToggleIncludeTag={(tag) => {
             if (includeTerms.includes(tag)) {
               removeFilterTerm('include', tag)
@@ -1463,7 +2112,6 @@ export function InspirationWall({
               const nextInclude = includeTerms.length < 20 ? [...includeTerms, tag] : includeTerms
               const nextExclude = excludeTerms.filter(tItem => tItem !== tag)
               commitFilterTerms(nextInclude, nextExclude)
-              setFiltersOpen(true)
             }
             setPreviewIndex(-1)
           }}

@@ -62,6 +62,7 @@ VIDEO_AUDIO_PRESETS = ("generic", "nsfw_mm", "custom")
 VIDEO_OFFLOAD_MODES = ("auto", "model", "group", "none", "sequential")
 VIDEO_ALLOWED_LORA_HOSTS = (
     "civitai.com",
+    "civitai.red",
     "huggingface.co",
     "hf-mirror.com",
     "modelscope.cn",

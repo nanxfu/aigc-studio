@@ -31,6 +31,7 @@ export const COMPUTE_KEYS = Object.freeze([
   'kaggleTransport',
   'modelSource',
   'hfToken',
+  'civitaiApiKey',
   'datasetSources',
   'localModels',
   'pipConstraints',

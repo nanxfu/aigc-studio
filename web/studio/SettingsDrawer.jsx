@@ -54,6 +54,7 @@ import { formatText } from '../logic/format.js'
 import { normalizeLocalGpuView } from '../logic/localGpu.js'
 import {
   buildSettingsPayload,
+  civitaiApiKeySourceKey,
   formFromSettings,
   hasSettingsChanges,
   hfTokenSourceKey,
@@ -554,6 +555,7 @@ export function SettingsDrawer(props) {
     validation.ok &&
     (!workerNeedsAppView || appStatus === 'ready')
   const tokenSource = view ? t(hfTokenSourceKey(view.hfTokenSource)) : ''
+  const civitaiKeySource = view ? t(civitaiApiKeySourceKey(view.civitaiApiKeySource)) : ''
 
   const llmPatch = llmForm && appView ? buildLlmPatch(llmForm, appView) : {}
   const assistantDirty = hasAppSettingsChanges(llmPatch)
@@ -935,8 +937,10 @@ export function SettingsDrawer(props) {
                       patchForm={patchForm}
                       validation={validation}
                       tokenSource={tokenSource}
+                      civitaiKeySource={civitaiKeySource}
                       advancedOpen={advancedOpen}
                       focusToken={ui?.settingsTarget?.field === 'hfToken'}
+                      focusCivitaiKey={ui?.settingsTarget?.field === 'civitaiApiKey'}
                       onToggleAdvanced={() => setAdvancedOpen((value) => !value)}
                       colabAuth={colabAuth}
                       colabLogin={colabLogin}

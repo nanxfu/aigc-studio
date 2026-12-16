@@ -81,6 +81,7 @@ ADAPTER_STATE_ATTR = "_imagen_adapter_state"
 _REMOTE_LORA_PREFIX = "url:"
 _ALLOWED_LORA_HOSTS = (
     "civitai.com",
+    "civitai.red",
     "huggingface.co",
     "hf-mirror.com",
     "modelscope.cn",
@@ -123,7 +124,7 @@ def _download_remote_lora_url(url: str, weight_hint: str = "lora.safetensors", *
     if hf_token and ("huggingface.co" in clean_url or "hf-mirror.com" in clean_url):
         headers["Authorization"] = f"Bearer {hf_token}"
     civitai_key = (os.environ.get("CIVITAI_API_KEY") or "").strip()
-    if civitai_key and "civitai.com" in clean_url:
+    if civitai_key and ("civitai.com" in clean_url or "civitai.red" in clean_url):
         headers["Authorization"] = f"Bearer {civitai_key}"
     log(f"[load] 下载远端 LoRA：{opaque(clean_url)} -> {opaque(dest)}")
     req = urllib.request.Request(clean_url, headers=headers)

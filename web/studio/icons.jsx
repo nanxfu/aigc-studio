@@ -85,6 +85,16 @@ const SHAPES = {
       stroke="none"
     />
   ),
+  bookmark: (
+    <path d="M6.4 4.8a1.4 1.4 0 0 1 1.4-1.4h8.4a1.4 1.4 0 0 1 1.4 1.4v15.4l-5.6-3.7-5.6 3.7z" />
+  ),
+  bookmarkFilled: (
+    <path
+      d="M6.4 4.8a1.4 1.4 0 0 1 1.4-1.4h8.4a1.4 1.4 0 0 1 1.4 1.4v15.4l-5.6-3.7-5.6 3.7z"
+      fill="currentColor"
+      stroke="none"
+    />
+  ),
   alert: (
     <>
       <path d="M12 4.6 20.2 19H3.8z" />

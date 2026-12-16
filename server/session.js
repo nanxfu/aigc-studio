@@ -319,6 +319,10 @@ export class SessionManager {
       idleTimeoutSec: fallbackIdle,
       accelerator: options.accelerator,
       hfToken: typeof options.hfToken === 'string' && options.hfToken.trim() ? options.hfToken.trim() : null,
+      civitaiApiKey:
+        typeof options.civitaiApiKey === 'string' && options.civitaiApiKey.trim()
+          ? options.civitaiApiKey.trim()
+          : null,
       modelSource: normalizeModelSource(options.modelSource),
       datasetSources: Array.isArray(options.datasetSources) ? options.datasetSources : [],
       localModels:
@@ -353,6 +357,12 @@ export class SessionManager {
           ? fallback.hfToken
           : typeof raw.hfToken === 'string' && raw.hfToken.trim()
             ? raw.hfToken.trim()
+            : null,
+      civitaiApiKey:
+        raw.civitaiApiKey === undefined
+          ? fallback.civitaiApiKey
+          : typeof raw.civitaiApiKey === 'string' && raw.civitaiApiKey.trim()
+            ? raw.civitaiApiKey.trim()
             : null,
       modelSource:
         raw.modelSource === undefined
@@ -1146,6 +1156,7 @@ export class SessionManager {
         topic,
         idleTimeoutSec: effective.idleTimeoutSec,
         hfToken: effective.hfToken,
+        civitaiApiKey: effective.civitaiApiKey,
         modelSource: effective.modelSource,
         pipConstraints: effective.pipConstraints,
         fallbackTunnelCommand: this.options.fallbackTunnelCommand,
