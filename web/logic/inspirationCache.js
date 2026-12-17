@@ -1,7 +1,9 @@
 import {
   INSPIRATION_CACHE,
+  INSPIRATION_INCLUDE_MODES,
   INSPIRATION_RATINGS,
   inspirationCacheAge,
+  normalizeInspirationIncludeMode,
   normalizeInspirationRating,
   normalizeInspirationType,
   validInspirationItems,
@@ -10,8 +12,9 @@ import {
 export const INSPIRATION_STORAGE_KEY = 'aigc-studio:inspiration-feed:v1'
 const SORTS = ['Most Reactions', 'Most Collected', 'Newest']
 const PERIODS = ['Day', 'Week', 'Month', 'AllTime']
-const keyOf = (mediaType, sort, period, rating = 'sfw', include = '', exclude = '') => (
-  `${normalizeInspirationType(mediaType)}|${normalizeInspirationRating(rating)}|${sort}|${period}|${include}|${exclude}`
+const sortTermsKey = (raw) => String(raw || '').split(/[,，\n]+/).map(s => s.trim().toLowerCase()).filter(Boolean).sort().join(',')
+const keyOf = (mediaType, sort, period, rating = 'sfw', include = '', exclude = '', includeMode = 'and') => (
+  `${normalizeInspirationType(mediaType)}|${normalizeInspirationRating(rating)}|${sort}|${period}|${normalizeInspirationIncludeMode(includeMode)}|${sortTermsKey(include)}|${sortTermsKey(exclude)}`
 )
 const validFilter = (sort, period) => SORTS.includes(sort) && PERIODS.includes(period)
 function normalizeTerms(list) {
@@ -42,8 +45,8 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
   }
   let savedRating = 'sfw'
   const termFiltersByType = {
-    image: { include: [], exclude: [] },
-    video: { include: [], exclude: [] },
+    image: { include: [], exclude: [], includeMode: 'and' },
+    video: { include: [], exclude: [], includeMode: 'and' },
   }
   try {
     const text = storage?.getItem(INSPIRATION_STORAGE_KEY)
@@ -66,6 +69,7 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
             termFiltersByType[mediaType] = {
               include: normalizeTerms(picked.include),
               exclude: normalizeTerms(picked.exclude),
+              includeMode: normalizeInspirationIncludeMode(picked.includeMode),
             }
           }
         }
@@ -73,6 +77,7 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
         termFiltersByType.image = {
           include: normalizeTerms(saved.termFilters.include),
           exclude: normalizeTerms(saved.termFilters.exclude),
+          includeMode: normalizeInspirationIncludeMode(saved.termFilters.includeMode),
         }
       }
       for (const entry of saved.buckets.slice(-INSPIRATION_CACHE.maxBuckets)) {
@@ -85,8 +90,11 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
         const rating = normalizeInspirationRating(entry.rating)
         const include = typeof entry.include === 'string' ? entry.include : ''
         const exclude = typeof entry.exclude === 'string' ? entry.exclude : ''
-        const normalized = { ...entry, mediaType, rating, include, exclude }
-        const key = keyOf(mediaType, entry.sort, entry.period, rating, include, exclude)
+        // 丢弃未记录 includeMode 的旧版筛选缓存，避免旧 OR 结果在默认 AND 下串台。
+        if ((include || exclude) && !INSPIRATION_INCLUDE_MODES.includes(entry.includeMode)) continue
+        const includeMode = normalizeInspirationIncludeMode(entry.includeMode)
+        const normalized = { ...entry, mediaType, rating, include, exclude, includeMode }
+        const key = keyOf(mediaType, entry.sort, entry.period, rating, include, exclude, includeMode)
         buckets.set(key, normalized)
         persistedBuckets.set(key, normalized)
       }
@@ -133,23 +141,30 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
       return {
         include: [...termFiltersByType[type].include],
         exclude: [...termFiltersByType[type].exclude],
+        includeMode: normalizeInspirationIncludeMode(termFiltersByType[type].includeMode),
       }
     },
     setFilters(next = {}, mediaType) {
-      const normalized = {
-        include: normalizeTerms(next.include),
-        exclude: normalizeTerms(next.exclude),
+      const applyTo = (type) => {
+        const current = termFiltersByType[type]
+        termFiltersByType[type] = {
+          include: normalizeTerms(next.include),
+          exclude: normalizeTerms(next.exclude),
+          includeMode: next.includeMode !== undefined
+            ? normalizeInspirationIncludeMode(next.includeMode)
+            : normalizeInspirationIncludeMode(current.includeMode),
+        }
       }
       if (mediaType === 'image' || mediaType === 'video') {
-        termFiltersByType[mediaType] = normalized
+        applyTo(mediaType)
       } else {
-        termFiltersByType.image = { include: [...normalized.include], exclude: [...normalized.exclude] }
-        termFiltersByType.video = { include: [...normalized.include], exclude: [...normalized.exclude] }
+        applyTo('image')
+        applyTo('video')
       }
       persist()
     },
-    read(sort, period, mediaType = 'image', rating = 'sfw', include = '', exclude = '') {
-      const key = keyOf(mediaType, sort, period, rating, include, exclude)
+    read(sort, period, mediaType = 'image', rating = 'sfw', include = '', exclude = '', includeMode = 'and') {
+      const key = keyOf(mediaType, sort, period, rating, include, exclude, includeMode)
       const entry = buckets.get(key)
       if (!entry) return null
       const age = inspirationCacheAge(entry.at, now())
@@ -168,13 +183,25 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
       }
       return { ...entry, stale: age > INSPIRATION_CACHE.freshMs }
     },
-    write(sort, period, items, nextCursor, at = now(), mediaType = 'image', rating = 'sfw', include = '', exclude = '') {
+    write(sort, period, items, nextCursor, at = now(), mediaType = 'image', rating = 'sfw', include = '', exclude = '', includeMode = 'and') {
       const type = normalizeInspirationType(mediaType)
       const normalizedRating = normalizeInspirationRating(rating)
+      const normalizedMode = normalizeInspirationIncludeMode(includeMode)
       if (!validFilter(sort, period) || !validInspirationItems(items)) return
-      const key = keyOf(type, sort, period, normalizedRating, include, exclude)
+      const key = keyOf(type, sort, period, normalizedRating, include, exclude, normalizedMode)
       buckets.delete(key)
-      const entry = { mediaType: type, rating: normalizedRating, include, exclude, sort, period, at, items, nextCursor: nextCursor || null }
+      const entry = {
+        mediaType: type,
+        rating: normalizedRating,
+        include,
+        exclude,
+        includeMode: normalizedMode,
+        sort,
+        period,
+        at,
+        items,
+        nextCursor: nextCursor || null,
+      }
       buckets.set(key, entry)
       // 深翻页仍保留内存完整列表，磁盘保留最近一次未超限的快照与对应游标。
       if (items.length <= INSPIRATION_CACHE.maxItems) persistedBuckets.set(key, entry)

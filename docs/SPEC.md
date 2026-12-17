@@ -372,8 +372,8 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | POST | `/api/tags/semantic` | L2-A 语义检索：按自然语言描述召回标签（纯本地向量，不依赖外部服务） |
 | GET | `/api/outputs/attribution` | 读取成图白盒/黑盒热力图 sidecar（`<stem>.attr.json.gz`，64×64 uint8） |
 | POST | `/api/outputs/evaluate` | 成图后提示词生效度复盘与交叉根因诊断（支持客户端断线/取消 `AbortSignal` 透传；本机 `sd-server` 默认单探针步 × 最多 4 段删词，返回漏画从句 `annotations` 回流编辑器） |
-| GET | `/api/inspirations` | 代理拉取公开生图 / 视频灵感作品流与提示词元数据（按 `type=image\|video` 隔离缓存 + SFW 过滤；上游不可达回 `502 inspirations_upstream_failed`） |
-| GET / POST / DELETE | `/api/inspirations/bookmarks` | 全局灵感收藏（书签）：按 `appConfig.root/cache/inspiration-bookmarks.json` 持久化完整作品快照并触发后台缩略图预热，支持按媒体类型/分级/关键词过滤 |
+| GET | `/api/inspirations` | 代理拉取公开生图 / 视频灵感作品流与提示词元数据（按 `type=image\|video`、`rating=sfw\|nsfw`、`includeMode=and\|or` 及排序后的词表隔离缓存；有筛选时按当前 `period` 优先、`AllTime` 去重补全；上游不可达回 `502 inspirations_upstream_failed`） |
+| GET / POST / DELETE | `/api/inspirations/bookmarks` | 全局灵感收藏（书签）：按 `appConfig.root/cache/inspiration-bookmarks.json` 持久化完整作品快照并触发后台缩略图预热，支持按媒体类型 / 分级 / 关键词（含 `includeMode=and\|or`）过滤 |
 | GET | `/api/inspirations/bookmarks/thumb` | 读取本地缓存的灵感收藏缩略图（`appConfig.root/cache/inspiration-thumbs/`）；未命中时按需回源并落盘 |
 | GET | `/api/poses/catalog` | 代理并缓存姿势库中文索引（按姿势组聚合，默认 SFW 过滤；上游不可达回 `502 poses_upstream_failed`） |
 | GET | `/api/poses/asset` | 按姿势 ID 按需拉取并缓存素体白模缩略图（`thumb`）或高清深度图（`depth`）；上游不可达回 `502 poses_upstream_failed` |
@@ -1562,14 +1562,18 @@ SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高�
 
 - **查询参数**（均可选）：
   - `type`：`image`（默认）/ `video`，按媒体类型分别拉取并在内存、磁盘与前端本地缓存中独立分桶
+  - `rating`（兼容 `nsfw`）：`sfw`（默认，`civitai.com` + `nsfw=None`）/ `nsfw`（`civitai.red` + `browsingLevel=28`）
   - `sort`：`Most Reactions`（默认）/ `Most Collected` / `Newest`
   - `period`：`Day` / `Week` / `Month`（默认）/ `AllTime`
-  - `cursor`：上游分页游标（来自上一页 `nextCursor`）
+  - `include` / `exclude`：逗号分隔的包含 / 屏蔽标签或关键词（去重小写，各最多 20 项，单条 ≤ 48 字符，英文词边界匹配；屏蔽任意命中即剔除）
+  - `includeMode`：`and`（默认，需命中全部包含词）/ `or`（命中任意一个包含词即可）；磁盘与前端缓存键均对词表排序并纳入 `includeMode`（`DISK_CACHE_VERSION = 3`）
+  - `suggest`：非空时走标签联想子模式，返回 `{ "ok": true, "tags": string[] }`
+  - `cursor`：上游分页游标或内部 `m:` 四阶段状态游标（来自上一页 `nextCursor`）
   - `limit`：期望条目数（默认 `24`，范围 `8..48`）
   - `refresh`：`1` 或 `true` 时跳过宿主 3 分钟新鲜缓存强制拉新
-- **清洗与安全策略**：固定向上游传 `withMeta=true&nsfw=None&type=<image|video>`；服务端严格过滤非 SFW、类型不符与缺少 `meta.prompt` 的条目。静态图生成轻量缩略图 URL（`width=480`）与高清预览图 URL（`width=1280`）；视频条目要求具备静态封面 `thumbnail.url`（输出为 `posterUrl` / `thumbUrl`，原视频为 `videoUrl`），并提高上游拉取倍数以保证过滤后单页饱满。
-- **响应**：`{ "ok": true, "source": "civitai", "mediaType": "image" | "video", "sort": "...", "period": "...", "items": [...], "nextCursor": string | null, "cached": boolean }`
-  每条 `item` 包含 `id / source / mediaType / thumbUrl / previewUrl / posterUrl / videoUrl / originalUrl / width / height / prompt / negativePrompt / baseModel / modelName / steps / cfgScale / sampler / seed / author / reactions / postUrl`。
+- **清洗、筛选与时间范围优先策略**：服务端严格过滤分级不符、类型不符与缺少 `meta.prompt` 的条目；静态图生成轻量缩略图 URL（`width=480`）与高清预览图 URL（`width=1280`），视频条目要求具备静态封面 `thumbnail.url`（输出为 `posterUrl` / `thumbUrl`，原视频为 `videoUrl`）。启用包含/屏蔽筛选时执行四阶段优先瀑布：`model-period → global-period → model-alltime → global-alltime`，确保先返回当前所选 `period` 的匹配作品，不足或耗尽后再平滑补全 `AllTime` 并通过 `m:` 游标中的 `seen`（base36 数字 ID / `~` 前缀非数字 ID，上限 160）跨阶段跨页去重；AND 模式下模型两步检索仅采纳多词/全词命中的模型，OR 模式下按命中数降序并按首发匹配词轮询交错；内置 `rawNextC === c` 防死循环保护。
+- **响应**：`{ "ok": true, "source": "civitai", "mediaType": "image" | "video", "rating": "sfw" | "nsfw", "sort": "...", "period": "...", "includeMode": "and" | "or", "items": [...], "nextCursor": string | null, "periodFallbackUsed": boolean, "cached": boolean }`
+  每条 `item` 包含 `id / source / mediaType / rating / thumbUrl / previewUrl / posterUrl / videoUrl / originalUrl / width / height / prompt / negativePrompt / tags / baseModel / modelName / steps / cfgScale / sampler / seed / author / reactions / postUrl`（可选 `resources` 与 `periodScope: "period" | "alltime"`，当 `period !== "AllTime"` 且启用筛选时标注条目来源阶段）。
 - **错误**：上游超时或非 2xx 时回 `502 inspirations_upstream_failed`。
 
 #### `GET /api/poses/catalog`

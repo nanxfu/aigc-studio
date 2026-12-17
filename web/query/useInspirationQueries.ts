@@ -27,6 +27,7 @@ export interface InspirationItem {
   originalUrl?: string
   hasLocalThumb?: boolean
   bookmarkedAt?: number
+  periodScope?: 'period' | 'alltime'
   [key: string]: unknown
 }
 
@@ -47,6 +48,7 @@ export interface InspirationPage {
   cachedAt: number
   /** Host 返回的是磁盘缓存快照（上游刷新未完成 / 失败时仍然可用）。 */
   fromCache: boolean
+  periodFallbackUsed?: boolean
 }
 
 export interface InspirationFeedParams {
@@ -56,6 +58,7 @@ export interface InspirationFeedParams {
   period: string
   include?: string
   exclude?: string
+  includeMode?: 'and' | 'or'
 }
 
 const PAGE_LIMIT = 24
@@ -70,6 +73,7 @@ function readPage(payload: unknown, cachedAt: number, fromCache: boolean): Inspi
     nextCursor: typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null,
     cachedAt,
     fromCache,
+    periodFallbackUsed: data.periodFallbackUsed === true,
   }
 }
 
@@ -110,13 +114,17 @@ export function useInspirationsInfiniteQuery(
   const rating = params.rating === 'nsfw' ? 'nsfw' : 'sfw'
   const include = typeof params.include === 'string' ? params.include.trim() : ''
   const exclude = typeof params.exclude === 'string' ? params.exclude.trim() : ''
+  const includeMode = params.includeMode === 'or' ? 'or' : 'and'
+  const includeKey = include ? include.split(/[,，\n]+/).map((s) => s.trim().toLowerCase()).filter(Boolean).sort().join(',') : ''
+  const excludeKey = exclude ? exclude.split(/[,，\n]+/).map((s) => s.trim().toLowerCase()).filter(Boolean).sort().join(',') : ''
   const key = studioQueryKeys.inspirations({
     type: params.type,
     rating,
     sort: params.sort,
     period: params.period,
-    include,
-    exclude,
+    include: includeKey,
+    exclude: excludeKey,
+    includeMode,
   })
   return useInfiniteQuery<
     InspirationPage,
@@ -141,6 +149,7 @@ export function useInspirationsInfiniteQuery(
         limit: PAGE_LIMIT,
         include: include || undefined,
         exclude: exclude || undefined,
+        includeMode: include ? includeMode : undefined,
         refresh: force || undefined,
         signal,
       })
@@ -161,6 +170,7 @@ export function useInspirationsInfiniteQuery(
             limit: PAGE_LIMIT,
             include: include || undefined,
             exclude: exclude || undefined,
+            includeMode: include ? includeMode : undefined,
             refresh: true,
             signal,
           })

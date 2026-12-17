@@ -12,11 +12,13 @@ import {
   clearInspirationsCache,
   createInspirationFeed,
   fetchInspirationFeed,
+  matchesInspirationTerms,
   normalizeCivitaiItem,
   suggestInspirationTags,
 } from '../server/inspirations.js'
 import {
   extractSuggestedTags,
+  matchesInspirationFilterTerms,
   matchPresetForInspiration,
   matchRatioIdForDimensions,
   resolvePresetMatchForInspiration,
@@ -692,6 +694,7 @@ test('include and exclude tag/keyword filters work across sfw and nsfw with mult
 
   const res = await feed.fetch({
     rating: 'sfw',
+    period: 'AllTime',
     include: 'landscape',
     exclude: 'anime, architecture',
     limit: 8,
@@ -701,6 +704,7 @@ test('include and exclude tag/keyword filters work across sfw and nsfw with mult
   assert.equal(res.items.length, 1)
   assert.equal(res.items[0].id, '4002')
   assert.equal(res.nextCursor, null)
+  assert.equal(res.periodFallbackUsed, false)
 
   const [route] = createInspirationRoutes({ fetchImpl })
   let status
@@ -716,6 +720,7 @@ test('include and exclude tag/keyword filters work across sfw and nsfw with mult
 
 test('two-step include search resolves word-matched models and enforces both include and exclude filters', async () => {
   const feed = createInspirationFeed()
+  const imageRequests = []
   const fetchImpl = async (url) => {
     if (url.includes('/api/v1/models')) {
       assert.match(url, /query=watercolor/)
@@ -724,11 +729,29 @@ test('two-step include search resolves word-matched models and enforces both inc
     if (url.includes('/api/v1/tags')) {
       return { ok: true, status: 200, async json() { return { items: [{ name: 'watercolor' }, { name: 'watercolor style' }, { name: 'water\\' }] } } }
     }
-    assert.match(url, /modelVersionId=999/)
+    imageRequests.push(url)
+    const cur = new URL(url).searchParams.get('cursor') || ''
     return {
       ok: true,
       status: 200,
       async json() {
+        if (cur) {
+          return {
+            items: Array.from({ length: 17 }, (_, i) => {
+              const id = 5010 + i
+              return {
+                id,
+                type: 'image',
+                nsfw: false,
+                nsfwLevel: 'None',
+                url: ['https:', '', 'image.civitai.com', 'a', id, 'original=true', `${id}.jpeg`].join('/'),
+                tags: [{ name: 'watercolor' }],
+                meta: { prompt: `watercolor study ${i}` },
+              }
+            }),
+            metadata: { nextCursor: 'next-m2' },
+          }
+        }
         return {
           items: [
             {
@@ -766,9 +789,47 @@ test('two-step include search resolves word-matched models and enforces both inc
   }
 
   const res = await feed.fetch({ include: 'watercolor', exclude: '3d', fetchImpl })
-  assert.equal(res.items.length, 1)
+  assert.equal(imageRequests.length, 2)
+  assert.ok(imageRequests.every(u => u.includes('modelVersionId=999')))
+  assert.equal(res.items.length, 18)
   assert.equal(res.items[0].id, '5001')
+  assert.ok(!res.items.some(i => i.id === '5002' || i.id === '5003'))
   assert.ok(res.nextCursor?.startsWith('m:'))
+  const decodedCursor = JSON.parse(decodeURIComponent(res.nextCursor.slice(2)))
+  assert.equal(decodedCursor.s, 'model-period')
+  assert.equal(decodedCursor.c, 'next-m2')
+
+  // Guard against stuck upstream pagination returning the same cursor forever.
+  const loopFeed = createInspirationFeed()
+  let loopCalls = 0
+  const loopRes = await loopFeed.fetch({
+    include: 'watercolor',
+    period: 'AllTime',
+    fetchImpl: async (url) => {
+      if (url.includes('/api/v1/models')) return { ok: true, status: 200, async json() { return { items: [] } } }
+      loopCalls += 1
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            items: [{
+              id: 6100,
+              type: 'image',
+              nsfw: false,
+              nsfwLevel: 'None',
+              url: ['https:', '', 'image.civitai.com', 'a', '6100', 'a.jpeg'].join('/'),
+              tags: [{ name: 'watercolor' }],
+              meta: { prompt: 'watercolor loop check' },
+            }],
+            metadata: { nextCursor: 'stuck-cursor' },
+          }
+        },
+      }
+    },
+  })
+  assert.equal(loopCalls, 2)
+  assert.equal(loopRes.nextCursor, null)
 
   const tags = await suggestInspirationTags({ query: 'water', fetchImpl })
   assert.deepEqual(tags, ['watercolor', 'watercolor style'])
@@ -830,7 +891,7 @@ test('include=male rejects female substring models, filters non-male model image
     return { ok: true, status: 200, async json() { return { items: [], metadata: { nextCursor: null } } } }
   }
 
-  const res = await feed.fetch({ include: 'male', fetchImpl })
+  const res = await feed.fetch({ include: 'male', period: 'AllTime', fetchImpl })
   assert.deepEqual(queriedVersions, ['103'])
   assert.deepEqual(res.items.map(i => i.id), ['6002'])
 
@@ -954,8 +1015,18 @@ test('createInspirationBookmarks persists snapshots, caches thumbnails, filters,
   assert.equal(added.added, true)
   assert.equal(added.counts.image.sfw, 1)
 
-  // 等待后台缩略图预热完成，再请求 getThumb 应该直接命中本地缓存而不再触发网络请求。
-  await new Promise((r) => setTimeout(r, 40))
+  // 等待后台缩略图预热完成（轮询有界上限，避免高并发 I/O 下固定延时抖动），再请求 getThumb 确认直接命中本地缓存。
+  let thumbReady = false
+  const waitDeadline = Date.now() + 3000
+  while (Date.now() < waitDeadline) {
+    const check = await store.list({ mediaType: 'image', rating: 'sfw' })
+    if (check.items[0]?.hasLocalThumb) {
+      thumbReady = true
+      break
+    }
+    await new Promise((r) => setTimeout(r, 20))
+  }
+  assert.equal(thumbReady, true, 'background thumbnail warmup should finish within 3s')
   const thumbRes = await store.getThumb({ id: '501' })
   assert.equal(thumbRes.cached, true)
   assert.equal(thumbRes.contentType, 'image/png')
@@ -1092,6 +1163,7 @@ test('video nsfw include filter ignores image-only models and backfills from glo
     }
     const parsed = new URL(url)
     const ver = parsed.searchParams.get('modelVersionId')
+    const cur = parsed.searchParams.get('cursor')
     if (ver === '2540892') {
       return {
         ok: true,
@@ -1120,28 +1192,30 @@ test('video nsfw include filter ignores image-only models and backfills from glo
       status: 200,
       async json() {
         return {
-          items: [
-            {
-              id: 8002,
-              type: 'video',
-              nsfw: true,
-              nsfwLevel: 'Mature',
-              url: 'https://image.civitai.com/v/8002/orig.mp4',
-              thumbnail: { url: 'https://image.civitai.com/v/8002/poster.jpg' },
-              tags: [{ name: 'girl' }],
-              meta: { prompt: '1girl neon dance loop' },
-            },
-            {
-              id: 8003,
-              type: 'video',
-              nsfwLevel: 'None',
-              url: 'https://image.civitai.com/v/8003/orig.mp4',
-              thumbnail: { url: 'https://image.civitai.com/v/8003/poster.jpg' },
-              tags: [{ name: 'girl' }],
-              meta: { prompt: 'sfw girl should be rejected in nsfw mode' },
-            },
-          ],
-          metadata: { nextCursor: 'global-v2' },
+          items: cur
+            ? []
+            : [
+                {
+                  id: 8002,
+                  type: 'video',
+                  nsfw: true,
+                  nsfwLevel: 'Mature',
+                  url: 'https://image.civitai.com/v/8002/orig.mp4',
+                  thumbnail: { url: 'https://image.civitai.com/v/8002/poster.jpg' },
+                  tags: [{ name: 'girl' }],
+                  meta: { prompt: '1girl neon dance loop' },
+                },
+                {
+                  id: 8003,
+                  type: 'video',
+                  nsfwLevel: 'None',
+                  url: 'https://image.civitai.com/v/8003/orig.mp4',
+                  thumbnail: { url: 'https://image.civitai.com/v/8003/poster.jpg' },
+                  tags: [{ name: 'girl' }],
+                  meta: { prompt: 'sfw girl should be rejected in nsfw mode' },
+                },
+              ],
+          metadata: { nextCursor: cur ? null : 'global-v2' },
         }
       },
     }
@@ -1156,7 +1230,7 @@ test('video nsfw include filter ignores image-only models and backfills from glo
   })
   assert.equal(requestedUrls.some((u) => u.includes('modelVersionId=16677')), false)
   assert.deepEqual(res.items.map((i) => i.id), ['8001', '8002'])
-  assert.equal(res.nextCursor, 'global-v2')
+  assert.equal(res.nextCursor, null)
   assert.ok(res.items.every((i) => i.mediaType === 'video' && i.rating === 'nsfw'))
 })
 
@@ -1186,6 +1260,299 @@ test('matchPresetForInspiration matches LTXV and client cache isolates image/vid
 
   const reloaded = createInspirationCache({ storage, now: () => 1_800_000_000_000 })
   assert.equal(reloaded.rating(), 'nsfw')
-  assert.deepEqual(reloaded.filters('image'), { include: ['1girl'], exclude: ['blurry'] })
-  assert.deepEqual(reloaded.filters('video'), { include: ['dance'], exclude: ['3d'] })
+  assert.deepEqual(reloaded.filters('image'), { include: ['1girl'], exclude: ['blurry'], includeMode: 'and' })
+  assert.deepEqual(reloaded.filters('video'), { include: ['dance'], exclude: ['3d'], includeMode: 'and' })
+})
+
+test('multi-term include defaults to AND, supports OR toggle, and normalizes sorted cache keys', async () => {
+  const sampleBoth = { id: '1', tags: ['gay'], prompt: 'realistic studio portrait of two men' }
+  const sampleOnlyRealistic = { id: '2', tags: ['realistic'], prompt: 'city street photo' }
+  const sampleOnlyGay = { id: '3', tags: ['gay', 'anime'], prompt: 'anime couple illustration' }
+  const sampleExcluded = { id: '4', tags: ['gay', 'realistic', '3d'], prompt: '3d render' }
+
+  // Default is AND on both server and client helpers.
+  assert.equal(matchesInspirationTerms(sampleBoth, { includeTerms: ['gay', 'realistic'] }), true)
+  assert.equal(matchesInspirationTerms(sampleOnlyRealistic, { includeTerms: ['gay', 'realistic'] }), false)
+  assert.equal(matchesInspirationTerms(sampleOnlyGay, { includeTerms: ['gay', 'realistic'] }), false)
+  assert.equal(matchesInspirationTerms(sampleExcluded, { includeTerms: ['gay', 'realistic'], excludeTerms: ['3d'] }), false)
+  assert.equal(matchesInspirationTerms(sampleOnlyRealistic, { includeTerms: ['gay', 'realistic'], includeMode: 'or' }), true)
+  assert.equal(matchesInspirationTerms(sampleOnlyGay, { includeTerms: ['gay', 'realistic'], includeMode: 'or' }), true)
+  assert.equal(matchesInspirationTerms(sampleExcluded, { includeTerms: ['gay', 'realistic'], excludeTerms: ['3d'], includeMode: 'or' }), false)
+
+  assert.equal(matchesInspirationFilterTerms(sampleBoth, { include: ['gay', 'realistic'] }), true)
+  assert.equal(matchesInspirationFilterTerms(sampleOnlyRealistic, { include: ['gay', 'realistic'] }), false)
+  assert.equal(matchesInspirationFilterTerms(sampleOnlyRealistic, { include: ['gay', 'realistic'], includeMode: 'or' }), true)
+
+  const feed = createInspirationFeed()
+  let globalCalls = 0
+  const fetchImpl = async (url) => {
+    if (url.includes('/api/v1/models')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          // Single-term models must be skipped in AND mode so they don't dilute results.
+          return {
+            items: [
+              { id: 1, name: 'RealVisXL Realistic', modelVersions: [{ id: 111 }] },
+              { id: 2, name: 'Gay Anime Mix', modelVersions: [{ id: 222 }] },
+            ],
+          }
+        },
+      }
+    }
+    const parsed = new URL(url)
+    assert.equal(parsed.searchParams.get('modelVersionId'), null)
+    globalCalls += 1
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          items: [
+            { id: 10, type: 'image', nsfw: false, nsfwLevel: 'None', url: 'https://image.civitai.com/10/a.jpg', tags: ['gay'], meta: { prompt: 'realistic portrait' } },
+            { id: 11, type: 'image', nsfw: false, nsfwLevel: 'None', url: 'https://image.civitai.com/11/a.jpg', tags: ['realistic'], meta: { prompt: 'mountain photo' } },
+            { id: 12, type: 'image', nsfw: false, nsfwLevel: 'None', url: 'https://image.civitai.com/12/a.jpg', tags: ['gay'], meta: { prompt: 'anime sketch' } },
+          ],
+          metadata: { nextCursor: null },
+        }
+      },
+    }
+  }
+
+  const andRes = await feed.fetch({ include: 'gay,realistic', period: 'AllTime', fetchImpl })
+  assert.equal(andRes.includeMode, 'and')
+  assert.deepEqual(andRes.items.map(i => i.id), ['10'])
+  assert.equal(globalCalls, 1)
+
+  // Reversed term order shares the same cache bucket (no extra upstream fetch).
+  const cachedReversed = await feed.fetch({ include: 'realistic,gay', period: 'AllTime', fetchImpl })
+  assert.equal(cachedReversed.cached, true)
+  assert.equal(globalCalls, 1)
+
+  // Switching to OR uses a distinct cache bucket and queries both terms.
+  const orFeed = createInspirationFeed()
+  const queriedOrModels = []
+  const orFetch = async (url) => {
+    if (url.includes('/api/v1/models')) {
+      const q = new URL(url).searchParams.get('query')
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          if (q === 'gay') {
+            return {
+              items: [
+                { id: 1, name: 'Gay Art 1', modelVersions: [{ id: 301 }] },
+                { id: 2, name: 'Gay Art 2', modelVersions: [{ id: 302 }] },
+              ],
+            }
+          }
+          if (q === 'realistic') {
+            return {
+              items: [
+                { id: 3, name: 'Realistic Pro 1', modelVersions: [{ id: 401 }] },
+                { id: 4, name: 'Realistic Pro 2', modelVersions: [{ id: 402 }] },
+              ],
+            }
+          }
+          return { items: [] }
+        },
+      }
+    }
+    const ver = new URL(url).searchParams.get('modelVersionId')
+    if (ver) {
+      queriedOrModels.push(ver)
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            items: [{
+              id: Number(ver) * 10,
+              type: 'image',
+              nsfw: false,
+              nsfwLevel: 'None',
+              url: `https://image.civitai.com/${ver}/a.jpg`,
+              tags: [ver.startsWith('3') ? 'gay' : 'realistic'],
+              meta: { prompt: 'sample prompt' },
+            }],
+            metadata: { nextCursor: null },
+          }
+        },
+      }
+    }
+    return { ok: true, status: 200, async json() { return { items: [], metadata: { nextCursor: null } } } }
+  }
+
+  const orRes = await orFeed.fetch({ include: 'gay,realistic', includeMode: 'or', period: 'AllTime', fetchImpl: orFetch })
+  assert.equal(orRes.includeMode, 'or')
+  // Round-robin interleaving ensures both terms' models are queried up front instead of all from term 1.
+  assert.deepEqual(queriedOrModels, ['301', '401', '302', '402'])
+  assert.deepEqual(orRes.items.map(i => i.id), ['3010', '4010', '3020', '4020'])
+})
+
+test('filtered feed prioritizes selected period across model & global before falling back to AllTime with dedup', async () => {
+  const feed = createInspirationFeed()
+  const trace = []
+  const makeRaw = (id, prompt = 'gay realistic portrait') => ({
+    id,
+    type: 'image',
+    nsfw: false,
+    nsfwLevel: 'None',
+    url: `https://image.civitai.com/${id}/a.jpg`,
+    tags: ['gay', 'realistic'],
+    meta: { prompt },
+  })
+  const fetchImpl = async (url) => {
+    if (url.includes('/api/v1/models')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            items: [
+              { id: 1, name: 'Gay Realistic Studio', modelVersions: [{ id: 901 }] },
+              { id: 2, name: 'Realistic Only', modelVersions: [{ id: 902 }] },
+            ],
+          }
+        },
+      }
+    }
+    const u = new URL(url)
+    const ver = u.searchParams.get('modelVersionId') || 'global'
+    const period = u.searchParams.get('period')
+    trace.push(`${ver}:${period}`)
+    if (ver === '901' && period === 'Week') {
+      return { ok: true, status: 200, async json() { return { items: [makeRaw(1001)], metadata: { nextCursor: null } } } }
+    }
+    if (ver === 'global' && period === 'Week') {
+      return { ok: true, status: 200, async json() { return { items: [makeRaw(1002)], metadata: { nextCursor: null } } } }
+    }
+    if (ver === '901' && period === 'AllTime') {
+      // 1001 already appeared in Week and must be deduplicated cleanly.
+      return { ok: true, status: 200, async json() { return { items: [makeRaw(1001), makeRaw(2001)], metadata: { nextCursor: null } } } }
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          items: [makeRaw(1002), makeRaw(2002)],
+          metadata: { nextCursor: null },
+        }
+      },
+    }
+  }
+
+  const res = await feed.fetch({ include: 'gay,realistic', period: 'Week', limit: 24, fetchImpl })
+  assert.deepEqual(trace, ['901:Week', 'global:Week', '901:AllTime', 'global:AllTime'])
+  assert.equal(res.periodFallbackUsed, true)
+  assert.deepEqual(
+    res.items.map(i => ({ id: i.id, scope: i.periodScope })),
+    [
+      { id: '1001', scope: 'period' },
+      { id: '1002', scope: 'period' },
+      { id: '2001', scope: 'alltime' },
+      { id: '2002', scope: 'alltime' },
+    ],
+  )
+})
+
+test('period-to-AllTime deduplication works across paginated cursor boundaries without ID collisions', async () => {
+  const feed = createInspirationFeed()
+  const makeRaw = (id) => ({
+    id,
+    type: 'image',
+    nsfw: false,
+    nsfwLevel: 'None',
+    url: `https://image.civitai.com/${id}/a.jpg`,
+    tags: ['portrait'],
+    meta: { prompt: 'portrait study' },
+  })
+  const page1Week = Array.from({ length: 18 }, (_, i) => makeRaw(13368 + i))
+  const fetchImpl = async (url) => {
+    if (url.includes('/api/v1/models')) return { ok: true, status: 200, async json() { return { items: [] } } }
+    const u = new URL(url)
+    const period = u.searchParams.get('period')
+    const cur = u.searchParams.get('cursor')
+    if (period === 'Week') {
+      if (!cur) {
+        return { ok: true, status: 200, async json() { return { items: page1Week, metadata: { nextCursor: 'w2' } } } }
+      }
+      return { ok: true, status: 200, async json() { return { items: [], metadata: { nextCursor: null } } } }
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          items: [makeRaw(13368), makeRaw('abc'), makeRaw(99999)],
+          metadata: { nextCursor: null },
+        }
+      },
+    }
+  }
+
+  const page1 = await feed.fetch({ include: 'portrait', period: 'Week', limit: 24, fetchImpl })
+  assert.equal(page1.items.length, 18)
+  assert.equal(page1.periodFallbackUsed, false)
+  assert.ok(page1.nextCursor?.startsWith('m:'))
+
+  const page2 = await feed.fetch({ include: 'portrait', period: 'Week', limit: 24, cursor: page1.nextCursor, fetchImpl })
+  assert.equal(page2.periodFallbackUsed, true)
+  // 13368 must be deduped (came from Week page 1), while non-numeric 'abc' (same base36 as 13368) MUST NOT collide!
+  assert.deepEqual(page2.items.map(i => ({ id: i.id, scope: i.periodScope })), [
+    { id: 'abc', scope: 'alltime' },
+    { id: '99999', scope: 'alltime' },
+  ])
+})
+
+test('bookmarks list honors includeMode and client cache isolates AND/OR and rejects legacy filtered buckets', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aigc-inspire-bm-mode-'))
+  const store = createInspirationBookmarks({
+    file: join(dir, 'bookmarks.json'),
+    thumbDir: join(dir, 'thumbs'),
+  })
+  await store.add({ id: '1', mediaType: 'image', rating: 'sfw', originalUrl: 'https://a.com/1.jpg', prompt: 'gay realistic portrait', tags: ['gay', 'realistic'] })
+  await store.add({ id: '2', mediaType: 'image', rating: 'sfw', originalUrl: 'https://a.com/2.jpg', prompt: 'realistic forest', tags: ['realistic'] })
+
+  const andList = await store.list({ mediaType: 'image', rating: 'sfw', include: 'gay,realistic', includeMode: 'and' })
+  assert.deepEqual(andList.items.map(i => i.id), ['1'])
+  const orList = await store.list({ mediaType: 'image', rating: 'sfw', include: 'gay,realistic', includeMode: 'or' })
+  assert.deepEqual(orList.items.map(i => i.id), ['2', '1'])
+
+  const map = new Map()
+  const storage = {
+    getItem: (k) => (map.has(k) ? map.get(k) : null),
+    setItem: (k, v) => { map.set(k, String(v)) },
+  }
+  const now = () => 1_800_000_000_000
+  const cache = createInspirationCache({ storage, now })
+  cache.setFilters({ include: ['gay', 'realistic'], exclude: [], includeMode: 'or' }, 'image')
+  cache.write('Most Reactions', 'Month', [{ id: 'a1', prompt: 'and item', originalUrl: 'https://a.com/a1.jpg' }], null, now(), 'image', 'sfw', 'gay,realistic', '', 'and')
+  cache.write('Most Reactions', 'Month', [{ id: 'o1', prompt: 'or item', originalUrl: 'https://a.com/o1.jpg' }], null, now(), 'image', 'sfw', 'gay,realistic', '', 'or')
+
+  assert.equal(cache.read('Most Reactions', 'Month', 'image', 'sfw', 'realistic,gay', '', 'and')?.items[0].id, 'a1')
+  assert.equal(cache.read('Most Reactions', 'Month', 'image', 'sfw', 'realistic,gay', '', 'or')?.items[0].id, 'o1')
+
+  // Inject a legacy filtered bucket missing includeMode; reload must discard it.
+  const persisted = JSON.parse(map.get('aigc-studio:inspiration-feed:v1'))
+  persisted.buckets.push({
+    mediaType: 'image',
+    rating: 'sfw',
+    include: 'oldtag',
+    exclude: '',
+    sort: 'Most Reactions',
+    period: 'Month',
+    at: now(),
+    items: [{ id: 'legacy1', prompt: 'legacy', originalUrl: 'https://a.com/l.jpg' }],
+    nextCursor: null,
+  })
+  map.set('aigc-studio:inspiration-feed:v1', JSON.stringify(persisted))
+
+  const reloaded = createInspirationCache({ storage, now })
+  assert.equal(reloaded.filters('image').includeMode, 'or')
+  assert.equal(reloaded.read('Most Reactions', 'Month', 'image', 'sfw', 'oldtag', '', 'and'), null)
+  assert.equal(reloaded.read('Most Reactions', 'Month', 'image', 'sfw', 'gay,realistic', '', 'or')?.items[0].id, 'o1')
 })

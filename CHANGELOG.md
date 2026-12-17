@@ -2,6 +2,13 @@
 
 ## 0.25.0 (2026-12-17)
 
+### 灵感墙筛选 AND/OR 切换与时间范围优先补全（2026-12-17）
+
+- **默认 AND 语义与 AND/OR 切换**：`shared/inspiration-cache.js` 统一定义 `INSPIRATION_INCLUDE_MODES`（`'and' | 'or'`）与 `INSPIRATION_PERIOD_SCOPES`（`'period' | 'alltime'`）；`server/inspirations.js`（`matchesInspirationTerms`）与 `web/logic/inspiration.js`（`matchesInspirationFilterTerms`）将多词「包含」默认由 `.some()`（OR）改为 `.every()`（AND），并透传 `includeMode` 至 `/api/inspirations` 与 `/api/inspirations/bookmarks`；`InspirationWall.jsx` 筛选浮层新增「匹配规则」（全部命中 / 任一命中）分段开关，收起后的筛选条在包含词 ≥ 2 个时提供一键切换胶囊，同步按 `includeMode` 过滤收藏视图；修复 `addFilterTerm` 未清理包含/屏蔽同名冲突的问题。
+- **四阶段时间范围优先瀑布与跨页去重**：`server/inspirations.js` 在启用筛选时按 `model-period → global-period → model-alltime → global-alltime` 执行，先展示所选 `period` 内匹配作品（不再将模型流硬编码为 `AllTime`），不足或耗尽后再平滑补全 `AllTime`；`m:` 状态游标使用 base36（非数字加 `~` 前缀）编解码 `seen`（上限 160）跨阶段跨页去重防碰撞，并加 `rawNextC === c` 防死循环保护。AND 模式模型两步检索仅采纳多词/全词命中的模型，OR 模式按命中数降序并按首发匹配词轮询交错；前端在出现 `periodScope === 'alltime'` 时以分割条区分补充区域（当前范围 0 命中时顶部提示）并保持预览弹窗跨区连续翻页。
+- **缓存键归一化与旧缓存隔离**：`DISK_CACHE_VERSION` 升至 `3`；前后端缓存键与 query key 均纳入 `includeMode` 并对词表排序；客户端 `inspirationCache.js` 按媒体类型持久化 `includeMode` 并丢弃缺失 `includeMode` 的旧版筛选缓存桶。
+- 验证：修复 `test/inspirations.mjs` 中后台缩略图预热固定 40ms 睡眠导致的并发抖动（改为 3s 有界轮询），补充多词 AND/OR、四阶段优先补全、跨页去重、游标死循环防护与 UI 切换/分割条回归测试；`node --test test/inspirations.mjs`（28/28）、`node test/run-all.mjs --group host`（101/101，含 `test:host:smoke`）通过，其余 15/16 项 `npm run check` 检查（含 `lint`、`typecheck`、`test:client`、`build:web`、`test:contract`、`test:worker`）均在前次全量运行中通过。
+
 ### 自定义底模与灵感墙匹配及架构语义收口（2026-12-17）
 
 - **修正 LoRA 家族兼容性与自定义底模 `loraFamily` 键名**：`shared/lora-card.js` 将 `anima` 从 `sdxl` 别名集合剥离保持独立，并在 `mapBaseModelFamily()` 中区分 `FLUX.1`（`flux1`）与 `FLUX.2`（`flux2`）及 `qwen`；`shared/custom-models.js` 将 `z-image`、`wan22` 的 `loraFamily` 统一为 `zimage`、`wan`；`shared/game-styles.js` 的 `loraFamilyOf()` 与 `LORA_FAMILY_LABELS` 同步补全 `qwen` / `anima` / `flux1`。

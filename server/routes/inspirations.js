@@ -46,9 +46,10 @@ export function createInspirationRoutes({
         const limit = url.searchParams.get('limit') || undefined
         const include = url.searchParams.get('include') || undefined
         const exclude = url.searchParams.get('exclude') || undefined
+        const includeMode = url.searchParams.get('includeMode') || undefined
         const refresh = url.searchParams.get('refresh') === '1' || url.searchParams.get('refresh') === 'true'
         try {
-          const data = await feed.fetch({ mediaType, rating, sort, period, cursor, limit, include, exclude, refresh, fetchImpl })
+          const data = await feed.fetch({ mediaType, rating, sort, period, cursor, limit, include, exclude, includeMode, refresh, fetchImpl })
           sendJson(res, 200, { ok: true, ...data })
         } catch (error) {
           log?.warn?.('inspirations.fetch_failed', {
@@ -70,7 +71,8 @@ export function createInspirationRoutes({
           const rating = url.searchParams.get('rating') ?? url.searchParams.get('nsfw') ?? undefined
           const include = url.searchParams.get('include') || undefined
           const exclude = url.searchParams.get('exclude') || undefined
-          const data = await bookmarks.list({ mediaType, rating, include, exclude })
+          const includeMode = url.searchParams.get('includeMode') || undefined
+          const data = await bookmarks.list({ mediaType, rating, include, exclude, includeMode })
           sendJson(res, 200, { ok: true, ...data })
           return
         }

@@ -65,6 +65,19 @@ const RATING_OPTIONS = [
   { id: 'nsfw', labelKey: 'studio.inspire.rating.nsfw' },
 ]
 
+const INCLUDE_MODE_OPTIONS = [
+  {
+    id: 'and',
+    labelKey: 'studio.inspire.filterMatchAnd',
+    hintKey: 'studio.inspire.filterMatchAndHint',
+  },
+  {
+    id: 'or',
+    labelKey: 'studio.inspire.filterMatchOr',
+    hintKey: 'studio.inspire.filterMatchOrHint',
+  },
+]
+
 const SKELETON_RATIOS = [0.75, 1, 0.67, 1.33, 0.8, 0.72, 1.25, 0.75]
 
 function formatReactions(count) {
@@ -82,7 +95,7 @@ function columnCountForWidth(width) {
 }
 
 /** 最短列分配算法：追加下一页时既有卡片列位零跳动。 */
-function distributeColumns(items, columnCount) {
+function distributeColumns(items, columnCount, startIndex = 0) {
   const count = Math.max(1, columnCount)
   const columns = Array.from({ length: count }, () => [])
   const heights = new Array(count).fill(0)
@@ -92,7 +105,7 @@ function distributeColumns(items, columnCount) {
     for (let c = 1; c < count; c += 1) {
       if (heights[c] < heights[shortest]) shortest = c
     }
-    columns[shortest].push({ item, index: i })
+    columns[shortest].push({ item, index: startIndex + i })
     const ratio = (Number(item.height) || 1024) / Math.max(1, Number(item.width) || 1024)
     heights[shortest] += Math.min(2.1, Math.max(0.45, ratio)) + 0.14
   }
@@ -1544,6 +1557,7 @@ export function InspirationWall({
     const savedFilters = inspirationCache.filters(feedType)
     const includeStr = savedFilters.include.join(',')
     const excludeStr = savedFilters.exclude.join(',')
+    const includeMode = savedFilters.includeMode === 'or' ? 'or' : 'and'
     return {
       feedType,
       rating: savedRating,
@@ -1551,7 +1565,8 @@ export function InspirationWall({
       savedFilters,
       includeStr,
       excludeStr,
-      bucket: inspirationCache.read(selection.sort, selection.period, feedType, savedRating, includeStr, excludeStr),
+      includeMode,
+      bucket: inspirationCache.read(selection.sort, selection.period, feedType, savedRating, includeStr, excludeStr, includeMode),
     }
   })
   const [prevFeedType, setPrevFeedType] = React.useState(feedType)
@@ -1561,6 +1576,7 @@ export function InspirationWall({
   const [period, setPeriod] = React.useState(initial.period)
   const [includeTerms, setIncludeTerms] = React.useState(initial.savedFilters.include)
   const [excludeTerms, setExcludeTerms] = React.useState(initial.savedFilters.exclude)
+  const [includeMode, setIncludeMode] = React.useState(initial.includeMode)
   const [includeInput, setIncludeInput] = React.useState('')
   const [excludeInput, setExcludeInput] = React.useState('')
   const [filtersOpen, setFiltersOpen] = React.useState(false)
@@ -1600,6 +1616,7 @@ export function InspirationWall({
     setPeriod(saved.period)
     setIncludeTerms(savedFilters.include)
     setExcludeTerms(savedFilters.exclude)
+    setIncludeMode(savedFilters.includeMode === 'or' ? 'or' : 'and')
     setIncludeInput('')
     setExcludeInput('')
     setHoveredId('')
@@ -1619,6 +1636,7 @@ export function InspirationWall({
     && period === initial.period
     && includeParam === initial.includeStr
     && excludeParam === initial.excludeStr
+    && includeMode === initial.includeMode
     && initial.bucket
     ? initial.bucket.items
     : []
@@ -1686,14 +1704,14 @@ export function InspirationWall({
   )
   const filteredBookmarks = React.useMemo(
     () => (activeFilterCount > 0
-      ? scopedBookmarks.filter((b) => matchesInspirationFilterTerms(b, { include: includeTerms, exclude: excludeTerms }))
+      ? scopedBookmarks.filter((b) => matchesInspirationFilterTerms(b, { include: includeTerms, exclude: excludeTerms, includeMode }))
       : scopedBookmarks),
-    [scopedBookmarks, activeFilterCount, includeTerms, excludeTerms],
+    [scopedBookmarks, activeFilterCount, includeTerms, excludeTerms, includeMode],
   )
   const activeBookmarkCount = scopedBookmarks.length
 
   const feed = useInspirationsInfiniteQuery(
-    { type: feedType, rating, sort, period, include: includeParam, exclude: excludeParam },
+    { type: feedType, rating, sort, period, include: includeParam, exclude: excludeParam, includeMode },
     { enabled: !isBookmarksView, forceRefreshRef },
   )
   const fetchedItems = React.useMemo(() => flattenInspirations(feed.data), [feed.data])
@@ -1737,12 +1755,13 @@ export function InspirationWall({
     void viewMode
     void includeParam
     void excludeParam
+    void includeMode
     inspirationCache.select(sort, period, feedType)
     inspirationCache.setRating(rating)
     setHoveredId('')
     setPreviewIndex(-1)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
-  }, [feedType, viewMode, rating, sort, period, includeParam, excludeParam])
+  }, [feedType, viewMode, rating, sort, period, includeParam, excludeParam, includeMode])
 
   React.useEffect(() => {
     if (previewIndex >= items.length) {
@@ -1773,7 +1792,19 @@ export function InspirationWall({
     }
   }, [rating, activeFilterCount, feed, nextCursor, error])
 
-  const columns = React.useMemo(() => distributeColumns(items, columnCount), [items, columnCount])
+  const allTimeStartIndex = React.useMemo(() => {
+    if (isBookmarksView || period === 'AllTime') return -1
+    return items.findIndex((item) => item?.periodScope === 'alltime')
+  }, [isBookmarksView, period, items])
+  const periodColumns = React.useMemo(() => {
+    if (allTimeStartIndex < 0) return distributeColumns(items, columnCount, 0)
+    if (allTimeStartIndex === 0) return []
+    return distributeColumns(items.slice(0, allTimeStartIndex), columnCount, 0)
+  }, [items, columnCount, allTimeStartIndex])
+  const fallbackColumns = React.useMemo(() => {
+    if (allTimeStartIndex < 0) return []
+    return distributeColumns(items.slice(allTimeStartIndex), columnCount, allTimeStartIndex)
+  }, [items, columnCount, allTimeStartIndex])
   const suggestedTags = React.useMemo(
     () => extractSuggestedTags(items, { include: includeTerms, exclude: excludeTerms, limit: 10 }),
     [items, includeTerms, excludeTerms],
@@ -1795,13 +1826,15 @@ export function InspirationWall({
   React.useEffect(() => {
     if (isBookmarksView || !feed.data || feedItems.length === 0) return
     const at = feed.data.pages[0]?.cachedAt || Date.now()
-    inspirationCache.write(sort, period, feedItems, nextCursor, at, feedType, rating, includeParam, excludeParam)
-  }, [isBookmarksView, feed.data, feedItems, nextCursor, sort, period, feedType, rating, includeParam, excludeParam])
+    inspirationCache.write(sort, period, feedItems, nextCursor, at, feedType, rating, includeParam, excludeParam, includeMode)
+  }, [isBookmarksView, feed.data, feedItems, nextCursor, sort, period, feedType, rating, includeParam, excludeParam, includeMode])
 
-  function commitFilterTerms(nextInclude, nextExclude) {
+  function commitFilterTerms(nextInclude, nextExclude, nextMode = includeMode) {
+    const normalizedMode = nextMode === 'or' ? 'or' : 'and'
     setIncludeTerms(nextInclude)
     setExcludeTerms(nextExclude)
-    inspirationCache.setFilters({ include: nextInclude, exclude: nextExclude }, feedType)
+    setIncludeMode(normalizedMode)
+    inspirationCache.setFilters({ include: nextInclude, exclude: nextExclude, includeMode: normalizedMode }, feedType)
   }
 
   function addFilterTerm(kind, rawValue) {
@@ -1812,13 +1845,21 @@ export function InspirationWall({
     for (const part of parts) {
       if (part.length <= 48 && !merged.includes(part) && merged.length < 20) merged.push(part)
     }
+    const addedSet = new Set(parts)
     if (kind === 'include') {
-      commitFilterTerms(merged, excludeTerms)
+      // 加入包含词时同步移除屏蔽列表中的同名项，避免自相冲突导致空结果。
+      commitFilterTerms(merged, excludeTerms.filter(tItem => !addedSet.has(tItem)))
       setIncludeInput('')
     } else {
-      commitFilterTerms(includeTerms, merged)
+      commitFilterTerms(includeTerms.filter(tItem => !addedSet.has(tItem)), merged)
       setExcludeInput('')
     }
+  }
+
+  function setFilterIncludeMode(nextMode) {
+    const normalized = nextMode === 'or' ? 'or' : 'and'
+    if (normalized === includeMode) return
+    commitFilterTerms(includeTerms, excludeTerms, normalized)
   }
 
   function removeFilterTerm(kind, term) {
@@ -2067,6 +2108,17 @@ export function InspirationWall({
         {!filtersOpen && activeFilterCount > 0 ? (
           <div className="ofs-inspire-active-strip" role="region" aria-label={t('studio.inspire.filterToggle')}>
             <div className="ofs-inspire-active-chips">
+              {includeTerms.length >= 2 ? (
+                <button
+                  type="button"
+                  className="ofs-inspire-mode-chip"
+                  title={t('studio.inspire.filterMatchModeToggleHint')}
+                  aria-label={`${t('studio.inspire.filterMatchMode')}: ${t(includeMode === 'or' ? 'studio.inspire.filterMatchOr' : 'studio.inspire.filterMatchAnd')}`}
+                  onClick={() => setFilterIncludeMode(includeMode === 'or' ? 'and' : 'or')}
+                >
+                  {t(includeMode === 'or' ? 'studio.inspire.filterMatchOr' : 'studio.inspire.filterMatchAnd')}
+                </button>
+              ) : null}
               {includeTerms.map((term) => (
                 <span key={`inc-${term}`} className="ofs-inspire-filter-chip">
                   <span>+ {term}</span>
@@ -2137,6 +2189,31 @@ export function InspirationWall({
                 localTags={suggestedTags}
                 t={t}
               />
+
+              <div className="ofs-inspire-mode-row">
+                <span className="ofs-inspire-mode-label">{t('studio.inspire.filterMatchMode')}</span>
+                <div
+                  className="ofs-inspire-seg ofs-inspire-mode-seg"
+                  role="group"
+                  aria-label={t('studio.inspire.filterMatchMode')}
+                >
+                  {INCLUDE_MODE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      aria-pressed={includeMode === opt.id}
+                      title={t(opt.hintKey)}
+                      className={`ofs-inspire-seg-btn ofs-inspire-mode-btn${includeMode === opt.id ? ' is-on' : ''}`}
+                      onClick={() => setFilterIncludeMode(opt.id)}
+                    >
+                      {t(opt.labelKey)}
+                    </button>
+                  ))}
+                </div>
+                <span className="ofs-inspire-mode-hint">
+                  {t(includeMode === 'or' ? 'studio.inspire.filterMatchOrHint' : 'studio.inspire.filterMatchAndHint')}
+                </span>
+              </div>
 
               <FilterTermField
                 label={t('studio.inspire.filterExclude')}
@@ -2273,10 +2350,10 @@ export function InspirationWall({
                   </button>
                 ) : (
                   <>
-                    {period !== 'AllTime' && (activeFilterCount === 0 || !nextCursor) ? (
+                    {period !== 'AllTime' && activeFilterCount === 0 ? (
                       <button
                         type="button"
-                        className={`ofs-inspire-retry-btn${activeFilterCount === 0 ? ' is-primary' : ''}`}
+                        className="ofs-inspire-retry-btn is-primary"
                         onClick={() => setPeriod('AllTime')}
                       >
                         <Icon name="clock" size={13} />
@@ -2315,34 +2392,87 @@ export function InspirationWall({
           </div>
         ) : (
           <>
-            <div className="ofs-inspire-masonry" style={{ '--ofs-inspire-cols': String(columnCount) }}>
-              {columns.map((col, colIndex) => (
-                <div key={colIndex} className="ofs-inspire-col">
-                  {col.map(({ item, index }) => {
-                    const bookmarkedEntry = bookmarkMap.get(item.id)
-                    const cardItem = bookmarkedEntry && isBookmarksView ? bookmarkedEntry : item
-                    return (
-                      <InspirationCard
-                        key={cardItem.id}
-                        item={cardItem}
-                        t={t}
-                        applied={appliedId === cardItem.id}
-                        bookmarked={Boolean(bookmarkedEntry)}
-                        preferLocalThumb={isBookmarksView}
-                        hoverPlaying={previewIndex < 0 && hoveredId === cardItem.id}
-                        onHoverChange={setHoveredId}
-                        onOpen={() => {
-                          setHoveredId('')
-                          setPreviewIndex(index)
-                        }}
-                        onQuickUse={(picked) => handleApply(picked, { switchModel: true, applyFrame: true })}
-                        onToggleBookmark={handleToggleBookmark}
-                      />
-                    )
-                  })}
-                </div>
-              ))}
-            </div>
+            {periodColumns.length > 0 ? (
+              <div className="ofs-inspire-masonry" style={{ '--ofs-inspire-cols': String(columnCount) }}>
+                {periodColumns.map((col, colIndex) => (
+                  <div key={colIndex} className="ofs-inspire-col">
+                    {col.map(({ item, index }) => {
+                      const bookmarkedEntry = bookmarkMap.get(item.id)
+                      const cardItem = bookmarkedEntry && isBookmarksView ? bookmarkedEntry : item
+                      return (
+                        <InspirationCard
+                          key={cardItem.id}
+                          item={cardItem}
+                          t={t}
+                          applied={appliedId === cardItem.id}
+                          bookmarked={Boolean(bookmarkedEntry)}
+                          preferLocalThumb={isBookmarksView}
+                          hoverPlaying={previewIndex < 0 && hoveredId === cardItem.id}
+                          onHoverChange={setHoveredId}
+                          onOpen={() => {
+                            setHoveredId('')
+                            setPreviewIndex(index)
+                          }}
+                          onQuickUse={(picked) => handleApply(picked, { switchModel: true, applyFrame: true })}
+                          onToggleBookmark={handleToggleBookmark}
+                        />
+                      )
+                    })}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {allTimeStartIndex >= 0 ? (
+              <div
+                className={`ofs-inspire-period-divider${allTimeStartIndex === 0 ? ' is-top' : ''}`}
+                role="separator"
+                title={formatText(
+                  t(allTimeStartIndex === 0 ? 'studio.inspire.periodFallbackDividerOnly' : 'studio.inspire.periodFallbackDividerHint'),
+                  { period: t(activePeriodOption.labelKey) },
+                )}
+              >
+                <span className="ofs-inspire-period-divider-label">
+                  <Icon name="clock" size={12} />
+                  <span>
+                    {allTimeStartIndex === 0
+                      ? formatText(t('studio.inspire.periodFallbackDividerOnly'), { period: t(activePeriodOption.labelKey) })
+                      : t('studio.inspire.periodFallbackDivider')}
+                  </span>
+                </span>
+              </div>
+            ) : null}
+
+            {fallbackColumns.length > 0 ? (
+              <div className="ofs-inspire-masonry" style={{ '--ofs-inspire-cols': String(columnCount) }}>
+                {fallbackColumns.map((col, colIndex) => (
+                  <div key={`fb-${colIndex}`} className="ofs-inspire-col">
+                    {col.map(({ item, index }) => {
+                      const bookmarkedEntry = bookmarkMap.get(item.id)
+                      const cardItem = bookmarkedEntry && isBookmarksView ? bookmarkedEntry : item
+                      return (
+                        <InspirationCard
+                          key={cardItem.id}
+                          item={cardItem}
+                          t={t}
+                          applied={appliedId === cardItem.id}
+                          bookmarked={Boolean(bookmarkedEntry)}
+                          preferLocalThumb={isBookmarksView}
+                          hoverPlaying={previewIndex < 0 && hoveredId === cardItem.id}
+                          onHoverChange={setHoveredId}
+                          onOpen={() => {
+                            setHoveredId('')
+                            setPreviewIndex(index)
+                          }}
+                          onQuickUse={(picked) => handleApply(picked, { switchModel: true, applyFrame: true })}
+                          onToggleBookmark={handleToggleBookmark}
+                        />
+                      )
+                    })}
+                  </div>
+                ))}
+              </div>
+            ) : null}
 
             <div className="ofs-inspire-footer" ref={sentinelRef}>
               {loadingMore ? (

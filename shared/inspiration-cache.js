@@ -1,6 +1,8 @@
 /** 列表缓存的新鲜期与保留期分开：过期内容可先展示，成功更新才重置时间。 */
 export const INSPIRATION_TYPES = Object.freeze(['image', 'video'])
 export const INSPIRATION_RATINGS = Object.freeze(['sfw', 'nsfw'])
+export const INSPIRATION_INCLUDE_MODES = Object.freeze(['and', 'or'])
+export const INSPIRATION_PERIOD_SCOPES = Object.freeze(['period', 'alltime'])
 
 export function normalizeInspirationType(value) {
   return value === 'video' ? 'video' : 'image'
@@ -9,6 +11,10 @@ export function normalizeInspirationType(value) {
 export function normalizeInspirationRating(value) {
   if (value === true || value === '1' || value === 'true' || value === 'nsfw') return 'nsfw'
   return 'sfw'
+}
+
+export function normalizeInspirationIncludeMode(value) {
+  return String(value || '').trim().toLowerCase() === 'or' ? 'or' : 'and'
 }
 
 export const INSPIRATION_CACHE = Object.freeze({
@@ -36,5 +42,6 @@ export function validInspirationItems(items) {
     && (item.previewUrl == null || typeof item.previewUrl === 'string')
     && (item.posterUrl == null || typeof item.posterUrl === 'string')
     && (item.videoUrl == null || typeof item.videoUrl === 'string')
+    && (item.periodScope == null || INSPIRATION_PERIOD_SCOPES.includes(item.periodScope))
   ))
 }

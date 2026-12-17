@@ -86,6 +86,12 @@ const LABELS: Record<string, string> = {
   'studio.inspire.filterAdd': '添加',
   'studio.inspire.filterSearchingTags': '正在联想标签…',
   'studio.inspire.filterClear': '清空筛选',
+  'studio.inspire.filterMatchMode': '匹配规则',
+  'studio.inspire.filterMatchAnd': '全部命中',
+  'studio.inspire.filterMatchOr': '任一命中',
+  'studio.inspire.filterMatchAndHint': '作品需同时包含上方全部包含词',
+  'studio.inspire.filterMatchOrHint': '作品包含上方任意一个包含词即可',
+  'studio.inspire.filterMatchModeToggleHint': '点击切换全部命中 / 任一命中',
   'studio.inspire.filterSuggested': '当前高频标签',
   'studio.inspire.filterSuggestedIncludeHint': '点击仅看含此标签的作品',
   'studio.inspire.filterSuggestedExcludeHint': '点击屏蔽此标签',
@@ -167,6 +173,9 @@ const LABELS: Record<string, string> = {
   'studio.inspire.emptyFilteredHint': '当前筛选条件下没有匹配作品，可以清空或调整筛选标签。',
   'studio.inspire.showAllTime': '查看全部时间',
   'studio.inspire.scanNextPage': '继续向后查找',
+  'studio.inspire.periodFallbackDivider': '以下为全部时间补充结果',
+  'studio.inspire.periodFallbackDividerHint': '已优先展示「{period}」内的匹配作品，以下补充来自全部时间',
+  'studio.inspire.periodFallbackDividerOnly': '「{period}」内暂无匹配，已展示全部时间结果',
   'studio.inspire.loadFailedTitle': '灵感流暂时无法加载',
   'studio.inspire.retry': '重试',
   'studio.inspire.imageFailed': '图片暂时无法显示',
@@ -201,8 +210,10 @@ function makeItem(id: string, overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   window.localStorage.removeItem(INSPIRATION_STORAGE_KEY)
+  inspirationCache.select('Most Reactions', 'Month', 'image')
+  inspirationCache.select('Most Reactions', 'Month', 'video')
   inspirationCache.setRating('sfw')
-  inspirationCache.setFilters({ include: [], exclude: [] })
+  inspirationCache.setFilters({ include: [], exclude: [], includeMode: 'and' })
   api.fetchInspirations.mockReset()
   api.fetchInspirationTagSuggestions.mockReset()
   api.fetchInspirationBookmarks.mockReset()
@@ -1154,5 +1165,110 @@ describe('InspirationWall interactions', () => {
       expect(useFormStore.getState().form.styleLora?.family).toBe('sdxl')
     })
     expect(screen.getByText('已切换至 WAI-Illustrious 并应用同款 LoRA。')).toBeInTheDocument()
+  })
+
+  it('toggles AND/OR match mode, persists it, resolves include/exclude conflicts, and filters bookmarks', async () => {
+    api.fetchInspirations.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [makeItem('m1')], nextCursor: null, stale: false },
+    })
+    api.fetchInspirationBookmarks.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        items: [
+          makeItem('bm-both', { tags: ['gay', 'realistic'], prompt: 'gay realistic photo', bookmarkedAt: 2 }),
+          makeItem('bm-one', { tags: ['realistic'], prompt: 'realistic landscape', bookmarkedAt: 1 }),
+        ],
+      },
+    })
+
+    const { container, unmount } = renderWithQuery(<InspirationWall t={t} onApplyItem={vi.fn()} />)
+    await waitFor(() => expect(api.fetchInspirations).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByRole('button', { name: '标签与关键词筛选' }))
+    const matchAllBtn = screen.getByRole('button', { name: '全部命中' })
+    const matchAnyBtn = screen.getByRole('button', { name: '任一命中' })
+    expect(matchAllBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(matchAnyBtn).toHaveAttribute('aria-pressed', 'false')
+
+    // Add gay and realistic under default AND mode.
+    const includeInput = screen.getByRole('combobox', { name: '包含' })
+    fireEvent.change(includeInput, { target: { value: 'gay' } })
+    fireEvent.keyDown(includeInput, { key: 'Enter' })
+    fireEvent.change(includeInput, { target: { value: 'realistic' } })
+    fireEvent.keyDown(includeInput, { key: 'Enter' })
+    await waitFor(() => expect(api.fetchInspirations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ include: 'gay,realistic', includeMode: 'and' }),
+    ))
+
+    // Adding 'gay' to exclude removes it from include (no silent conflict).
+    const excludeInput = screen.getByRole('combobox', { name: '屏蔽' })
+    fireEvent.change(excludeInput, { target: { value: 'gay' } })
+    fireEvent.keyDown(excludeInput, { key: 'Enter' })
+    await waitFor(() => expect(api.fetchInspirations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ include: 'realistic', exclude: 'gay' }),
+    ))
+
+    // Re-add 'gay' to include -> removes from exclude automatically.
+    fireEvent.change(includeInput, { target: { value: 'gay' } })
+    fireEvent.keyDown(includeInput, { key: 'Enter' })
+    await waitFor(() => expect(api.fetchInspirations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ include: 'realistic,gay', exclude: undefined, includeMode: 'and' }),
+    ))
+
+    // Check bookmarks view: AND shows only 1, switching to OR shows both.
+    fireEvent.click(screen.getByRole('button', { name: '查看我收藏的灵感' }))
+    await waitFor(() => expect(container.querySelectorAll('.ofs-inspire-card')).toHaveLength(1))
+
+    fireEvent.click(screen.getByRole('button', { name: '任一命中' }))
+    await waitFor(() => expect(container.querySelectorAll('.ofs-inspire-card')).toHaveLength(2))
+
+    // Collapse popover -> active strip shows one-click toggle pill for 2+ include terms.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    const quickToggle = screen.getByRole('button', { name: '匹配规则: 任一命中' })
+    fireEvent.click(quickToggle)
+    await waitFor(() => expect(container.querySelectorAll('.ofs-inspire-card')).toHaveLength(1))
+    fireEvent.click(screen.getByRole('button', { name: '匹配规则: 全部命中' }))
+    await waitFor(() => expect(container.querySelectorAll('.ofs-inspire-card')).toHaveLength(2))
+
+    // Remount preserves OR mode.
+    unmount()
+    renderWithQuery(<InspirationWall t={t} onApplyItem={vi.fn()} />)
+    await waitFor(() => expect(api.fetchInspirations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ include: 'realistic,gay', includeMode: 'or' }),
+    ))
+  })
+
+  it('renders period priority divider and keeps modal navigation contiguous across period and AllTime items', async () => {
+    const p1 = makeItem('p1', { periodScope: 'period', prompt: 'week item one' })
+    const a1 = makeItem('a1', { periodScope: 'alltime', prompt: 'alltime item one' })
+    api.fetchInspirations.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [p1, a1], nextCursor: null, stale: false, periodFallbackUsed: true },
+    })
+
+    const { container, unmount } = renderWithQuery(<InspirationWall t={t} onApplyItem={vi.fn()} />)
+    await screen.findByText('以下为全部时间补充结果')
+    expect(container.querySelectorAll('.ofs-inspire-masonry')).toHaveLength(2)
+
+    fireEvent.click(screen.getByRole('button', { name: '灵感画面预览: week item one' }))
+    const dialog = await screen.findByRole('dialog')
+    await screen.findByText('1 / 2')
+    fireEvent.click(screen.getByRole('button', { name: '下一张' }))
+    await screen.findByText('2 / 2')
+    expect(dialog.querySelector('.ofs-inspire-prompt-box')).toHaveTextContent('alltime item one')
+
+    // When selected period has zero matches (all items are alltime), show the top-only banner.
+    unmount()
+    api.fetchInspirations.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [a1], nextCursor: null, stale: false, periodFallbackUsed: true },
+    })
+    renderWithQuery(<InspirationWall t={t} onApplyItem={vi.fn()} />)
+    await screen.findByText('「本月」内暂无匹配，已展示全部时间结果')
   })
 })

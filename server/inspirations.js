@@ -13,9 +13,11 @@ import { readFile, stat } from 'node:fs/promises'
 
 import {
   INSPIRATION_CACHE,
+  INSPIRATION_INCLUDE_MODES,
   INSPIRATION_RATINGS,
   INSPIRATION_TYPES,
   inspirationCacheAge,
+  normalizeInspirationIncludeMode,
   normalizeInspirationRating,
   normalizeInspirationType,
   validInspirationItems,
@@ -32,15 +34,29 @@ const CIVITAI_RED_NSFW_BROWSING_LEVEL = '28'
 const CACHE_MAX_ENTRIES = 60
 const CACHE_MAX_BYTES = 4 * 1024 * 1024
 const FETCH_TIMEOUT_MS = 18_000
-const FILTER_BUDGET_MS = 18_000
+const FILTER_BUDGET_MS = 45_000
+const MODEL_STAGE_BUDGET_MS = 16_000
 const TAG_SUGGEST_TIMEOUT_MS = 6_000
 const TAG_SUGGEST_TTL_MS = 5 * 60 * 1000
-const DISK_CACHE_VERSION = 2
+const DISK_CACHE_VERSION = 3
 const MODEL_CURSOR_PREFIX = 'm:'
+const FILTER_STAGES = Object.freeze(['model-period', 'global-period', 'model-alltime', 'global-alltime'])
+const MAX_CURSOR_SEEN_IDS = 160
+const FILTER_UPSTREAM_LIMIT = 100
+const MAX_MODEL_STEPS_PER_STAGE = 6
+const MAX_GLOBAL_PERIOD_PAGES = 4
+const MAX_GLOBAL_ALLTIME_PAGES = 6
 
 export const INSPIRATION_SORTS = ['Most Reactions', 'Most Collected', 'Newest']
 export const INSPIRATION_PERIODS = ['Day', 'Week', 'Month', 'AllTime']
-export { INSPIRATION_RATINGS, INSPIRATION_TYPES, normalizeInspirationRating, normalizeInspirationType }
+export {
+  INSPIRATION_INCLUDE_MODES,
+  INSPIRATION_RATINGS,
+  INSPIRATION_TYPES,
+  normalizeInspirationIncludeMode,
+  normalizeInspirationRating,
+  normalizeInspirationType,
+}
 
 function readPositiveNumber(value) {
   const n = Number(value)
@@ -87,12 +103,16 @@ function itemMatchesTerm(item, term) {
   return textMatchesTerm(item.prompt, term)
 }
 
-export function matchesInspirationTerms(item, { includeTerms = [], excludeTerms = [] } = {}) {
+export function matchesInspirationTerms(item, { includeTerms = [], excludeTerms = [], includeMode = 'and' } = {}) {
   if (excludeTerms.length > 0 && excludeTerms.some(term => itemMatchesTerm(item, term))) {
     return false
   }
-  if (includeTerms.length > 0 && !includeTerms.some(term => itemMatchesTerm(item, term))) {
-    return false
+  if (includeTerms.length > 0) {
+    const mode = normalizeInspirationIncludeMode(includeMode)
+    const matched = mode === 'or'
+      ? includeTerms.some(term => itemMatchesTerm(item, term))
+      : includeTerms.every(term => itemMatchesTerm(item, term))
+    if (!matched) return false
   }
   return true
 }
@@ -241,10 +261,21 @@ export function normalizeCivitaiItem(raw, options = {}) {
   }
 }
 
-function cacheKeyOf({ mediaType, rating, sort, period, cursor, limit, includeTerms = [], excludeTerms = [] }) {
-  const inc = includeTerms.join(',')
-  const exc = excludeTerms.join(',')
-  return `${mediaType}|${rating}|${sort}|${period}|${cursor}|${limit}|${inc}|${exc}`
+function cacheKeyOf({
+  mediaType,
+  rating,
+  sort,
+  period,
+  cursor,
+  limit,
+  includeTerms = [],
+  excludeTerms = [],
+  includeMode = 'and',
+}) {
+  const mode = normalizeInspirationIncludeMode(includeMode)
+  const inc = [...includeTerms].sort().join(',')
+  const exc = [...excludeTerms].sort().join(',')
+  return `${mediaType}|${rating}|${sort}|${period}|${cursor}|${limit}|${mode}|${inc}|${exc}`
 }
 
 /** 每个宿主独立缓存；相同分页的并发请求合并，失败与损坏缓存均不影响下一次重试。 */
@@ -269,17 +300,8 @@ export function createInspirationFeed({ cacheFile, now = Date.now } = {}) {
           || (value.nextCursor !== null && typeof value.nextCursor !== 'string')) continue
         const mediaType = normalizeInspirationType(value.mediaType)
         const rating = normalizeInspirationRating(value.rating)
-        const key = /^(?:image|video)\|(?:sfw|nsfw)\|/.test(entry.key)
-          ? entry.key
-          : cacheKeyOf({
-              mediaType,
-              rating,
-              sort: value.sort,
-              period: value.period,
-              cursor: '',
-              limit: entry.key.split('|').at(-1) || 24,
-            })
-        cache.set(key, { at: entry.at, value: { ...value, mediaType, rating } })
+        if (!/^(?:image|video)\|(?:sfw|nsfw)\|[^|]*\|[^|]*\|[^|]*\|[^|]*\|(?:and|or)\|/.test(entry.key)) continue
+        cache.set(entry.key, { at: entry.at, value: { ...value, mediaType, rating } })
       }
     } catch { /* 缓存缺失、损坏或不可读均回落到网络。 */ }
   })()
@@ -311,7 +333,8 @@ export function createInspirationFeed({ cacheFile, now = Date.now } = {}) {
       const limit = Math.min(48, Math.max(8, Math.round(Number(options.limit) || 24)))
       const includeTerms = normalizeFilterTerms(options.include)
       const excludeTerms = normalizeFilterTerms(options.exclude)
-      const key = cacheKeyOf({ mediaType, rating, sort, period, cursor, limit, includeTerms, excludeTerms })
+      const includeMode = normalizeInspirationIncludeMode(options.includeMode)
+      const key = cacheKeyOf({ mediaType, rating, sort, period, cursor, limit, includeTerms, excludeTerms, includeMode })
       const hit = cache.get(key)
       const age = hit ? inspirationCacheAge(hit.at, now()) : Infinity
       if (!options.refresh && age <= INSPIRATION_CACHE.retainMs) {
@@ -332,6 +355,7 @@ export function createInspirationFeed({ cacheFile, now = Date.now } = {}) {
           limit,
           includeTerms,
           excludeTerms,
+          includeMode,
         })
         const at = now()
         cache.delete(key)
@@ -350,30 +374,123 @@ const defaultFeed = createInspirationFeed()
 export const fetchInspirationFeed = options => defaultFeed.fetch(options)
 export const clearInspirationsCache = () => defaultFeed.clear()
 
+function encodeSeenId(id) {
+  const raw = String(id ?? '').trim()
+  if (!raw) return ''
+  if (/^\d+$/.test(raw)) {
+    try {
+      return BigInt(raw).toString(36)
+    } catch {
+      return `~${raw}`
+    }
+  }
+  return `~${raw}`
+}
+
+function decodeSeenId(token) {
+  if (typeof token !== 'string' || !token) return ''
+  if (token.startsWith('~')) return token.slice(1)
+  if (/^[0-9a-z]+$/i.test(token)) {
+    try {
+      let value = 0n
+      for (const ch of token.toLowerCase()) {
+        const digit = parseInt(ch, 36)
+        if (!Number.isFinite(digit) || digit < 0) return ''
+        value = value * 36n + BigInt(digit)
+      }
+      return value.toString(10)
+    } catch {
+      return ''
+    }
+  }
+  return ''
+}
+
 function encodeModelCursor(state) {
-  return `${MODEL_CURSOR_PREFIX}${encodeURIComponent(JSON.stringify(state))}`
+  const payload = {
+    s: FILTER_STAGES.includes(state.s) ? state.s : 'model-alltime',
+    ids: Array.isArray(state.ids) ? state.ids : [],
+    idx: Math.max(0, Number(state.idx) || 0),
+    c: typeof state.c === 'string' ? state.c : '',
+  }
+  if (state.seen && state.seen.size > 0) {
+    const encoded = []
+    for (const id of state.seen) {
+      const token = encodeSeenId(id)
+      if (token) encoded.push(token)
+      if (encoded.length >= MAX_CURSOR_SEEN_IDS) break
+    }
+    if (encoded.length > 0) payload.seen = encoded
+  }
+  return `${MODEL_CURSOR_PREFIX}${encodeURIComponent(JSON.stringify(payload))}`
 }
 
 function decodeModelCursor(cursor) {
   if (typeof cursor !== 'string' || !cursor.startsWith(MODEL_CURSOR_PREFIX)) return null
   try {
     const parsed = JSON.parse(decodeURIComponent(cursor.slice(MODEL_CURSOR_PREFIX.length)))
-    if (!parsed || !Array.isArray(parsed.ids) || parsed.ids.length === 0) return null
-    const ids = parsed.ids.map(n => Number(n)).filter(n => Number.isFinite(n) && n > 0)
-    const idx = Math.max(0, Math.min(ids.length - 1, Number(parsed.idx) || 0))
+    if (!parsed || typeof parsed !== 'object') return null
+    // 兼容旧版 m: 游标（无 s 字段时视作 model-alltime）。
+    const s = FILTER_STAGES.includes(parsed.s) ? parsed.s : 'model-alltime'
+    const ids = Array.isArray(parsed.ids)
+      ? parsed.ids.map(n => Number(n)).filter(n => Number.isFinite(n) && n > 0)
+      : []
+    const isModelStage = s === 'model-period' || s === 'model-alltime'
+    if (isModelStage && ids.length === 0) return null
+    const idx = isModelStage ? Math.max(0, Math.min(ids.length - 1, Number(parsed.idx) || 0)) : 0
     const c = typeof parsed.c === 'string' ? parsed.c : ''
-    if (ids.length === 0) return null
-    return { ids, idx, c }
+    const seen = new Set()
+    if (Array.isArray(parsed.seen)) {
+      for (const token of parsed.seen) {
+        const decoded = decodeSeenId(token)
+        if (decoded) seen.add(decoded)
+        if (seen.size >= MAX_CURSOR_SEEN_IDS) break
+      }
+    }
+    return { s, ids, idx, c, seen }
   } catch {
     return null
   }
 }
 
+function buildFilterPipeline(ids, selectedPeriod) {
+  const hasModels = ids.length > 0
+  const hasPeriodStage = selectedPeriod !== 'AllTime'
+  const pipeline = []
+  if (hasModels && hasPeriodStage) pipeline.push('model-period')
+  if (hasPeriodStage) pipeline.push('global-period')
+  if (hasModels) pipeline.push('model-alltime')
+  pipeline.push('global-alltime')
+  return pipeline
+}
+
+function nextStageInPipeline(pipeline, currentStage) {
+  const pos = pipeline.indexOf(currentStage)
+  if (pos < 0 || pos + 1 >= pipeline.length) return null
+  return pipeline[pos + 1]
+}
+
 const VIDEO_MODEL_BASE_RE = /\b(wan|hunyuan\s*video|ltxv?|ltx-?\d|minimax|hailuo|kling|veo|sora|seedance|cogvideo\w*|mochi|svd|animatediff|framepack|skyreels|cosmos|video|i2v|t2v)\b/i
 
-async function searchModelsForTerms({ terms, excludeTerms = [], rating, mediaType = 'image', fetchImpl }) {
+async function searchModelsForTerms({
+  terms,
+  excludeTerms = [],
+  rating,
+  mediaType = 'image',
+  includeMode = 'and',
+  fetchImpl,
+}) {
+  const mode = normalizeInspirationIncludeMode(includeMode)
   const endpoint = rating === 'nsfw' ? CIVITAI_RED_MODELS_ENDPOINT : CIVITAI_MODELS_ENDPOINT
-  const queries = terms.slice(0, 2)
+  const querySet = new Set()
+  if (mode === 'and' && terms.length >= 2) {
+    // 组合检索优先找出同时包含多个关键词的专攻模型，再补前两个单词检索。
+    querySet.add(terms.slice(0, 3).join(' '))
+    for (const term of terms.slice(0, 2)) querySet.add(term)
+  } else {
+    for (const term of terms.slice(0, 3)) querySet.add(term)
+  }
+  const queries = [...querySet]
   const settled = await Promise.allSettled(
     queries.map(async (term) => {
       const url = new URL(endpoint)
@@ -412,7 +529,8 @@ async function searchModelsForTerms({ terms, excludeTerms = [], rating, mediaTyp
       }
       const modelName = typeof model?.name === 'string' ? model.name : ''
       // 只认模型名整词命中的记录，避免 Civitai 子串检索把 "female" 或通用大模型当成 "male"。
-      const nameHitCount = terms.filter(t => textMatchesTerm(modelName, t)).length
+      const matchedTerms = terms.filter(t => textMatchesTerm(modelName, t))
+      const nameHitCount = matchedTerms.length
       if (nameHitCount === 0) continue
       const modelTags = Array.isArray(model?.tags)
         ? model.tags.map(t => (typeof t === 'string' ? t : t?.name || '')).filter(Boolean)
@@ -421,11 +539,53 @@ async function searchModelsForTerms({ terms, excludeTerms = [], rating, mediaTyp
         textMatchesTerm(modelName, exc) || modelTags.some(tag => textMatchesTerm(tag, exc))
       ))) continue
       seen.add(versionId)
-      scored.push({ versionId, nameHitCount })
+      scored.push({ versionId, nameHitCount, firstTerm: matchedTerms[0] })
     }
   }
-  scored.sort((a, b) => b.nameHitCount - a.nameHitCount)
-  return scored.slice(0, 6).map(x => x.versionId)
+  if (mode === 'and' && terms.length >= 2) {
+    // AND 模式下只采纳同时命中多个关键词的模型，避免单关键词大模型稀释召回并浪费翻页预算。
+    const allMatch = scored.filter(entry => entry.nameHitCount === terms.length)
+    if (allMatch.length > 0) {
+      return allMatch.slice(0, 6).map(x => x.versionId)
+    }
+    if (terms.length >= 3) {
+      const multiMatch = scored
+        .filter(entry => entry.nameHitCount >= 2)
+        .sort((a, b) => b.nameHitCount - a.nameHitCount)
+      if (multiMatch.length > 0) return multiMatch.slice(0, 6).map(x => x.versionId)
+    }
+    return []
+  }
+
+  // OR 模式：高命中数优先；命中数相同时按首发匹配词轮询交错，防止单个热门词垄断前 6 个模型。
+  const byHitCount = new Map()
+  for (const entry of scored) {
+    if (!byHitCount.has(entry.nameHitCount)) byHitCount.set(entry.nameHitCount, new Map())
+    const termBuckets = byHitCount.get(entry.nameHitCount)
+    if (!termBuckets.has(entry.firstTerm)) termBuckets.set(entry.firstTerm, [])
+    termBuckets.get(entry.firstTerm).push(entry)
+  }
+  const ordered = []
+  for (const hitCount of [...byHitCount.keys()].sort((a, b) => b - a)) {
+    const termBuckets = byHitCount.get(hitCount)
+    const keys = terms.filter(term => termBuckets.has(term))
+    let round = 0
+    while (ordered.length < 6) {
+      let picked = false
+      for (const key of keys) {
+        const list = termBuckets.get(key)
+        if (round < list.length) {
+          ordered.push(list[round].versionId)
+          picked = true
+          if (ordered.length >= 6) break
+        }
+      }
+      if (!picked) break
+      round += 1
+    }
+    if (ordered.length >= 6) break
+  }
+  return ordered
 }
 
 const tagSuggestCache = new Map()
@@ -539,7 +699,7 @@ async function fetchUpstream(options = {}) {
   const rating = normalizeInspirationRating(options.rating ?? options.nsfw)
   const sort = INSPIRATION_SORTS.includes(options.sort) ? options.sort : 'Most Reactions'
   const period = INSPIRATION_PERIODS.includes(options.period) ? options.period : 'Month'
-  let cursor = typeof options.cursor === 'string' ? options.cursor.trim() : ''
+  const cursor = typeof options.cursor === 'string' ? options.cursor.trim() : ''
   const desired = Math.min(48, Math.max(8, Math.round(Number(options.limit) || 24)))
   const fetchImpl = typeof options.fetchImpl === 'function' ? options.fetchImpl : fetch
   const includeTerms = Array.isArray(options.includeTerms)
@@ -548,145 +708,308 @@ async function fetchUpstream(options = {}) {
   const excludeTerms = Array.isArray(options.excludeTerms)
     ? options.excludeTerms
     : normalizeFilterTerms(options.exclude)
+  const includeMode = normalizeInspirationIncludeMode(options.includeMode)
   const hasFilter = includeTerms.length > 0 || excludeTerms.length > 0
   const endpoint = rating === 'nsfw' ? CIVITAI_RED_IMAGES_ENDPOINT : CIVITAI_IMAGES_ENDPOINT
-  const startedAt = Date.now()
-  const seen = new Set()
-  const items = []
 
-  // 两步式通用检索：当存在 include 关键词时，优先通过 /models?query= 定位名称整词命中的模型流。
-  let modelState = decodeModelCursor(cursor)
-  const startedFromInitial = !cursor
-  if (!modelState && !cursor && includeTerms.length > 0) {
-    const modelIds = await searchModelsForTerms({ terms: includeTerms, excludeTerms, rating, mediaType, fetchImpl })
-    if (modelIds.length > 0) {
-      modelState = { ids: modelIds, idx: 0, c: '' }
-    }
-  }
-
-  const minFilteredReady = hasFilter ? Math.min(desired, 12) : desired
-
-  if (modelState) {
-    let { ids, idx, c } = modelState
-    let nextModelCursor = null
-    let stepped = 0
-    const modelBudgetMs = startedFromInitial ? Math.min(FILTER_BUDGET_MS, 9_000) : FILTER_BUDGET_MS
-    while (idx < ids.length && stepped < 4 && items.length < minFilteredReady) {
-      if (stepped > 0 && Date.now() - startedAt >= modelBudgetMs) {
-        nextModelCursor = encodeModelCursor({ ids, idx, c })
-        break
-      }
-      if (stepped >= 2 && items.length > 0) {
-        nextModelCursor = encodeModelCursor({ ids, idx, c })
-        break
-      }
-      stepped += 1
-      let payload
-      try {
-        payload = await fetchUpstreamPage({
-          endpoint,
-          upstreamLimit: 60,
-          sort,
-          period: 'AllTime',
-          rating,
-          mediaType,
-          cursor: c,
-          modelVersionId: ids[idx],
-          withTags: true,
-          fetchImpl,
-        })
-      } catch (error) {
-        if (items.length > 0) {
-          nextModelCursor = encodeModelCursor({ ids, idx, c })
-          break
-        }
-        if (idx + 1 < ids.length) {
-          idx += 1
-          c = ''
-          continue
-        }
-        throw error
-      }
-      const rawItems = Array.isArray(payload?.items) ? payload.items : []
-      for (const raw of rawItems) {
-        const normalized = normalizeCivitaiItem(raw, { mediaType, rating })
-        if (!normalized || seen.has(normalized.id)) continue
-        if (!matchesInspirationTerms(normalized, { includeTerms, excludeTerms })) continue
-        seen.add(normalized.id)
-        items.push(normalized)
-      }
-      const nextC = typeof payload?.metadata?.nextCursor === 'string' && payload.metadata.nextCursor
-        ? payload.metadata.nextCursor
-        : ''
-      if (nextC) {
-        c = nextC
-        nextModelCursor = encodeModelCursor({ ids, idx, c })
-      } else if (idx + 1 < ids.length) {
-        idx += 1
-        c = ''
-        nextModelCursor = encodeModelCursor({ ids, idx, c })
-      } else {
-        nextModelCursor = null
-        break
-      }
-    }
-    const shouldFallbackGlobal = startedFromInitial
-      && (items.length === 0 || (items.length < minFilteredReady && !nextModelCursor))
-    if (!shouldFallbackGlobal && (items.length > 0 || !startedFromInitial)) {
-      return {
-        source: 'civitai',
-        mediaType,
-        rating,
-        sort,
-        period,
-        items,
-        nextCursor: nextModelCursor,
-      }
-    }
-    cursor = ''
-  }
-
-  // 视频条目带 prompt 的比例约 40%~50%（静态图约 65%~85%），启用关键词筛选时放大单页拉取量并降低首返门槛，避免多次串行等待。
-  const upstreamLimit = hasFilter
-    ? (rating === 'nsfw' ? 80 : 60)
-    : (mediaType === 'video'
-        ? Math.min(100, Math.max(64, Math.ceil(desired * 2.5)))
-        : Math.min(100, Math.max(40, Math.ceil(desired * 1.6))))
-  const maxPages = hasFilter ? 3 : 1
-  let nextCursor = null
-
-  for (let page = 0; page < maxPages; page++) {
-    if (page > 0 && Date.now() - startedAt >= FILTER_BUDGET_MS) break
-    let payload
-    try {
-      payload = await fetchUpstreamPage({
-        endpoint,
-        upstreamLimit,
-        sort,
-        period,
-        rating,
-        mediaType,
-        cursor,
-        withTags: true,
-        fetchImpl,
-      })
-    } catch (error) {
-      if (page > 0) break
-      throw error
-    }
+  if (!hasFilter) {
+    // 视频条目带 prompt 的比例约 40%~50%（静态图约 65%~85%），未筛选时按单页放大拉取量以保证首屏饱满。
+    const upstreamLimit = mediaType === 'video'
+      ? Math.min(100, Math.max(64, Math.ceil(desired * 2.5)))
+      : Math.min(100, Math.max(40, Math.ceil(desired * 1.6)))
+    const payload = await fetchUpstreamPage({
+      endpoint,
+      upstreamLimit,
+      sort,
+      period,
+      rating,
+      mediaType,
+      cursor,
+      withTags: true,
+      fetchImpl,
+    })
+    const seen = new Set()
+    const items = []
     const rawItems = Array.isArray(payload?.items) ? payload.items : []
     for (const raw of rawItems) {
       const normalized = normalizeCivitaiItem(raw, { mediaType, rating })
       if (!normalized || seen.has(normalized.id)) continue
-      if (!matchesInspirationTerms(normalized, { includeTerms, excludeTerms })) continue
       seen.add(normalized.id)
       items.push(normalized)
     }
-    nextCursor = typeof payload?.metadata?.nextCursor === 'string' && payload.metadata.nextCursor
+    const nextCursor = typeof payload?.metadata?.nextCursor === 'string' && payload.metadata.nextCursor
       ? payload.metadata.nextCursor
       : null
-    if (!nextCursor || items.length >= minFilteredReady || (hasFilter && page >= 1 && items.length > 0)) break
-    cursor = nextCursor
+    return {
+      source: 'civitai',
+      mediaType,
+      rating,
+      sort,
+      period,
+      includeMode,
+      items,
+      nextCursor,
+      periodFallbackUsed: false,
+    }
+  }
+
+  // 四阶段优先瀑布：model-period -> global-period -> model-alltime -> global-alltime
+  // 确保始终先展示当前时间范围内的匹配作品，不足或耗尽后再平滑补充 AllTime 并去重。
+  const startedAt = Date.now()
+  const minFilteredReady = Math.min(desired, 18)
+  const periodKeepThreshold = Math.min(minFilteredReady, Math.max(6, Math.ceil(desired * 0.5)))
+
+  let modelState = decodeModelCursor(cursor)
+  let ids = modelState ? modelState.ids : []
+  let idx = modelState ? modelState.idx : 0
+  let c = modelState ? modelState.c : cursor
+  let pipeline = buildFilterPipeline(ids, period)
+  let stage = modelState
+    ? (pipeline.includes(modelState.s) ? modelState.s : pipeline[0])
+    : null
+
+  if (!modelState && !cursor && includeTerms.length > 0) {
+    ids = await searchModelsForTerms({
+      terms: includeTerms,
+      excludeTerms,
+      rating,
+      mediaType,
+      includeMode,
+      fetchImpl,
+    })
+    pipeline = buildFilterPipeline(ids, period)
+    stage = pipeline[0]
+    idx = 0
+    c = ''
+  } else if (!stage) {
+    // 兼容非 m: 前缀的普通续页游标。
+    stage = period === 'AllTime' ? 'global-alltime' : 'global-period'
+  }
+
+  const periodSeen = new Set(modelState?.seen ? modelState.seen : [])
+  const seen = new Set(periodSeen)
+  const items = []
+  let periodFallbackUsed = false
+  let anyRequestSucceeded = false
+  let lastError = null
+  let nextCursor = null
+
+  const rememberSeen = (id, isPeriodStage) => {
+    seen.add(id)
+    if (isPeriodStage || periodSeen.size < MAX_CURSOR_SEEN_IDS) {
+      periodSeen.add(id)
+    }
+  }
+
+  while (stage && items.length < minFilteredReady) {
+    if (Date.now() - startedAt >= FILTER_BUDGET_MS && anyRequestSucceeded) {
+      nextCursor = encodeModelCursor({ s: stage, ids, idx, c, seen: periodSeen })
+      break
+    }
+
+    const isModelStage = stage === 'model-period' || stage === 'model-alltime'
+    const isPeriodStage = stage === 'model-period' || stage === 'global-period'
+    const isFallbackStage = period !== 'AllTime' && !isPeriodStage
+    const stagePeriod = isPeriodStage ? period : 'AllTime'
+    const stageStartedAt = Date.now()
+    const stageItemsStart = items.length
+
+    if (isModelStage) {
+      let stepped = 0
+      let pausedWithCursor = false
+      while (idx < ids.length && stepped < MAX_MODEL_STEPS_PER_STAGE && items.length < minFilteredReady) {
+        if (stepped > 0 && (Date.now() - stageStartedAt >= MODEL_STAGE_BUDGET_MS || Date.now() - startedAt >= FILTER_BUDGET_MS)) {
+          // 若当前模型阶段已拿到足够多条目，保留游标续翻；否则转入下一阶段（如全局流）兜底。
+          if (items.length > stageItemsStart) {
+            nextCursor = encodeModelCursor({ s: stage, ids, idx, c, seen: periodSeen })
+            pausedWithCursor = true
+          }
+          break
+        }
+        stepped += 1
+        let payload
+        try {
+          payload = await fetchUpstreamPage({
+            endpoint,
+            upstreamLimit: FILTER_UPSTREAM_LIMIT,
+            sort,
+            period: stagePeriod,
+            rating,
+            mediaType,
+            cursor: c,
+            modelVersionId: ids[idx],
+            withTags: true,
+            fetchImpl,
+          })
+          anyRequestSucceeded = true
+        } catch (error) {
+          lastError = error
+          if (idx + 1 < ids.length) {
+            idx += 1
+            c = ''
+            continue
+          }
+          break
+        }
+
+        const rawItems = Array.isArray(payload?.items) ? payload.items : []
+        for (const raw of rawItems) {
+          const normalized = normalizeCivitaiItem(raw, { mediaType, rating })
+          if (!normalized || seen.has(normalized.id)) continue
+          if (!matchesInspirationTerms(normalized, { includeTerms, excludeTerms, includeMode })) continue
+          rememberSeen(normalized.id, isPeriodStage)
+          if (isFallbackStage) {
+            periodFallbackUsed = true
+            items.push({ ...normalized, periodScope: 'alltime' })
+          } else if (period !== 'AllTime') {
+            items.push({ ...normalized, periodScope: 'period' })
+          } else {
+            items.push(normalized)
+          }
+        }
+
+        const rawNextC = typeof payload?.metadata?.nextCursor === 'string' && payload.metadata.nextCursor
+          ? payload.metadata.nextCursor
+          : ''
+        const nextC = rawNextC && rawNextC !== c ? rawNextC : ''
+
+        if (nextC) {
+          c = nextC
+          if (items.length >= minFilteredReady) {
+            nextCursor = encodeModelCursor({ s: stage, ids, idx, c, seen: periodSeen })
+            pausedWithCursor = true
+            break
+          }
+        } else if (idx + 1 < ids.length) {
+          idx += 1
+          c = ''
+          if (items.length >= minFilteredReady) {
+            nextCursor = encodeModelCursor({ s: stage, ids, idx, c, seen: periodSeen })
+            pausedWithCursor = true
+            break
+          }
+        } else {
+          c = ''
+          idx = ids.length
+          break
+        }
+      }
+
+      if (pausedWithCursor) break
+      if (items.length >= minFilteredReady) {
+        if (idx < ids.length) {
+          nextCursor = encodeModelCursor({ s: stage, ids, idx, c, seen: periodSeen })
+        } else {
+          const following = nextStageInPipeline(pipeline, stage)
+          nextCursor = following
+            ? encodeModelCursor({ s: following, ids, idx: 0, c: '', seen: periodSeen })
+            : null
+        }
+        break
+      }
+      if (idx < ids.length && stepped >= MAX_MODEL_STEPS_PER_STAGE && items.length >= periodKeepThreshold) {
+        nextCursor = encodeModelCursor({ s: stage, ids, idx, c, seen: periodSeen })
+        break
+      }
+      // 本模型阶段已耗尽或命中偏少，进入下一阶段（优先 global-period，再 AllTime）。
+      stage = nextStageInPipeline(pipeline, stage)
+      idx = 0
+      c = ''
+      continue
+    }
+
+    // 全局 /images 阶段（global-period 或 global-alltime）
+    const maxPages = isPeriodStage ? MAX_GLOBAL_PERIOD_PAGES : MAX_GLOBAL_ALLTIME_PAGES
+    let stageExhausted = false
+    let page = 0
+    for (; page < maxPages && items.length < minFilteredReady; page += 1) {
+      if (page > 0 && Date.now() - startedAt >= FILTER_BUDGET_MS) break
+      let payload
+      try {
+        payload = await fetchUpstreamPage({
+          endpoint,
+          upstreamLimit: FILTER_UPSTREAM_LIMIT,
+          sort,
+          period: stagePeriod,
+          rating,
+          mediaType,
+          cursor: c,
+          withTags: true,
+          fetchImpl,
+        })
+        anyRequestSucceeded = true
+      } catch (error) {
+        lastError = error
+        if (!anyRequestSucceeded && isPeriodStage) throw error
+        stageExhausted = true
+        break
+      }
+
+      const rawItems = Array.isArray(payload?.items) ? payload.items : []
+      for (const raw of rawItems) {
+        const normalized = normalizeCivitaiItem(raw, { mediaType, rating })
+        if (!normalized || seen.has(normalized.id)) continue
+        if (!matchesInspirationTerms(normalized, { includeTerms, excludeTerms, includeMode })) continue
+        rememberSeen(normalized.id, isPeriodStage)
+        if (isFallbackStage) {
+          periodFallbackUsed = true
+          items.push({ ...normalized, periodScope: 'alltime' })
+        } else if (period !== 'AllTime') {
+          items.push({ ...normalized, periodScope: 'period' })
+        } else {
+          items.push(normalized)
+        }
+      }
+
+      const rawNextC = typeof payload?.metadata?.nextCursor === 'string' && payload.metadata.nextCursor
+        ? payload.metadata.nextCursor
+        : ''
+      if (!rawNextC || rawNextC === c) {
+        c = ''
+        stageExhausted = true
+        break
+      }
+      c = rawNextC
+    }
+
+    if (items.length >= minFilteredReady) {
+      if (!stageExhausted && c) {
+        nextCursor = encodeModelCursor({ s: stage, ids, idx: 0, c, seen: periodSeen })
+      } else {
+        const following = nextStageInPipeline(pipeline, stage)
+        nextCursor = following
+          ? encodeModelCursor({ s: following, ids, idx: 0, c: '', seen: periodSeen })
+          : null
+      }
+      break
+    }
+
+    if (isPeriodStage && !stageExhausted && c) {
+      // 当前时间范围已扫完多页仍有后续游标：命中足够时保留在当前时间范围续翻，过少时平滑补充 AllTime。
+      if (items.length >= periodKeepThreshold) {
+        nextCursor = encodeModelCursor({ s: stage, ids, idx: 0, c, seen: periodSeen })
+        break
+      }
+      stage = nextStageInPipeline(pipeline, stage)
+      idx = 0
+      c = ''
+      continue
+    }
+
+    if (!isPeriodStage && !stageExhausted && c) {
+      // global-alltime 达本轮页数/时间预算但仍有后续游标。
+      nextCursor = encodeModelCursor({ s: stage, ids, idx: 0, c, seen: periodSeen })
+      break
+    }
+
+    // 当前阶段已耗尽，尝试进入下一阶段。
+    stage = nextStageInPipeline(pipeline, stage)
+    idx = 0
+    c = ''
+  }
+
+  if (!anyRequestSucceeded && lastError) {
+    throw lastError
   }
 
   return {
@@ -695,7 +1018,9 @@ async function fetchUpstream(options = {}) {
     rating,
     sort,
     period,
+    includeMode,
     items,
     nextCursor,
+    periodFallbackUsed,
   }
 }

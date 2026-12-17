@@ -4,6 +4,7 @@
 
 import { AUTO_SWITCH_PROVIDER_ORDER } from '../../shared/contract.js'
 import { isCustomModelPresetId, parseBaseModelUrl } from '../../shared/custom-models.js'
+import { normalizeInspirationIncludeMode } from '../../shared/inspiration-cache.js'
 import { DEFAULT_RATIOS } from '../studio/presets.js'
 import { inpaintOnlyOf, presetAvailableForProvider, presetProvidersOf } from './preset.js'
 
@@ -458,14 +459,18 @@ function itemMatchesFilterTerm(item, term) {
 /**
  * 本地灵感过滤（用于收藏视图即时按包含/屏蔽词筛选，与服务端逻辑对齐）。
  */
-export function matchesInspirationFilterTerms(item, { include = [], exclude = [] } = {}) {
+export function matchesInspirationFilterTerms(item, { include = [], exclude = [], includeMode = 'and' } = {}) {
   const exc = Array.isArray(exclude) ? exclude : []
   const inc = Array.isArray(include) ? include : []
   if (exc.length > 0 && exc.some((term) => itemMatchesFilterTerm(item, term))) {
     return false
   }
-  if (inc.length > 0 && !inc.some((term) => itemMatchesFilterTerm(item, term))) {
-    return false
+  if (inc.length > 0) {
+    const mode = normalizeInspirationIncludeMode(includeMode)
+    const matched = mode === 'or'
+      ? inc.some((term) => itemMatchesFilterTerm(item, term))
+      : inc.every((term) => itemMatchesFilterTerm(item, term))
+    if (!matched) return false
   }
   return true
 }

@@ -41,7 +41,7 @@ AIGC Studio puts the whole workbench on your machine. The UI, gallery, version t
 
 ### 1. Start from the Inspiration Wall, iterate with full control
 
-An empty canvas opens directly onto the **Inspiration Wall**: a multi-column masonry feed of public generations with sorting (trending, collected, newest), tag-autocomplete filtering, SFW/NSFW toggle, and local bookmarks. Click any image for a split view of artwork and full prompt metadata; one click on **Remix** copies the prompt, aspect ratio, matching model, and associated LoRAs straight into the form (with local cache fallback when offline).
+An empty canvas opens directly onto the **Inspiration Wall**: a multi-column masonry feed of public generations with sorting (trending, collected, newest), tag include/exclude filtering with autocomplete (match all or any, prioritizing the selected time window with all-time backfill), SFW/NSFW toggle, and local bookmarks. Click any image for a split view of artwork and full prompt metadata; one click on **Remix** copies the prompt, aspect ratio, matching model, and associated LoRAs straight into the form (with local cache fallback when offline).
 
 When writing prompts yourself, a built-in **30,199-entry bilingual tag lexicon** and real-time autocomplete work without any external LLM. Or describe what you want in plain language and let the **Creative Assistant** assemble an editable proposal card (model, references, LoRAs, steps) for your approval before anything runs. The assistant supports 12 providers including DeepSeek, Kimi, Qwen, SiliconFlow, OpenRouter, Gemini, OpenAI, Anthropic, and local Ollama.
 

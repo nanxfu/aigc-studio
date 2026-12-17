@@ -297,7 +297,7 @@ export function createInspirationBookmarks({
   }
 
   return {
-    async list({ mediaType, rating, include, exclude } = {}) {
+    async list({ mediaType, rating, include, exclude, includeMode } = {}) {
       await ready
       const cachedThumbs = await scanCachedThumbIds()
       const hasTypeFilter = mediaType === 'image' || mediaType === 'video'
@@ -310,7 +310,7 @@ export function createInspirationBookmarks({
       for (const item of items) {
         if (hasTypeFilter && item.mediaType !== mediaType) continue
         if (hasRatingFilter && item.rating !== rating) continue
-        if (hasTermFilter && !matchesInspirationTerms(item, { includeTerms, excludeTerms })) continue
+        if (hasTermFilter && !matchesInspirationTerms(item, { includeTerms, excludeTerms, includeMode })) continue
         filtered.push({
           ...item,
           hasLocalThumb: cachedThumbs.has(item.id),
