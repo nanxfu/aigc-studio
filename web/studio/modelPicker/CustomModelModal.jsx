@@ -53,6 +53,7 @@ function CustomModelModalInner({
 
   const panelRef = React.useRef(null)
   const closeRef = React.useRef(null)
+  const tabRefs = React.useRef({ url: null, local: null })
   const autoInspectedUrlRef = React.useRef('')
   const inspectMutation = useInspectCustomModelMutation()
   const saveMutation = useSaveCustomModelMutation()
@@ -60,6 +61,31 @@ function CustomModelModalInner({
 
   const busy = inspectMutation.isPending || saveMutation.isPending || downloadMutation.isPending
   const canPickLocalFile = typeof desktop().pickFile === 'function'
+
+  function switchMode(nextMode) {
+    if (busy || nextMode === mode) return
+    setMode(nextMode)
+    setDraft(null)
+    setCandidates([])
+    setErrorMsg('')
+    setErrorCode('')
+  }
+
+  function handleTabKeyDown(event) {
+    const nextMode = event.key === 'ArrowRight' || event.key === 'ArrowDown'
+      ? (mode === 'url' ? 'local' : 'url')
+      : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+        ? (mode === 'url' ? 'local' : 'url')
+        : event.key === 'Home'
+          ? 'url'
+          : event.key === 'End'
+            ? 'local'
+            : null
+    if (!nextMode) return
+    event.preventDefault()
+    switchMode(nextMode)
+    tabRefs.current[nextMode]?.focus()
+  }
 
   useFocusTrap({
     panelRef,
@@ -179,22 +205,22 @@ function CustomModelModalInner({
       className="ofs-modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label={t('studio.customModels.modalTitle')}
+      aria-labelledby="ofs-custom-model-title"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) onClose?.()
       }}
     >
       <div className="ofs-modal ofs-custom-model-modal" ref={panelRef}>
         <div className="ofs-modal-head">
-          <h3>{t('studio.customModels.modalTitle')}</h3>
+          <h3 id="ofs-custom-model-title">{t('studio.customModels.modalTitle')}</h3>
           <button
             ref={closeRef}
             type="button"
             className="ofs-modal-close"
-            aria-label={t('common.close')}
+            aria-label={t('window.close')}
             onClick={() => !busy && onClose?.()}
           >
-            <Icon name="x" size={14} />
+            <Icon name="close" size={14} />
           </button>
         </div>
 
@@ -205,40 +231,50 @@ function CustomModelModalInner({
           </div>
         ) : null}
 
-        <div className="ofs-custom-model-tabs" role="tablist">
+        <div
+          className="ofs-custom-model-tabs"
+          role="tablist"
+          aria-label={t('studio.customModels.methodLabel')}
+          onKeyDown={handleTabKeyDown}
+        >
           <button
+            ref={(node) => { tabRefs.current.url = node }}
             type="button"
             role="tab"
-            aria-selected={mode === 'url' ? 'true' : 'false'}
+            id="ofs-custom-model-tab-url"
+            aria-selected={mode === 'url'}
+            aria-controls="ofs-custom-model-panel"
+            tabIndex={mode === 'url' ? 0 : -1}
             className={`ofs-model-tab${mode === 'url' ? ' is-on' : ''}`}
-            onClick={() => {
-              setMode('url')
-              setDraft(null)
-              setCandidates([])
-              setErrorMsg('')
-              setErrorCode('')
-            }}
+            disabled={busy}
+            onClick={() => switchMode('url')}
           >
             {t('studio.customModels.tabUrl')}
           </button>
           <button
+            ref={(node) => { tabRefs.current.local = node }}
             type="button"
             role="tab"
-            aria-selected={mode === 'local' ? 'true' : 'false'}
+            id="ofs-custom-model-tab-local"
+            aria-selected={mode === 'local'}
+            aria-controls="ofs-custom-model-panel"
+            tabIndex={mode === 'local' ? 0 : -1}
             className={`ofs-model-tab${mode === 'local' ? ' is-on' : ''}`}
-            onClick={() => {
-              setMode('local')
-              setDraft(null)
-              setCandidates([])
-              setErrorMsg('')
-              setErrorCode('')
-            }}
+            disabled={busy}
+            onClick={() => switchMode('local')}
           >
             {t('studio.customModels.tabLocal')}
           </button>
         </div>
 
-        <form className="ofs-custom-model-form" onSubmit={handleInspect}>
+        <form
+          id="ofs-custom-model-panel"
+          className="ofs-custom-model-form"
+          role="tabpanel"
+          aria-labelledby={`ofs-custom-model-tab-${mode}`}
+          aria-busy={inspectMutation.isPending}
+          onSubmit={handleInspect}
+        >
           {mode === 'url' ? (
             <label className="ofs-field">
               <span>{t('studio.customModels.urlLabel')}</span>
@@ -251,7 +287,13 @@ function CustomModelModalInner({
                   disabled={busy}
                   required
                 />
-                <button type="submit" className="ofs-btn is-primary" disabled={busy || !urlInput.trim()}>
+                <button
+                  type="submit"
+                  className="ofs-btn is-primary"
+                  disabled={busy || !urlInput.trim()}
+                  aria-busy={inspectMutation.isPending}
+                >
+                  {inspectMutation.isPending ? <span className="ofs-custom-model-spinner" aria-hidden="true" /> : null}
                   {inspectMutation.isPending ? t('studio.customModels.inspecting') : t('studio.customModels.inspect')}
                 </button>
               </div>
@@ -279,7 +321,13 @@ function CustomModelModalInner({
                     {t('studio.customModels.browseFile')}
                   </button>
                 ) : null}
-                <button type="submit" className="ofs-btn is-primary" disabled={busy || !pathInput.trim()}>
+                <button
+                  type="submit"
+                  className="ofs-btn is-primary"
+                  disabled={busy || !pathInput.trim()}
+                  aria-busy={inspectMutation.isPending}
+                >
+                  {inspectMutation.isPending ? <span className="ofs-custom-model-spinner" aria-hidden="true" /> : null}
                   {inspectMutation.isPending ? t('studio.customModels.inspecting') : t('studio.customModels.inspect')}
                 </button>
               </div>
@@ -307,7 +355,7 @@ function CustomModelModalInner({
         ) : null}
 
         {draft ? (
-          <div className="ofs-custom-model-preview">
+          <div className="ofs-custom-model-preview" aria-busy={saveMutation.isPending || downloadMutation.isPending}>
             {draft.warning ? (
               <div className="ofs-custom-model-warning" role="status">
                 <span>{draft.warning}</span>
@@ -382,7 +430,7 @@ function CustomModelModalInner({
 
             <div className="ofs-modal-actions">
               <button type="button" className="ofs-btn" onClick={() => onClose?.()} disabled={busy}>
-                {t('common.cancel')}
+                {t('studio.settings.cancel')}
               </button>
               {canDownloadNow ? (
                 <button

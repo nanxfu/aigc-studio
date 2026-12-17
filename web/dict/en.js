@@ -2570,6 +2570,7 @@ export const en = {
   'studio.customModels.groupTitle': 'Custom Models',
   'studio.customModels.add': 'Add Custom Model',
   'studio.customModels.modalTitle': 'Add Custom Base Model (Image / Video)',
+  'studio.customModels.methodLabel': 'Import method',
   'studio.customModels.tabUrl': 'Import from URL',
   'studio.customModels.tabLocal': 'Local File Reference',
   'studio.customModels.urlLabel': 'Model URL (Civitai / HuggingFace / ModelScope)',

@@ -280,4 +280,25 @@ describe('Custom models UI', () => {
     expect(savedPayload?.card?.fileName).toBe('model-q8.gguf')
     expect(savedPayload?.card?.sha256).toBe('2'.repeat(64))
   })
+
+  it('switches import tabs with arrow keys and exposes one selected tab stop', () => {
+    renderWithQuery(
+      <CustomModelModal
+        open={true}
+        t={t}
+        onClose={() => {}}
+      />,
+    )
+
+    const urlTab = screen.getByRole('tab', { name: 'studio.customModels.tabUrl' })
+    const localTab = screen.getByRole('tab', { name: 'studio.customModels.tabLocal' })
+
+    expect(urlTab).toHaveAttribute('tabindex', '0')
+    expect(localTab).toHaveAttribute('tabindex', '-1')
+    fireEvent.keyDown(urlTab, { key: 'ArrowRight' })
+    expect(localTab).toHaveAttribute('aria-selected', 'true')
+    expect(localTab).toHaveAttribute('tabindex', '0')
+    expect(urlTab).toHaveAttribute('tabindex', '-1')
+    expect(localTab).toHaveFocus()
+  })
 })

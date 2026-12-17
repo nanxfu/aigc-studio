@@ -2364,6 +2364,7 @@ export const zh = {
   'studio.customModels.groupTitle': '自定义模型',
   'studio.customModels.add': '添加自定义模型',
   'studio.customModels.modalTitle': '添加自定义底模（生图 / 视频）',
+  'studio.customModels.methodLabel': '导入方式',
   'studio.customModels.tabUrl': '在线链接导入',
   'studio.customModels.tabLocal': '本地文件引用',
   'studio.customModels.urlLabel': '模型链接（Civitai / HuggingFace / ModelScope）',
