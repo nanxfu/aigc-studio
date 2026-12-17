@@ -518,6 +518,22 @@
   position: relative;
   display: flex;
   align-items: center;
+  gap: 6px;
+}
+
+.ofs-update-readonly-pill {
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  border-color: color-mix(in oklab, var(--ofs-warn) 55%, var(--ofs-line));
+  background: color-mix(in oklab, var(--ofs-warn) 14%, var(--ofs-surface));
+  color: var(--ofs-text);
+  white-space: nowrap;
+}
+
+.ofs-update-readonly-pill:hover {
+  border-color: var(--ofs-warn);
+  background: color-mix(in oklab, var(--ofs-warn) 24%, var(--ofs-surface));
 }
 
 .ofs-update-entry-dot {

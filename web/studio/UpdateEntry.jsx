@@ -147,6 +147,16 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
         <Icon name="download" size={16} className={checking || downloading || applying ? 'ofs-spin' : ''} />
         {state?.hasUpdate ? <span className="ofs-update-dot ofs-update-entry-dot" aria-hidden="true" /> : null}
       </button>
+      {state?.hasUpdate && readonly && state?.releaseUrl ? (
+        <button
+          type="button"
+          className="ofs-chip ofs-update-readonly-pill"
+          onClick={() => update.openRelease(state.releaseUrl)}
+          title={t('studio.update.action.openRelease')}
+        >
+          {formatText(t('studio.update.action.newVersionPill'), { version: state.latest || '' })}
+        </button>
+      ) : null}
 
       {presence.mounted ? (
         <div
