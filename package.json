@@ -1,6 +1,6 @@
 {
   "name": "aigc-studio",
-  "version": "0.24.1",
+  "version": "0.25.0",
   "private": true,
   "type": "module",
   "description": "AIGC Studio — local-first personal AIGC desktop workbench (image / video / 3D / asset workshop) with pluggable local and cloud GPU compute",

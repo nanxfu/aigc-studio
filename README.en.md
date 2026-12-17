@@ -9,7 +9,7 @@
 **A local-first personal AIGC desktop workbench—your library and post-processing stay on disk, your compute plugs in per task.**<br/>
 No Python, PyTorch, or ComfyUI setup required. Run everyday generation offline on your own GPU, borrow per-second cloud GPUs or APIs when heavier video and 3D jobs need more VRAM, and keep every image, video, model, and parameter file on your own drive.
 
-[![Version](https://img.shields.io/badge/Version-0.24.1-blue?style=flat-square)](https://github.com/nanxfu/aigc-studio/releases)
+[![Version](https://img.shields.io/badge/Version-0.25.0-blue?style=flat-square)](https://github.com/nanxfu/aigc-studio/releases)
 [![Website](https://img.shields.io/badge/Website-aigc--studio--8rj.pages.dev%2Fen-e6613e?style=flat-square)](https://aigc-studio-8rj.pages.dev/en)
 [![Electron](https://img.shields.io/badge/Electron-Desktop-47848F?style=flat-square)](https://www.electronjs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-black?style=flat-square)](package.json)

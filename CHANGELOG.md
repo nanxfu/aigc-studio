@@ -1,6 +1,6 @@
 # 更新日志 (CHANGELOG)
 
-## Unreleased
+## 0.25.0 (2026-12-17)
 
 ### 自定义底模与灵感墙匹配及架构语义收口（2026-12-17）
 
@@ -31,6 +31,14 @@
 - **消除清晰度档位提示指代模糊与语义矛盾**：`web/studio/rail/FrameSection.jsx` 与 `web/dict/{zh,en}.js` 将不可用提示改为点名具体未开放档位（`{tiers}`）；精修启用提示改为仅在当前高分尺寸实际走精修时展示，并移除与后端拦截行为不符的“如后端不支持会自动停用”措辞。
 - **同步「灵感墙做同款」与「参数带回」的 `hiresFix` 状态**：`web/studio/hooks/useStudioForm.js` 统一收口 `applyRatio`、`applyResolutionTier`、`applyIntent` 与 `applyInspirationItem` 的 `hiresFix` 联动，避免做同款切换模型或回落 `1K` 后残留旧的精修状态。
 - 验证：新增 `web/__tests__/frame-section.test.tsx`，扩展 `test/generation-size.mjs` 与 `web/__tests__/inspiration-wall.test.tsx`；`npm run check`（16/16）与 `npm run typecheck` 全部通过。
+
+### 灵感墙、双轨更新、MCP 接入中心、反馈入口与体验打磨（2026-12-15 至 2026-12-16）
+
+- **灵感墙与 Civitai LoRA 一键配置**：新增 SFW / NSFW 内容分级切换、标签/关键词包含与屏蔽筛选（含联想补全与词边界匹配）、模型版本检索、作品收藏与本地缩略图缓存（`server/inspiration-bookmarks.js`），以及 Civitai LoRA 一键解析配置闭环与空态/404 打磨。
+- **冷/热双轨更新架构**：落地 `electron/updater/**`（`bundle-manager.mjs`、`hot-updater.mjs`、`shell-abi.mjs`、`signing-keys.mjs`、`tar.mjs`）、`.github/workflows/hot-release.yml`、`tools/check-shell-abi.mjs` 与 `tools/build-hot-bundle.mjs`，建立首个壳层基线 `SHELL_ABI=1`。
+- **MCP 接入设置中心与跨工程导出**：新增 `web/studio/settings/SettingsMcpSection.tsx` 与 `server/mcp-bridge.js`，支持自动检测并一键写入 Cursor / Claude Code / Claude Desktop / Windsurf / Antigravity 配置；`mcp/server.mjs` 支持 `exportTo` 跨工程直落盘与生成起步的端到端流水线；同步收敛算力供应商元数据与生命周期钩子。
+- **应用内反馈、主题皮肤与内置字体**：新增反馈弹窗、Host 代理与 D1 接口（`server/feedback.js`、`site/functions/api/feedback.js`、`web/studio/FeedbackModal.tsx`）；内置 `@fontsource-variable/inter` 与 `@fontsource-variable/jetbrains-mono`，新增「黑白灰工作室 / 书斋暖纸 / 暗房安全灯 / 工业档案」四套视觉主题并修复 `app-settings` 查询解包。
+- **E2EE 加固与界面交互打磨**：修复端到端加密通道明文降级并隔离多通道会话；局部重绘面板重构进左侧参数栏设计语言；资产工坊优化对比、缩放平移、版本与批量操作菜单；打磨弹窗动效、文案与首次引导交互。
 
 ## 0.24.1 (2026-12-15)
 
