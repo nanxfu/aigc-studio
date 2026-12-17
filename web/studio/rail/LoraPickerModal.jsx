@@ -33,6 +33,7 @@ import { desktop } from '../../runtime.js'
 import { useFocusTrap } from '../hooks/useFocusTrap.js'
 import { usePresence } from '../hooks/usePresence.js'
 import { Icon } from '../icons.jsx'
+import { CustomModelModal } from '../modelPicker/CustomModelModal.jsx'
 import {
   builtinSampleUrl,
   detectLoraUrlSource,
@@ -167,6 +168,7 @@ export function LoraPickerModal({
   const [onlyCompatibleCards, setOnlyCompatibleCards] = React.useState(false)
   const [dragOver, setDragOver] = React.useState(false)
   const [copiedTrigger, setCopiedTrigger] = React.useState(false)
+  const [customModelOpen, setCustomModelOpen] = React.useState(false)
   const tabsRef = React.useRef(null)
   const [tabThumb, setTabThumb] = React.useState({ left: 0, width: 0, ready: false })
 
@@ -1269,6 +1271,16 @@ export function LoraPickerModal({
                       })}
                     </button>
                   ) : null}
+                  {compatibility.reason === 'family' ? (
+                    <button
+                      type="button"
+                      className="ofs-chip"
+                      onClick={() => setCustomModelOpen(true)}
+                    >
+                      <Icon name="plus" size={12} />
+                      <span>{t('studio.customModels.addCompatibleBase')}</span>
+                    </button>
+                  ) : null}
                   {compatibility.reason === 'mode' && mode === 'quality' ? (
                     <button
                       type="button"
@@ -1589,6 +1601,17 @@ export function LoraPickerModal({
           </div>
         </footer>
       </div>
+      <CustomModelModal
+        open={customModelOpen}
+        t={t}
+        provider={provider}
+        onClose={() => setCustomModelOpen(false)}
+        onOpenSettings={
+          typeof onOpenSettings === 'function'
+            ? () => onOpenSettings(null, 'compute', { field: 'civitaiApiKey' })
+            : null
+        }
+      />
     </div>
   )
 

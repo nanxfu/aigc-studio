@@ -28,6 +28,7 @@ import { createKaggleRoutes } from './kaggle.js'
 import { createLibraryRoutes } from './library.js'
 import { createLlmModelRoutes } from './llm-models.js'
 import { createLocalGpuRoutes } from './local-gpu.js'
+import { createCustomModelsRoutes } from './custom-models.js'
 import { createLocalModelsRoutes } from './local-models.js'
 import { createLocalUpscaleRoutes } from './local-upscale.js'
 import { createLogRoutes } from './logs.js'
@@ -77,6 +78,7 @@ export function registerAllRoutes({
   hardwareProbe,
   localGpuSetup,
   loras,
+  customModels = null,
   kaggleLogin,
   colabLogin,
   updateChecker,
@@ -137,6 +139,12 @@ export function registerAllRoutes({
       environment: runtimeEnvironment,
       getHfToken: () => settings.current().hfToken,
       getCivitaiApiKey: () => settings.current().civitaiApiKey,
+    }),
+    ...createCustomModelsRoutes({
+      customModels,
+      getHfToken: () => settings.current().hfToken,
+      getCivitaiApiKey: () => settings.current().civitaiApiKey,
+      log,
     }),
     // 提示词路由（润色 / 意图解析）：意图的模型推荐按当前算力来源过滤，
     // 与 JobQueue 的 getProvider 同一份设置读数，切换来源后下一次解析即生效。

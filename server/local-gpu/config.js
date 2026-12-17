@@ -23,6 +23,7 @@ import {
   LOCAL_GPU_VARIANT_ASSETS,
   localGpuEngineOf,
 } from '../../shared/local-gpu-assets.js'
+import { customModelSharedRefs, isCustomModelPresetId } from '../../shared/custom-models.js'
 import { isPlainObject } from '../utils/object.js'
 
 const EXTRA_MODEL_PATH_KEYS = Object.freeze(['clipLPath', 'clipGPath', 't5xxlPath', 'llmPath', 'llmVisionPath', 'tokenizerPath'])
@@ -293,10 +294,51 @@ export function readLocalGpuConfig({ root = '', env = process.env } = {}) {
   }
 }
 
+let customModelPathResolver = null
+
+/** 注册本机自定义底模路径解析器（供 bridge / setup 解析 `custom:<id>`）。 */
+export function registerLocalCustomModelsResolver(fn) {
+  customModelPathResolver = typeof fn === 'function' ? fn : null
+}
+
+function resolveSharedDepFile(ref, modelsDir) {
+  if (!ref || !modelsDir) return ''
+  const hashSuffix = ref.split('-').pop()?.toLowerCase() || ''
+  for (const asset of Object.values(LOCAL_GPU_MODEL_ASSETS)) {
+    for (const file of asset?.files ?? []) {
+      if (hashSuffix && String(file.sha256 || '').toLowerCase().startsWith(hashSuffix)) {
+        const candidate = join(modelsDir, file.file)
+        if (existsSync(candidate)) return candidate
+      }
+    }
+  }
+  return ''
+}
+
 /** 按 presetId 解析实际应加载的模型路径；未在 models 映射且非默认本地预设则返回 null。 */
 export function resolveLocalGpuModel(config, presetId = '', variantId = '') {
   if (!config || typeof config !== 'object') return null
   const baseId = cleanString(presetId)
+  if (isCustomModelPresetId(baseId) && customModelPathResolver) {
+    const resolved = customModelPathResolver(baseId)
+    if (!resolved?.modelPath || !existsSync(resolved.modelPath)) return null
+    const extra = {}
+    let vaePath = ''
+    for (const dep of customModelSharedRefs(resolved.card)) {
+      const depPath = resolveSharedDepFile(dep.ref, resolved.modelsDir)
+      if (!depPath) continue
+      if (dep.key === 'vaePath') vaePath = depPath
+      else extra[dep.key] = depPath
+    }
+    return {
+      presetId: baseId,
+      variantId: '',
+      modelPath: resolved.modelPath,
+      vaePath,
+      splitDiffusion: Boolean(resolved.card?.format === 'gguf' || resolved.card?.archetype !== 'sdxl' || Object.keys(extra).length > 0),
+      ...extra,
+    }
+  }
   const requestedVariant = variantId || (!baseId ? config.defaultVariantId : '') || ''
   const id = localGpuModelKeyOf(baseId || config.defaultPreset, requestedVariant)
   const models = isPlainObject(config.models) ? config.models : {}

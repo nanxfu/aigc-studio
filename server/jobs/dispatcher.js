@@ -222,12 +222,13 @@ export async function executeJob(queue, job) {
         if (failure.code === 'stopped') {
           queue.log.warn(`canceled_by_stop jobId=${job.id} promptLen=${job.params.prompt.length}`)
         } else {
+          const elapsedBase = job.startedAt ? Date.parse(job.startedAt) : Date.parse(job.createdAt ?? '')
           queue.options.onJobTelemetry?.('generate_fail', {
             tool: job.tool ?? 'generate',
             provider: job.provider ?? '',
             presetId: job.presetId ?? '',
             errorCode: failure.code ?? 'unknown',
-            elapsedMs: job.startedAt ? Math.max(0, Date.now() - Date.parse(job.startedAt)) : 0,
+            elapsedMs: Number.isFinite(elapsedBase) ? Math.max(0, Date.now() - elapsedBase) : 0,
             source: job.source ?? 'studio',
           })
         }
@@ -724,7 +725,8 @@ export function taskPayload(queue, job, preset, index, reference = null, referen
   if (resultMode === 'binary') payload.result_mode = 'binary'
   if (job.provider !== 'local-gpu') {
     const loraUrl = String(styleLora?.downloadUrl || styleLora?.url || '')
-    if (/civitai\.(?:com|red)/i.test(loraUrl)) {
+    const baseUrl = String(pipeline?.singleFileUrl || '')
+    if (/civitai\.(?:com|red)/i.test(loraUrl) || /civitai\.(?:com|red)/i.test(baseUrl)) {
       const civitaiKey = String(queue.options?.getCivitaiApiKey?.() || '').trim()
       if (civitaiKey) payload.civitai_api_key = civitaiKey
     }
@@ -1223,6 +1225,7 @@ export async function generate(queue, job) {
           low_noise: Array.isArray(params.loras?.lowNoise) ? params.loras.lowNoise : [],
         },
         ...(checkpointsPayload ? { checkpoints: checkpointsPayload } : {}),
+        ...(videoPreset?.video?.customBackboneUrl ? { custom_backbone_url: videoPreset.video.customBackboneUrl } : {}),
         ...(params.quantTier ? { quant_tier: params.quantTier } : {}),
         ...(params.videoAudio?.enabled
           ? {

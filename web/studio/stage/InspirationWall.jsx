@@ -42,6 +42,7 @@ import { Icon } from '../icons.jsx'
 import { useFocusTrap } from '../hooks/useFocusTrap.js'
 import { motionAllowed } from '../workMotion.js'
 import { InspirationPicker } from './InspirationPicker.jsx'
+import { CustomModelModal } from '../modelPicker/CustomModelModal.jsx'
 
 const SORT_OPTIONS = [
   { id: 'Most Reactions', labelKey: 'studio.inspire.sort.hot' },
@@ -560,6 +561,21 @@ function InspirationPreviewModal({
     [item.resources],
   )
 
+  const checkpointResources = React.useMemo(
+    () =>
+      Array.isArray(item.resources)
+        ? item.resources.filter(
+            (r) =>
+              r &&
+              String(r.type || '').toLowerCase() === 'checkpoint' &&
+              r.modelVersionId,
+          )
+        : [],
+    [item.resources],
+  )
+
+  const [registerModelUrl, setRegisterModelUrl] = React.useState('')
+
   async function handleApplyLoraResource(res) {
     if (!res?.modelVersionId || typeof onApplyLora !== 'function' || loraState.busyId) return
     const versionId = String(res.modelVersionId)
@@ -1059,6 +1075,62 @@ function InspirationPreviewModal({
               </div>
             ) : null}
 
+            {checkpointResources.length > 0 ? (
+              <div className="ofs-inspire-modal-block">
+                <div className="ofs-inspire-modal-block-head">
+                  <span>{t('studio.customModels.checkpointResourcesTitle')}</span>
+                </div>
+                <div className="ofs-inspire-lora-list">
+                  {checkpointResources.map((res) => {
+                    const versionId = String(res.modelVersionId)
+                    const host = item.rating === 'nsfw' ? 'https://civitai.red' : 'https://civitai.com'
+                    const modelUrl = `${host}/models/versions/${versionId}`
+                    return (
+                      <div key={versionId} className="ofs-inspire-lora-row">
+                        <span className="ofs-inspire-lora-name">
+                          {res.modelName || res.name || `Checkpoint #${versionId}`}
+                        </span>
+                        <div className="ofs-inspire-lora-actions">
+                          <button
+                            type="button"
+                            className="ofs-chip"
+                            onClick={() => setRegisterModelUrl(modelUrl)}
+                          >
+                            <Icon name="plus" size={12} />
+                            <span>{t('studio.customModels.registerFromInspiration')}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            ) : null}
+
+            <CustomModelModal
+              open={Boolean(registerModelUrl)}
+              t={t}
+              provider={provider}
+              initialUrl={registerModelUrl}
+              onClose={() => setRegisterModelUrl('')}
+              onSaved={(savedModel) => {
+                if (savedModel?.name || savedModel?.id) {
+                  setLoraState((prev) => ({
+                    ...prev,
+                    error: false,
+                    message: formatText(t('studio.customModels.registeredAndSwitched'), {
+                      model: savedModel.name || savedModel.id,
+                    }),
+                  }))
+                }
+              }}
+              onOpenSettings={
+                typeof onOpenSettings === 'function'
+                  ? () => onOpenSettings(null, 'compute', { field: 'civitaiApiKey' })
+                  : null
+              }
+            />
+
             <div className="ofs-inspire-modal-match">
               <Icon name="sparkles" size={13} />
               <span>
@@ -1336,18 +1408,24 @@ export function InspirationWall({
 }) {
   const feedType = mediaType === 'video' ? 'video' : 'image'
   const [initial] = React.useState(() => {
+    const savedRating = inspirationCache.rating()
     const selection = inspirationCache.selection(feedType)
-    const savedFilters = inspirationCache.filters()
+    const savedFilters = inspirationCache.filters(feedType)
     const includeStr = savedFilters.include.join(',')
     const excludeStr = savedFilters.exclude.join(',')
     return {
+      feedType,
+      rating: savedRating,
       ...selection,
       savedFilters,
-      bucket: inspirationCache.read(selection.sort, selection.period, feedType, 'sfw', includeStr, excludeStr),
+      includeStr,
+      excludeStr,
+      bucket: inspirationCache.read(selection.sort, selection.period, feedType, savedRating, includeStr, excludeStr),
     }
   })
+  const [prevFeedType, setPrevFeedType] = React.useState(feedType)
   const [viewMode, setViewMode] = React.useState('feed')
-  const [rating, setRating] = React.useState('sfw')
+  const [rating, setRating] = React.useState(initial.rating)
   const [sort, setSort] = React.useState(initial.sort)
   const [period, setPeriod] = React.useState(initial.period)
   const [includeTerms, setIncludeTerms] = React.useState(initial.savedFilters.include)
@@ -1363,14 +1441,37 @@ export function InspirationWall({
   const [notice, setNotice] = React.useState('')
   const [columnCount, setColumnCount] = React.useState(3)
   const noticeTimerRef = React.useRef(null)
-  const prevFeedTypeRef = React.useRef(feedType)
   const forceRefreshRef = React.useRef(false)
+
+  // 从图片切到视频（或反向）时，在首次提交请求前同步切换该媒体类型专属的排序、时间范围与筛选词。
+  if (prevFeedType !== feedType) {
+    setPrevFeedType(feedType)
+    const saved = inspirationCache.selection(feedType)
+    const savedFilters = inspirationCache.filters(feedType)
+    setSort(saved.sort)
+    setPeriod(saved.period)
+    setIncludeTerms(savedFilters.include)
+    setExcludeTerms(savedFilters.exclude)
+    setIncludeInput('')
+    setExcludeInput('')
+    setHoveredId('')
+    setAppliedId('')
+    setPreviewIndex(-1)
+  }
+
   const includeParam = React.useMemo(() => includeTerms.join(','), [includeTerms])
   const excludeParam = React.useMemo(() => excludeTerms.join(','), [excludeTerms])
   const activeFilterCount = includeTerms.length + excludeTerms.length
   const isBookmarksView = viewMode === 'bookmarks'
-  // 冷启动首帧：宿主还没响应时先用本地缓存填充，和迁移前的「缓存先行」一致（仅 SFW 默认流）。
-  const initialItems = !isBookmarksView && rating === 'sfw' && sort === initial.sort && period === initial.period && initial.bucket
+  // 冷启动首帧：宿主还没响应时先用本地缓存填充，仅在媒体类型、分级与筛选条件完全匹配时复用，避免切模式或筛选时串台。
+  const initialItems = !isBookmarksView
+    && feedType === initial.feedType
+    && rating === initial.rating
+    && sort === initial.sort
+    && period === initial.period
+    && includeParam === initial.includeStr
+    && excludeParam === initial.excludeStr
+    && initial.bucket
     ? initial.bucket.items
     : []
 
@@ -1483,18 +1584,13 @@ export function InspirationWall({
     [isBookmarksView, bookmarksQuery, feed],
   )
 
-  // 媒体类型、视图、分级或筛选变化时在绘制前切换桶，避免短暂显示上一模式/筛选的卡片。
+  // 媒体类型、视图、分级或筛选变化时在绘制前重置滚动与交互焦点；同步保存当前类型的排序与分级。
   React.useLayoutEffect(() => {
-    if (prevFeedTypeRef.current !== feedType) {
-      prevFeedTypeRef.current = feedType
-      const saved = inspirationCache.selection(feedType)
-      setSort(saved.sort)
-      setPeriod(saved.period)
-      setHoveredId('')
-      setAppliedId('')
-    } else {
-      inspirationCache.select(sort, period, feedType)
-    }
+    void viewMode
+    void includeParam
+    void excludeParam
+    inspirationCache.select(sort, period, feedType)
+    inspirationCache.setRating(rating)
     setHoveredId('')
     setPreviewIndex(-1)
     if (scrollRef.current) scrollRef.current.scrollTop = 0
@@ -1547,17 +1643,17 @@ export function InspirationWall({
     return urls
   }, [items, previewIndex])
 
-  // 每取到新页就同步本地缓存：冷启动（宿主未起来）时用它做首帧，与迁移前一致。
+  // 每取到新页就同步本地缓存：冷启动（宿主未起来）时用它做首帧，与迁移前一致（收藏视图不写入信息流缓存）。
   React.useEffect(() => {
-    if (!feed.data || items.length === 0) return
+    if (isBookmarksView || !feed.data || feedItems.length === 0) return
     const at = feed.data.pages[0]?.cachedAt || Date.now()
-    inspirationCache.write(sort, period, items, nextCursor, at, feedType, rating, includeParam, excludeParam)
-  }, [feed.data, items, nextCursor, sort, period, feedType, rating, includeParam, excludeParam])
+    inspirationCache.write(sort, period, feedItems, nextCursor, at, feedType, rating, includeParam, excludeParam)
+  }, [isBookmarksView, feed.data, feedItems, nextCursor, sort, period, feedType, rating, includeParam, excludeParam])
 
   function commitFilterTerms(nextInclude, nextExclude) {
     setIncludeTerms(nextInclude)
     setExcludeTerms(nextExclude)
-    inspirationCache.setFilters({ include: nextInclude, exclude: nextExclude })
+    inspirationCache.setFilters({ include: nextInclude, exclude: nextExclude }, feedType)
   }
 
   function addFilterTerm(kind, rawValue) {
@@ -1616,7 +1712,8 @@ export function InspirationWall({
 
   function handleApply(item, options) {
     if (typeof onApplyItem !== 'function') return
-    const outcome = onApplyItem(item, options)
+    const normalized = { ...item, mediaType: item.mediaType || feedType, rating: item.rating || rating }
+    const outcome = onApplyItem(normalized, options)
     setAppliedId(item.id)
     setPreviewIndex(-1)
     showApplyNotice(outcome)
@@ -1626,7 +1723,8 @@ export function InspirationWall({
     if (typeof onApplyWithFirstFrame !== 'function' || frameBusy) return
     setFrameBusy(true)
     try {
-      const outcome = await onApplyWithFirstFrame(item)
+      const normalized = { ...item, mediaType: item.mediaType || feedType, rating: item.rating || rating }
+      const outcome = await onApplyWithFirstFrame(normalized)
       if (!outcome) return
       setAppliedId(item.id)
       setPreviewIndex(-1)

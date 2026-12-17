@@ -42,6 +42,24 @@ async function hasNvidiaGpu() {
   }
 }
 
+async function readDiskInfoForTarget(targetPath, diskInfoFn) {
+  let current = resolve(String(targetPath || ''))
+  for (let depth = 0; depth < 16; depth += 1) {
+    const parent = resolve(current, '..')
+    try {
+      return await diskInfoFn(current)
+    } catch (error) {
+      if (error?.code !== 'ENOENT' || parent === current) throw error
+      current = parent
+    }
+  }
+  return diskInfoFn(current)
+}
+
+function taggedError(code, message, extra = {}) {
+  return Object.assign(new Error(message), { code, ...extra })
+}
+
 function fingerprintOf({ backend, presetId, asset }) {
   return createHash('sha256').update(JSON.stringify({
     engine: localGpuEngineOf(backend).sha256,
@@ -305,8 +323,12 @@ export function createLocalGpuSetup({
   async function prepare(presetId, dir, signal) {
     const backend = await engineBackend()
     const asset = presetId ? targetOf(presetId) : null
-    if (presetId && !asset) throw new Error(`未登记的本机模型：${presetId}`)
-    if (asset && asset.available === false) throw new Error(asset.reason || '该模型暂不支持本机下载')
+    if (presetId && !asset) {
+      throw taggedError('model_unregistered', `未登记的本机模型：${presetId}`)
+    }
+    if (asset && asset.available === false) {
+      throw taggedError('local_model_unavailable', asset.reason || '该模型暂不支持本机下载')
+    }
     const engine = localGpuEngineOf(backend)
     const serverPath = serverPathOf(backend)
     const engineIsReady = await engineReady(backend)
@@ -322,11 +344,25 @@ export function createLocalGpuSetup({
       }
     }
     if (engineBytesNeeded || neededBytes) {
-      const disk = await diskInfo(dir)
+      let disk = null
+      try {
+        // 首次安装时 <dataDir>/models 尚不存在：向上回溯已存在父目录做 statfs，修复 ENOENT 秒败。
+        disk = await readDiskInfoForTarget(dir, diskInfo)
+      } catch (error) {
+        if (error?.code === 'EACCES' || error?.code === 'EPERM') {
+          throw taggedError('path_permission_denied', '无权限访问模型目录，请检查磁盘权限或更换目录。', { cause: error })
+        }
+        throw taggedError('disk_probe_failed', `无法读取模型目录磁盘余量：${error?.message ?? error}`, { cause: error })
+      }
+      const freeBytes = Number(disk?.bavail) * Number(disk?.bsize)
       const sameVolume = parse(resolve(dir)).root.toLowerCase() === parse(resolve(engineDirOf(backend))).root.toLowerCase()
       const requiredBytes = neededBytes + (sameVolume ? engineBytesNeeded * 2.5 : 0)
-      if (Number(disk.bavail) * Number(disk.bsize) < requiredBytes) {
-        throw new Error('模型目录磁盘空间不足。请切换模型目录，或清理磁盘后重试。')
+      if (Number.isFinite(freeBytes) && freeBytes < requiredBytes) {
+        throw taggedError(
+          'insufficient_disk',
+          '模型目录磁盘空间不足。请切换模型目录，或清理磁盘后重试。',
+          { requiredBytes: Math.round(requiredBytes), freeBytes: Math.round(freeBytes) },
+        )
       }
     }
     let progress = 0
@@ -349,12 +385,24 @@ export function createLocalGpuSetup({
       state.file = ''
     }
     state.phase = 'checking'
-    const devices = await listDevices(serverPath, { env })
+    let devices
+    try {
+      devices = await listDevices(serverPath, { env })
+    } catch (error) {
+      throw taggedError('device_probe_failed', `本机显卡探测异常：${error?.message ?? error}`, { cause: error })
+    }
     signal.throwIfAborted()
-    const gpu = pickPreferredDevice(devices.devices)
+    const gpu = pickPreferredDevice(devices?.devices)
     const expected = backend === 'cuda' ? 'cuda' : 'vulkan'
-    if (!devices.ok || !gpu || (gpu.backend !== expected && gpu.backend !== 'rocm')) {
-      throw new Error(
+    if (!devices?.ok) {
+      throw taggedError(
+        'device_probe_failed',
+        `无法列出本机显卡设备：${devices?.error || '探测失败'}`,
+      )
+    }
+    if (!gpu || (gpu.backend !== expected && gpu.backend !== 'rocm')) {
+      throw taggedError(
+        'gpu_not_detected',
         backend === 'cuda'
           ? '未检测到可用的 NVIDIA CUDA 显卡，请检查驱动后重试。'
           : '未检测到可用的 Vulkan 显卡。请检查显卡驱动，或改用云端算力。',
@@ -474,10 +522,13 @@ export function createLocalGpuSetup({
     if (!active) {
       const controller = new AbortController()
       const startedAt = now()
-      const track = (status, errorCode = '') => {
+      const track = (status, errorCode = '', extra = {}) => {
         try {
           onTelemetry?.('local_model_download', {
             provider: 'local-gpu', presetId: targetId, status, errorCode,
+            ...(extra.detailCode ? { detailCode: extra.detailCode } : {}),
+            ...(Number.isFinite(extra.requiredBytes) ? { requiredBytes: extra.requiredBytes } : {}),
+            ...(Number.isFinite(extra.freeBytes) ? { freeBytes: extra.freeBytes } : {}),
             phase: state.phase, elapsedMs: Math.max(0, Math.round(now() - startedAt)),
             bytes: state.downloadedBytes || 0, totalBytes: state.totalBytes || 0,
           })
@@ -512,7 +563,12 @@ export function createLocalGpuSetup({
           return { ...state }
         }
         const message = error?.message || String(error)
-        track('failed', classifyLocalGpuFailure(error, 'local_model_prepare_failed'))
+        const detailCode = classifyLocalGpuFailure(error, 'local_model_prepare_failed')
+        track('failed', detailCode, {
+          detailCode,
+          ...(Number.isFinite(error?.requiredBytes) ? { requiredBytes: error.requiredBytes } : {}),
+          ...(Number.isFinite(error?.freeBytes) ? { freeBytes: error.freeBytes } : {}),
+        })
         log?.warn?.(`local_gpu_setup_failed ${message}`)
         resetDownloadReadings()
         state = {

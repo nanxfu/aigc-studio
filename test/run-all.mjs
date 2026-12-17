@@ -27,9 +27,10 @@ import { spawn } from 'node:child_process'
 import { availableParallelism, cpus } from 'node:os'
 import { dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const TEST_DIR = dirname(fileURLToPath(import.meta.url))
+const GUARD_IMPORT_FLAG = `--import=${pathToFileURL(join(TEST_DIR, 'helpers', 'telemetry-guard.mjs')).href}`
 const ROOT = dirname(TEST_DIR)
 
 const NODE = 'node'
@@ -120,6 +121,7 @@ const hostGroup = [
   'host-video-native.mjs',
   'game-styles.mjs',
   'lora-loop.mjs',
+  'custom-models.mjs',
   'local-gpu-variants.mjs',
   'model-preparation.mjs',
   // 工坊 L2 端侧视觉（M4.2c Phase 2）：下载校验 / 缓存 / 冷却 / 串行推理 / 路由。
@@ -316,8 +318,14 @@ function matchesFilter(step, set) {
 function runStep(step, { buffered = false } = {}) {
   const startedAt = performance.now()
   return new Promise((resolve) => {
+    const childEnv = { ...process.env }
+    if (step.command === NODE) {
+      childEnv.AIGC_STUDIO_TELEMETRY_ENV = childEnv.AIGC_STUDIO_TELEMETRY_ENV || 'test'
+      childEnv.NODE_OPTIONS = [childEnv.NODE_OPTIONS, GUARD_IMPORT_FLAG].filter(Boolean).join(' ')
+    }
     const child = spawn(step.command, step.args, {
       cwd: ROOT,
+      env: childEnv,
       stdio: buffered ? ['ignore', 'pipe', 'pipe'] : 'inherit',
       shell: false,
     })

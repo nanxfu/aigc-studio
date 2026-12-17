@@ -14,6 +14,7 @@ export const studioQueryKeys = {
   historyTrees: () => ['studio', 'history-tree'] as const,
   chat: () => ['studio', 'chat'] as const,
   models: () => ['studio', 'models'] as const,
+  customModels: () => ['studio', 'custom-models'] as const,
   loraCards: () => ['studio', 'lora-cards'] as const,
   loraRecipes: () => ['studio', 'lora-recipes'] as const,
   localLoraDownloads: () => ['studio', 'local-lora-downloads'] as const,

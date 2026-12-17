@@ -5,6 +5,7 @@
  * providers, logs) and returns the same graph previously built inline.
  */
 
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { APP_VERSION, PROTOCOL_VERSION, SETTINGS, TIMEOUTS } from '../shared/contract.js'
@@ -22,9 +23,13 @@ import { createKaggleTransport } from './kaggle/transport.js'
 import { createHardwareProbe } from './hardware-probe.js'
 import { createLogger, installFileLog } from './log.js'
 import { createLocalModelManager } from './local-models.js'
-import { publicLocalGpuView, readLocalGpuConfig } from './local-gpu/config.js'
+import { publicLocalGpuView, readLocalGpuConfig, registerLocalCustomModelsResolver } from './local-gpu/config.js'
 import { createLocalGpuSetup } from './local-gpu/setup.js'
-import { localGpuModelStateOf } from '../shared/local-gpu-assets.js'
+import { createCustomModelStore } from './local-gpu/custom-models.js'
+import { prepareAsset } from './local-gpu/assets.js'
+import { LOCAL_GPU_MODEL_ASSETS, localGpuModelStateOf } from '../shared/local-gpu-assets.js'
+import { customModelSharedRefs, isCustomModelPresetId } from '../shared/custom-models.js'
+import { registerCustomPresetResolver } from '../shared/models.js'
 import { DEFAULT_PRESET, presetById, publicPresets } from './presets.js'
 import { toInt } from './route-kit.js'
 import { createImageModelCatalog } from './image-model-catalog.js'
@@ -56,6 +61,22 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     root: appConfig?.root,
     modelsDir: () => localModels.effectiveDir(),
     onDownloadChange: (snap) => eventBus.emit('local-lora.download', snap),
+  })
+  const customModels = createCustomModelStore({
+    root: appConfig?.root,
+    modelsDir: () => localModels.effectiveDir(),
+    getHfToken: () => settings?.current?.()?.hfToken ?? config.hfToken,
+    getCivitaiApiKey: () => settings?.current?.()?.civitaiApiKey ?? config.civitaiApiKey,
+  })
+  registerCustomPresetResolver((id) => customModels.presetById(id))
+  registerLocalCustomModelsResolver((presetId) => {
+    const card = customModels.get(presetId)
+    if (!card) return null
+    return {
+      card,
+      modelPath: customModels.resolvedModelPathOf(card),
+      modelsDir: localModels.effectiveDir(),
+    }
   })
   const localGpuSetup = createLocalGpuSetup({
     appConfig,
@@ -145,6 +166,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     source: initialUpdate.updateSource,
     mirrorUrl: initialUpdate.updateMirrorUrl,
     allowInsecure: config.updateAllowInsecure === true,
+    onTelemetry: (event, props) => trackTelemetry(event, props),
     getOptions: appConfig?.getUpdate
       ? () => {
           const current = appConfig.getUpdate()
@@ -163,6 +185,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     ctx,
     appConfig,
     version: appVersion,
+    updateOwner,
     getLang: getUiLocale,
     enabled: config.telemetryEnabled !== false && !devEndpoint,
     log,
@@ -187,7 +210,10 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
           provider: event.provider ?? '',
           provisionMs: event.provisionMs,
           errorCode: event.errorCode || 'unknown',
-        })
+          ...(Number.isFinite(event.attempts) ? { attempts: event.attempts } : {}),
+          ...(event.lastStage ? { lastStage: event.lastStage } : {}),
+          ...(Number.isFinite(event.heartbeatAgeMs) ? { heartbeatAgeMs: event.heartbeatAgeMs } : {}),
+        }, event.attemptId ? { attemptId: event.attemptId } : undefined)
       } else {
         trackTelemetry('session_ready', {
           provider: event.provider ?? '',
@@ -195,7 +221,8 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
           vramTotalMb: event.vramTotalMb ?? 0,
           provisionMs: event.provisionMs,
           coldStart: event.coldStart === true,
-        })
+          ...(Number.isFinite(event.attempts) ? { attempts: event.attempts } : {}),
+        }, event.attemptId ? { attemptId: event.attemptId } : undefined)
       }
       return
     }
@@ -297,9 +324,29 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     getLocal: () => localSession,
     selectedSession,
   })
+  const findSharedAssetByRef = (ref) => {
+    const hashSuffix = String(ref || '').split('-').pop()?.toLowerCase() || ''
+    if (!hashSuffix) return null
+    for (const asset of Object.values(LOCAL_GPU_MODEL_ASSETS)) {
+      for (const file of asset?.files ?? []) {
+        if (String(file.sha256 || '').toLowerCase().startsWith(hashSuffix)) return file
+      }
+    }
+    return null
+  }
   const isLocalGpuModelReady = (presetId, variantId) => {
     const view = publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env }))
-    return Boolean(view.engineReady && localGpuModelStateOf(presetId, view, variantId || 'full').downloaded)
+    if (!view.engineReady) return false
+    if (isCustomModelPresetId(presetId)) {
+      const card = customModels.get(presetId)
+      if (!card || !customModels.modelReadyStateOf(card).ready) return false
+      const dir = localModels.effectiveDir()
+      return customModelSharedRefs(card).every((dep) => {
+        const asset = findSharedAssetByRef(dep.ref)
+        return !asset || (dir && existsSync(join(dir, asset.file)))
+      })
+    }
+    return Boolean(localGpuModelStateOf(presetId, view, variantId || 'full').downloaded)
   }
   const queue = new JobQueue({
     ctx,
@@ -322,6 +369,39 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       getLocalGpuPresets: () => publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env })).configuredPresets,
       isLocalGpuModelReady,
       prepareLocalGpuModel: async (presetId, variantId, options) => {
+        if (isCustomModelPresetId(presetId)) {
+          const card = customModels.get(presetId)
+          if (!card) throw Object.assign(new Error('未找到对应的自定义模型'), { code: 'not_found' })
+          const view = publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env }))
+          if (!view.engineReady) {
+            await localGpuSetup.start('')
+          }
+          const dir = localModels.effectiveDir()
+          const hfToken = settings?.current?.()?.hfToken ?? config.hfToken ?? ''
+          const modelSource = settings?.current?.()?.modelSource ?? config.modelSource ?? 'huggingface'
+          for (const dep of customModelSharedRefs(card)) {
+            const asset = findSharedAssetByRef(dep.ref)
+            if (asset && dir) {
+              await prepareAsset(asset, join(dir, asset.file), {
+                signal: options?.signal,
+                hfToken,
+                modelSource,
+                onProgress: (downloaded, total) => options?.onProgress?.({
+                  phase: 'downloading',
+                  downloadedBytes: downloaded,
+                  totalBytes: total || asset.bytes || downloaded,
+                }),
+              })
+            }
+          }
+          if (!customModels.modelReadyStateOf(card).ready) {
+            if (card.storageMode === 'reference') {
+              throw Object.assign(new Error(`原地引用的模型文件不存在：${card.localPath}`), { code: 'model_file_missing' })
+            }
+            await customModels.downloadModel(card.id, options)
+          }
+          return
+        }
         if (isLocalGpuModelReady(presetId, variantId)) return
         await localGpuSetup.ensure(presetId, variantId, options)
       },
@@ -542,6 +622,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     // 未接入/未配置 Key 的模型在胶囊里置灰展示并引导去设置，避免用户在模型列表里“找不到入口”；
     // 当前算力来源可直接使用的模型排在前面，defaultPreset 始终落在当前来源默认模型上。
     const localPresets = publicPresets()
+    const customPresets = customModels.presets()
     const cloudPresets = imageModelCatalog.decorate(allCloudPresetsFor(imageApi, { includeAllBuiltins: true }))
     const configuredCloudSet = new Set(Array.isArray(imageApi?.apiKeysConfigured) ? imageApi.apiKeysConfigured : [])
     const cloudReady = (item) => configuredCloudSet.has(item?.cloud?.vendor) && item.cloud?.availability?.status !== 'unavailable'
@@ -549,8 +630,8 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     const pendingCloudPresets = cloudPresets.filter((item) => !cloudReady(item))
     const orderedCloudPresets = [...readyCloudPresets, ...pendingCloudPresets]
     const presets = currentProvider === 'cloud-api'
-      ? [...orderedCloudPresets, ...localPresets]
-      : [...localPresets, ...orderedCloudPresets]
+      ? [...orderedCloudPresets, ...localPresets, ...customPresets]
+      : [...localPresets, ...customPresets, ...orderedCloudPresets]
     const configuredCloudPreset = currentProvider === 'cloud-api' && imageApi
       ? cloudPresetIdOf(imageApi.vendor, imageApi.model)
       : ''
@@ -598,8 +679,10 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       const saved = currentSettings.workshopCloudProvider
       if (['kaggle', 'colab', 'salad', 'private-worker'].includes(saved)) configured.add(saved)
       const current = currentSettings.provider
-      if ((current === 'cloud-api' || current === 'local-gpu') && configured.size === 0) configured.add('kaggle')
-      return ['kaggle', 'colab', 'salad', 'private-worker'].filter((id) => configured.has(id))
+      if ((current === 'cloud-api' || current === 'local-gpu') && configured.size === 0) {
+        configured.add('colab')
+      }
+      return ['colab', 'kaggle', 'salad', 'private-worker'].filter((id) => configured.has(id))
     }
     const localGpu = publicLocalGpuView(localGpuResult)
     return {
@@ -798,7 +881,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     appConfig, appVersion, backendSummaries, cache, cloudInventory, colabLogin, defaultPreset,
     devEndpoint, devToken, eventBus, eventsWatcher, fileLog, getUiLocale, hardwareProbe, imageModelCatalog,
     kaggleLogin, kaggleTransport, localGpuSetup, localModels, localSession,
-    localWorkshop, log, loras, probes, queue, remoteSession, runtimeEnvironment,
+    localWorkshop, log, loras, customModels, probes, queue, remoteSession, runtimeEnvironment,
     selectedSession, session, settings, statePayload, telemetry, toolRegistry,
     trackTelemetry, traces, onTrace, updateChecker, updateOwner, workspaceDbManager, workspaceManager, workspaceSwitcher,
     workspaceView, llm, mcpTracker, mcpBridge,

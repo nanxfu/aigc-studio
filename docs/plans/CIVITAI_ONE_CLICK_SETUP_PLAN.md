@@ -1,7 +1,9 @@
 # Civitai 社区一键配置 LoRA 与模型实施方案
 
-> 状态：Draft（待执行）  
-> 目标范围：打通「Civitai 发现 / 链接粘贴 → 元数据与底模校验 → 自动带入触发词与权重 → 本机断点续传落盘 / 云端算力直连」一键配置闭环，并补齐 Civitai 下载限流、鉴权与 `.red` 双域容错。
+> 状态：Phase 1 与 Phase 2 均已交付验收  
+> 目标范围：
+> - **Phase 1（已完成）**：打通「Civitai 发现 / 链接粘贴 → 元数据与底模校验 → 自动带入触发词与权重 → 本机断点续传落盘 / 云端算力直连」LoRA 一键配置闭环，并补齐 Civitai 下载限流、鉴权与 `.red` 双域容错。
+> - **Phase 2（已完成）**：打通「多源自定义底模（Image + Video）统一语义与架构原型 → Civitai / `.red` / HuggingFace / `hf-mirror` / ModelScope 远程读卡与断点下载 / 本地磁盘原地零拷贝引用 → `ModelCardPicker` 直接展示、灵感墙与 LoRA 冲突弹窗跨面板联动及本机/云端算力无缝执行」。
 
 ---
 
@@ -96,35 +98,105 @@ AIGC Studio 定位为「本地优先（Local-First）+ 可插拔算力」的桌�
 
 ---
 
-## 4. Phase 2（后续规划，不在本次代码改动范围）
+## 4. Phase 2：多源自定义底模管理、注册与统一执行（可执行实施方案）
 
-在 Phase 1 跑通且稳定后，再按以下边界开放底座 Checkpoint 一键配置：
-- **架构白名单限制**：仅允许可由现有 `sd-server` / `diffusers` 管线直接加载的标准化架构（优先 `SDXL 1.0`、`Pony`、`Illustrious`、`NoobAI` 等单文件 `.safetensors` 权重），拒绝未适配的多组件或自定义管线模型。
-- **独立存储与磁盘预算检查**：Checkpoint 体积 6–12 GB，需写入 `local-models` 统一目录并配合 `disk-budget` 剩余空间前置检查与强制 SHA-256 校验。
-- **元数据校验**：下载前通过 Civitai API `files[].pickleScanResult === 'Success'` 与 `virusScanResult === 'Success'` 做安全前置过滤，仅允许 `SafeTensor` 格式。
+在 Phase 1 跑通且稳定后，按已确认的三大产品语义决策落地自定义底模闭环：
+1. **统一覆盖生图 + 视频主干**：同一套自定义模型语义同时覆盖生图架构（`sdxl` 含 Illustrious/Pony/NoobAI、`flux2`、`z-image`、`chroma`、`qwen`）与视频主干（`wan22` 等）。
+2. **本地大文件原地零拷贝引用**：本机磁盘已有的 `.safetensors` / `.gguf` 文件默认采用**原地路径引用（`storageMode: 'reference'`）**，不向 `localModels` 目录做 6–24GB 拷贝；仅远程来源（Civitai / HuggingFace / `hf-mirror` / ModelScope）下载到统一托管目录（`storageMode: 'managed'`）。
+3. **ModelCardPicker 直接出现**：已注册的自定义底模直接出现在顶栏 `ModelCardPicker` 的「自定义 / Custom」分组中，展示来源、架构徽标与本机就绪/需下载/引用状态，并可一键切换使用。
+
+### Step 1：契约、原型目录与统一 Preset 解析（`shared/` + `docs/SPEC.md`）
+
+1. **架构原型目录（`shared/custom-models.js`）**：
+   - 定义 `CUSTOM_MODEL_ARCHETYPES`（`sdxl`、`flux2`、`z-image`、`chroma`、`qwen`、`wan22`），每个原型声明：
+     - `id`、`label`、`family`、`mediaType`（`image` / `video`）、`loraFamily`；
+     - 默认采样边界与能力（`sizeRange`、`steps`、`cfg`、`defaultSampler`、`capabilities`）；
+     - 推理管线模板（`pipeline.loader`、`video.backend`）与 `sd-server` 所需共享组件引用（从 `models/_shared/sd-cpp.json` 复用 `sdxl-vae-fp16-fix-235745af`、`flux2-vae-ca70d220`、`qwen3-4b-q4_k_m-f6f85177` 等，避免重复下载 VAE / Text Encoder）。
+   - 定义 `normalizeCustomModelCard()`、`customModelPresetIdOf(id)`（`custom:<id>`）、`isCustomModelPresetId(id)`、`customModelToPreset(card)`：将自定义模型卡片无损投影为与内置 `PRESETS` 完全同构的 Preset 对象。
+   - 定义 `parseBaseModelUrl(rawUrl)`：识别 `civitai.com`、`civitai.red`、`huggingface.co`、`hf-mirror.com`、`modelscope.cn` 的底模页面或直链。
+2. **动态 Preset 解析（`shared/models.js`）**：
+   - 仿照 `cloudPresetById(id)` 机制，增加 `registerCustomPresetResolver(fn)` 与 `customPresetById(id)`；Host 侧在运行时注册自定义模型存储查询器，前端通过 `state.presets` 与本地自定义模型列表合并查询，保证 `presetById('custom:...')` 在队列、校验器、调度器、Agent 与 UI 中行为一致。
+3. **API 契约与错误码（`shared/contract.js` + `docs/SPEC.md`）**：
+   - 新增路由：`customModelsList` (`GET /api/custom-models`)、`customModelsInspect` (`POST /api/custom-models/inspect`)、`customModelsSave` (`POST /api/custom-models`)、`customModelsDelete` (`POST /api/custom-models/delete`)、`customModelsDownload` (`POST /api/custom-models/download`)、`customModelsDownloadCancel` (`POST /api/custom-models/download/cancel`)。
+   - 新增/复用错误码：`unsafe_model_format`（拒绝 `.ckpt`/`.pt` 等不安全 pickle 格式）、`model_scan_failed`（Civitai 病毒/pickle 扫描未通过）、`model_file_missing`（原地引用路径失效）。
+
+### Step 2：多源读卡器与安全前置校验（`server/local-gpu/model-reader.js`）
+
+1. **Civitai（`.com` & `.red`）**：
+   - 拉取 `/api/v1/model-versions/:id`（支持用户 `civitaiApiKey` 与 `.red` 回退）。
+   - 安全门禁：仅放行 `SafeTensor` / `GGUF`（拒绝 `.ckpt`/`.pt`）；若 API 返回 `pickleScanResult` / `virusScanResult`，必须均为 `'Success'`，否则抛出 `model_scan_failed`。
+   - 从 `baseModel` 自动映射架构原型（`Illustrious` / `Pony` / `NoobAI` / `SDXL*` → `sdxl`；`Flux.2*` / `Flux.1*` → `flux2`；`Z-Image*` → `z-image`；`Chroma*` → `chroma`；`Qwen*` → `qwen`；`Wan*2.2*` → `wan22`）。
+   - 提取 `sha256`、`sizeBytes`、`downloadUrl`、`trainedWords`、`previewUrl`。
+2. **HuggingFace / `hf-mirror.com` / ModelScope**：
+   - 支持单文件直链（`.../blob|resolve/<rev>/<file>.safetensors|.gguf`）或仓库主页 URL（自动枚举仓库内 `.safetensors`/`.gguf` 权重列表供选择）。
+   - 通过 HTTP `Range: bytes=0-65535` 零整包下载读取 `.safetensors` JSON Header 或 GGUF Header，推断架构、张量精度与文件总大小（`Content-Range`）。
+3. **本地磁盘文件原地读卡（`inspectLocalModelFile(filePath)`）**：
+   - 校验绝对路径存在性与扩展名（仅 `.safetensors` / `.gguf`，拒绝 `.ckpt`/`.pt`）。
+   - 直接读取本地文件头部元数据（`readSafetensorsHeaderFromFile` / `readGgufHeaderFromFile`）推断架构原型与文件字节数；不拷贝文件，直接生成 `storageMode: 'reference'` 预览卡。
+
+### Step 3：自定义模型存储、共享组件复用、断点下载与算力调度（`server/`）
+
+1. **持久化存储（`server/local-gpu/custom-models.js`）**：
+   - 持久化至 `<appConfig.root>/custom-models.json`（`writeFileAtomic` 原子写入）。
+   - 记录管理：`list()`、`get(id)`、`save(card)`、`remove(id, { deleteFiles })`（`reference` 模式删除卡片**绝不删除用户原磁盘文件**；`managed` 模式按需清理托管目录与 `.part` 残留）。
+2. **断点下载与磁盘预算（`custom-models.js`）**：
+   - 下载目录：`<localModelsDir>/custom-models/<id>/<filename>`。
+   - 前置校验：`statfs` 检查剩余空间是否满足 `sizeBytes + 512MB` 安全余量；使用 `httpStream` + `headerResolver`（严禁对 R2/S3 重定向透传 `Authorization`）、`rejectHtml: true`、`resume: Boolean(sha256)`、`sha256` 落盘校验、以及 `401/403/429` 语义化错误映射。
+3. **本机 GPU 执行适配（`server/local-gpu/config.js` & `setup.js`）**：
+   - `resolveLocalGpuModel(config, 'custom:<id>')`：直接解析原地引用 `localPath` 或已下载的托管文件路径，并按原型 `sharedDeps` 从 `models/_shared/sd-cpp.json` 解析公共 VAE / Text Encoder / LLM 路径（已在 `localModelsDir` 中存在的共享组件零重复下载）。
+   - `setup.js`：`isLocalGpuModelReady` 与 `ensure` 支持 `custom:<id>`，缺失共享组件时按需补齐共享组件、缺失托管底模时拉起断点下载。
+4. **远端算力与队列联动（`server/jobs/dispatcher.js`、`server/app-runtime.js`）**：
+   - `app-runtime.js` 将自定义模型通过 `customModelToPreset()` 注入 `statePayload().presets`（保持 `custom:<id>` 前缀与 `isCustom: true` 元数据），并向 `shared/models.js` 注册解析器。
+   - `dispatcher.js` 向云端 Worker 下发 `custom:<id>` 任务时，附带 `pipeline.singleFileUrl`（或视频 `video.customBackboneUrl`）及脱敏透传的用户 `civitaiApiKey` / `hfToken`。
+
+### Step 4：云端 Worker 单文件 / GGUF 远程直连（`worker/`）
+
+1. **`worker/transport/validator.py`**：
+   - 白名单校验 `pipeline.singleFileUrl` 与 `video.customBackboneUrl`：仅允许 `https://` 且 Host 在 `civitai.com`、`civitai.red`、`huggingface.co`、`hf-mirror.com`、`modelscope.cn` 内，路径扩展名必须为 `.safetensors` 或 `.gguf`。
+2. **`worker/inference/loaders/diffusers.py` & `worker/inference/video_wan22.py`**：
+   - 当 `spec.singleFileUrl`（或 `customBackboneUrl`）存在时，使用重定向剥离鉴权头的下载器拉取至 Worker 本地缓存目录（支持 `civitaiApiKey` / `hfToken`），交由既有 `from_single_file` / GGUF 加载器加载推理。
+
+### Step 5：前端 `ModelCardPicker` 直接展示、注册弹窗与跨面板联动（`web/`）
+
+1. **API & Query 层（`web/api/customModels.ts`、`web/query/useCustomModelsQueries.ts`）**：
+   - 遵循 `AGENTS.md` 状态规范，封装 `fetchCustomModels`、`inspectCustomModel`、`saveCustomModel`、`deleteCustomModel`、`downloadCustomModel`、`cancelCustomModelDownload` 及对应 TanStack Query hooks。
+2. **`ModelCardPicker` 直接出现与快捷入口（`web/studio/ModelCardPicker.jsx`、`modelPickerLogic.js`）**：
+   - 在模型选择卡中直接渲染「自定义模型 / Custom Models」分区，展示每个已注册自定义底模卡片（支持生图与视频筛选联动），清晰标识 `原地引用` / `已下载` / `需下载` / `仅云端` / `文件缺失` 状态，并提供下载、取消、删除及「+ 添加自定义模型」入口。
+3. **注册弹窗（`web/studio/modelPicker/CustomModelModal.jsx`）**：
+   - 支持「在线链接导入（Civitai / HuggingFace / ModelScope）」与「本地磁盘文件引用（原地零拷贝）」双标签流：自动识别架构原型并允许用户微调确认、展示安全扫描与文件大小、支持一键保存并在本机模式下立即触发下载。
+4. **跨面板联动**：
+   - `InspirationWall.jsx`：遇到含 `Checkpoint` 资源的灵感图时，支持「注册并应用底模」。
+   - `StyleSection.jsx` / `LoraPickerModal.jsx`：当 LoRA 与当前底模不兼容时，提示可快速跳转添加对应架构的自定义底模或切换至已注册的兼容自定义底模。
+   - 同步补全 `web/dict/zh.js` 与 `web/dict/en.js` 国际化文案。
 
 ---
 
 ## 5. 验证与回归要求
 
-Coding Agent 完成 Phase 1 改动后，必须执行并全部通过以下离线与构建门禁：
+Coding Agent 完成每个阶段改动后，必须执行并全部通过以下离线与构建门禁：
 
-1. **新增 / 补充单元测试（全离线 mock `fetchImpl` / `download`，严禁测试联网请求真实 Civitai）**：
+1. **新增 / 补充单元测试（全离线 mock `fetchImpl` / `download` / 临时测试文件，严禁测试联网请求真实 Civitai / HF / ModelScope）**：
    - `test/`（Host 侧）：
-     - `inspectLoraUrl` 对 `civitai.com` 与 `civitai.red` 的 URL 解析、API Key 注入、`401/403/429` 错误映射；
-     - `loras.js` 的 `headerResolver` 行为（Civitai 域名带 Bearer，重定向后的 R2/S3 域名不带 `Authorization`）；
-     - 带 `expectedSha256` 的远端 LoRA 允许 `resume: true` 且校验失败时自动清理 `.part`；
-     - `inspirations.js` 的 `normalizeCivitaiItem` 正确提取 `civitaiResources`。
+     - Phase 1：`inspectLoraUrl`、`headerResolver`、`resume: true` SHA-256 校验、`inspirations.js` 资源提取（`test/lora-loop.mjs`、`test/inspirations.mjs`）。
+     - Phase 2（`test/custom-models.mjs` 并接入 `test/run-all.mjs`）：
+       - `shared/custom-models.js` 原型映射、`customModelToPreset()` 投影与 `presetById('custom:...')` 解析；
+       - `model-reader.js` 对 Civitai（`.com`/`.red`）、HF/`hf-mirror`、ModelScope URL 解析与安全拦截（拒绝 `.ckpt`/`.pt`、拦截扫描失败），以及本地 `.safetensors` / GGUF 文件头读取；
+       - `custom-models.js` CRUD、原地引用删除不删原文件、托管下载（`headerResolver`、断点续传、磁盘空间检查）；
+       - `config.js` `resolveLocalGpuModel('custom:...')` 原地路径与共享组件解析。
+   - `test/worker/`（Worker 侧）：
+     - `validator.py` 对 `pipeline.singleFileUrl` / `video.customBackboneUrl` 的域名白名单与 `.safetensors`/`.gguf` 扩展名校验（拒绝非法域名与 `.ckpt`）。
    - `web/__tests__/`（Client 侧）：
-     - 设置页 `civitaiApiKey` 状态展示与保存；
-     - 灵感流 / 风格面板触发 `401/403` 鉴权引导与一键应用 LoRA 表单联动。
+     - Phase 1：设置页 `civitaiApiKey` 状态展示与保存、灵感流一键应用 LoRA；
+     - Phase 2：`ModelCardPicker` 直接渲染自定义模型分组、`CustomModelModal` 链接读卡与本地路径注册流程。
 2. **仓库标准门禁**（仓库根目录执行）：
    ```bash
-   npm run check
+   npm run lint
    npm run typecheck
-   ```
-   若修改了 `worker/*.py`，额外执行：
-   ```bash
    npm run lint:py
    npm run typecheck:py
+   npm run contract:check
+   npm run test:contract
+   npm run test:host
+   npm run test:client
+   npm run test:worker
    ```

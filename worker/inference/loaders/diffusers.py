@@ -1035,14 +1035,22 @@ class SdxlLoader(DiffusersLoader):
     ):
         native_inpaint = spec.get("nativeInpaint") is True
         single_file = str(spec.get("singleFile") or "").strip()
-        if single_file and not native_inpaint:
+        single_file_url = str(spec.get("singleFileUrl") or "").strip()
+        if (single_file or single_file_url) and not native_inpaint:
             from diffusers import StableDiffusionXLPipeline
             from hub_download import hub_file_download
 
             base_kwargs = self._base_kwargs(spec, request_error_cls=request_error_cls)
             torch_dtype = base_kwargs["torch_dtype"]
             revision = str(spec.get("revision") or "").strip() or None
-            if os.path.isfile(str(source)):
+            if single_file_url:
+                log(f"[load] 下载自定义 SDXL 单文件权重 {single_file_url}")
+                ckpt_path = _download_remote_lora_url(
+                    single_file_url,
+                    weight_hint="checkpoint.safetensors",
+                    log=log,
+                )
+            elif os.path.isfile(str(source)):
                 ckpt_path = str(source)
             elif os.path.isdir(str(source)) and os.path.isfile(os.path.join(str(source), single_file)):
                 ckpt_path = os.path.join(str(source), single_file)

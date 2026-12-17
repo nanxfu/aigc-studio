@@ -806,6 +806,35 @@ def _is_allowed_video_lora_url(url: str) -> bool:
         return False
 
 
+_UNSAFE_MODEL_SUFFIXES = (".ckpt", ".pt", ".pth", ".bin", ".pkl")
+
+
+def validate_custom_model_url(raw_url: object, field_name: str) -> str:
+    """校验自定义底模远程 URL：仅允许白名单域名 HTTPS 直链，且拒绝 .ckpt/.pt 等不安全格式。"""
+    if raw_url is None or raw_url == "":
+        return ""
+    if not isinstance(raw_url, str):
+        raise RequestError(f"{field_name} 必须是字符串")
+    url = raw_url.strip()
+    if not url:
+        return ""
+    if not _is_allowed_video_lora_url(url):
+        raise RequestError(
+            f"{field_name} 仅支持 Civitai / HuggingFace / ModelScope HTTPS 直链"
+        )
+    path_only = urllib.parse.urlparse(url).path.lower()
+    if any(path_only.endswith(ext) for ext in _UNSAFE_MODEL_SUFFIXES):
+        raise RequestError(
+            f"{field_name} 不支持 .ckpt / .pt 等 Pickle 权重格式，请使用 .safetensors 或 .gguf"
+        )
+    filename = path_only.rsplit("/", 1)[-1]
+    if "." in filename and not (filename.endswith(".safetensors") or filename.endswith(".gguf")):
+        raise RequestError(
+            f"{field_name} 文件扩展名受限，仅支持 .safetensors 或 .gguf"
+        )
+    return url
+
+
 def _validate_video_lora_entry(entry: object, *, index: int, stage: str) -> dict:
     """校验单条视频 LoRA 规格（本地路径 / HF repo+weight / 白名单 HTTPS 直链）。"""
     if not isinstance(entry, dict):
@@ -1252,6 +1281,11 @@ def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict
     elif isinstance(block.get("assets"), dict):
         video_assets = dict(block["assets"])
 
+    custom_backbone_url = validate_custom_model_url(
+        block.get("custom_backbone_url"),
+        "video.custom_backbone_url",
+    )
+
     pipeline = {
         "loader": VIDEO_PIPELINE_LOADER,
         "base": VIDEO_TOOL,
@@ -1265,6 +1299,7 @@ def validate_video_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict
             "num_frames": raw_frames,
             "loras": loras,
             **({"checkpoints": checkpoints} if checkpoints else {}),
+            **({"custom_backbone_url": custom_backbone_url} if custom_backbone_url else {}),
             **({"quant_tier": quant_tier} if quant_tier else {}),
             **({"audio": audio} if audio else {}),
             "privacy_mode": raw_privacy,
@@ -1472,6 +1507,8 @@ def validate_generate_spec(  # noqa: ANN001
         raise RequestError("pipeline.base 必须是非空字符串")
     if not _valid_pipeline_base(base):
         raise RequestError("pipeline.base 必须是 owner/name 仓库标识或绝对路径")
+    if pipeline_spec.get("singleFileUrl") is not None:
+        validate_custom_model_url(pipeline_spec.get("singleFileUrl"), "pipeline.singleFileUrl")
     model = _model_contract(spec, pipeline_spec, limits_for=limits_for)
     _validate_model_operations(spec, model)
     if hires_fix_requested:

@@ -8,21 +8,36 @@
 
 import { PRESETS, PUBLIC_PRESETS } from './models.generated.js'
 import { cloudPresetById } from './image-providers.js'
+import { isCustomModelPresetId } from './custom-models.js'
 
 export { PRESETS }
 export { PUBLIC_PRESETS }
 
 export const DEFAULT_PRESET = 'realvisxl-lightning'
 
+let customPresetResolver = null
+
+/** 注册自定义底模解析器（Host 启动时注入 `customModels.presetById`）。 */
+export function registerCustomPresetResolver(fn) {
+  customPresetResolver = typeof fn === 'function' ? fn : null
+}
+
+/** 解析 `custom:<id>` 动态预设；未注册或找不到返回 null。 */
+export function customPresetById(id) {
+  if (!isCustomModelPresetId(id) || !customPresetResolver) return null
+  return customPresetResolver(id) ?? null
+}
+
 /**
  * 按 id 取预设；未知 id 回退到默认项。
  *
- * M3.5 起额外接受云端预设 id（`cloud:<vendor>:<model>`）：它不在 models/ 里，
- * 但同样要能被 JobQueue / 参数区 / 模型卡解析，避免为商业 API 再维护第二条目录。
+ * M3.5 起额外接受云端预设 id（`cloud:<vendor>:<model>`）；
+ * Phase 2 起额外接受自定义底模 id（`custom:<id>`）。
  */
 export function presetById(id) {
   return PRESETS.find((item) => item.id === id)
     ?? cloudPresetById(id)
+    ?? customPresetById(id)
     ?? PRESETS.find((item) => item.id === DEFAULT_PRESET)
 }
 

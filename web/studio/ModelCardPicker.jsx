@@ -23,6 +23,12 @@ import {
 } from '../../shared/local-gpu-ui.js'
 import { useLocalGpuSetup } from '../hooks/useLocalGpuSetup.ts'
 import { useRefreshImageModelsMutation } from '../query/useCatalogQueries.ts'
+import {
+  useCancelCustomModelDownloadMutation,
+  useCustomModelsQuery,
+  useDeleteCustomModelMutation,
+  useDownloadCustomModelMutation,
+} from '../query/useCustomModelsQueries.ts'
 import { runConditionsOf } from '../logic/runConditions.js'
 import { formatText } from '../logic/format.js'
 import { downloadProgressOf } from '../logic/download.js'
@@ -36,6 +42,7 @@ import { Icon } from './icons.jsx'
 import { MODEL_SAMPLES, SAMPLE_DIMS } from './modelSamples.generated.js'
 import { ModelCardOption } from './modelPicker/ModelCardOption.jsx'
 import { ModelPickerDetails } from './modelPicker/ModelPickerDetails.jsx'
+import { CustomModelModal } from './modelPicker/CustomModelModal.jsx'
 import {
   LABELS,
   MENU_ID,
@@ -121,13 +128,40 @@ export function ModelCardPicker(props) {
       || options[0]?.id || ''
   }
 
-  const modelStateOf = (item, overrideVariant) => runConditionsOf({
-    provider: 'local-gpu',
-    preset: item,
-    variantId: overrideVariant !== undefined ? overrideVariant : localVariantOf(item),
-    localGpu,
-    operation: 'start',
-  })
+  const customModelsQuery = useCustomModelsQuery({ enabled: Boolean(open) })
+  const customModelsList = Array.isArray(customModelsQuery.data) ? customModelsQuery.data : []
+  const deleteCustomMutation = useDeleteCustomModelMutation()
+  const downloadCustomMutation = useDownloadCustomModelMutation()
+  const cancelCustomMutation = useCancelCustomModelDownloadMutation()
+  const [customModalOpen, setCustomModalOpen] = React.useState(false)
+
+  const customCardByPresetId = React.useMemo(() => {
+    const map = new Map()
+    for (const card of customModelsList) {
+      if (card?.presetId) map.set(card.presetId, card)
+    }
+    return map
+  }, [customModelsList])
+
+  const modelStateOf = (item, overrideVariant) => {
+    if (item?.isCustom) {
+      const card = customCardByPresetId.get(item.id)
+      const ready = Boolean(card ? card.ready : item.customMeta?.storageMode === 'reference' && item.customMeta?.localPath)
+      return {
+        ok: true,
+        downloaded: ready,
+        missingFile: Boolean(card?.missingFile),
+        download: card?.download || null,
+      }
+    }
+    return runConditionsOf({
+      provider: 'local-gpu',
+      preset: item,
+      variantId: overrideVariant !== undefined ? overrideVariant : localVariantOf(item),
+      localGpu,
+      operation: 'start',
+    })
+  }
 
   const configuredCloudSet = React.useMemo(() => {
     if (!imageApi || !Array.isArray(imageApi.apiKeysConfigured)) return null
@@ -688,12 +722,107 @@ export function ModelCardPicker(props) {
     />
   )
 
+  const renderCustomSection = () => {
+    const customPresets = visibleList.filter((item) => item?.isCustom)
+    if (customPresets.length === 0) return null
+    return (
+      <div className="ofs-model-group ofs-model-custom-group" data-custom-group="true">
+        <div className="ofs-model-group-head is-custom" role="presentation">
+          <i className="ofs-dot is-ok" aria-hidden="true" />
+          <span className="ofs-model-group-title">{t('studio.customModels.groupTitle')}</span>
+          <span className="ofs-model-group-count">{customPresets.length}</span>
+        </div>
+        {customPresets.map((preset) => {
+          const card = customCardByPresetId.get(preset.id)
+          const isSelected = active?.id === preset.id
+          const isRef = (card?.storageMode || preset.customMeta?.storageMode) === 'reference'
+          const isReady = Boolean(card?.ready)
+          const isMissing = Boolean(card?.missingFile)
+          const dl = card?.download
+          const isDownloading = dl?.phase === 'downloading'
+          const pct = dl?.totalBytes > 0 ? Math.min(100, Math.round((dl.downloadedBytes / dl.totalBytes) * 100)) : 0
+          return (
+            <div
+              key={preset.id}
+              role="option"
+              tabIndex={0}
+              aria-selected={isSelected ? 'true' : 'false'}
+              className={`ofs-model-option ofs-custom-model-option${isSelected ? ' is-selected' : ''}`}
+              onClick={() => choose(preset)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault()
+                  choose(preset)
+                }
+              }}
+            >
+              <div className="ofs-custom-model-row">
+                <div className="ofs-custom-model-main">
+                  <span className="ofs-custom-model-name">{preset.label}</span>
+                  <span className="ofs-custom-model-badges">
+                    <span className="ofs-badge">{preset.family}</span>
+                    <span className="ofs-badge">{isRef ? t('studio.customModels.badgeReference') : t('studio.customModels.badgeManaged')}</span>
+                    {isMissing ? (
+                      <span className="ofs-badge is-warn">{t('studio.customModels.badgeMissing')}</span>
+                    ) : isReady ? (
+                      <span className="ofs-badge is-ok">{t('studio.customModels.badgeReady')}</span>
+                    ) : isDownloading ? (
+                      <span className="ofs-badge">{`${pct}%`}</span>
+                    ) : (
+                      <span className="ofs-badge">{t('studio.customModels.badgeNeedDownload')}</span>
+                    )}
+                  </span>
+                </div>
+                <div
+                  className="ofs-custom-model-actions"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
+                  {!isRef && !isReady && card?.id ? (
+                    isDownloading ? (
+                      <button
+                        type="button"
+                        className="ofs-btn-xs"
+                        onClick={() => void cancelCustomMutation.mutateAsync(card.id)}
+                      >
+                        {t('common.cancel')}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="ofs-btn-xs"
+                        onClick={() => void downloadCustomMutation.mutateAsync(card.id)}
+                      >
+                        {t('studio.customModels.download')}
+                      </button>
+                    )
+                  ) : null}
+                  {card?.id ? (
+                    <button
+                      type="button"
+                      className="ofs-btn-xs is-danger"
+                      title={t('studio.customModels.delete')}
+                      onClick={() => void deleteCustomMutation.mutateAsync({ id: card.id, deleteFiles: !isRef })}
+                    >
+                      <Icon name="trash" size={12} />
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
+
   const renderListBody = () => {
+    const builtinVisibleList = visibleList.filter((item) => !item?.isCustom)
     if (visibleList.length === 0) {
       return <div className="ofs-model-empty">{t('studio.preset.emptyTab')}</div>
     }
     const partitioned = partitionPickerItems({
-      visibleList,
+      visibleList: builtinVisibleList,
       provider,
       activeTab,
       localGpu,
@@ -751,6 +880,7 @@ export function ModelCardPicker(props) {
     if (partitioned.mode === 'local') {
       return (
         <>
+          {renderCustomSection()}
           {partitioned.localGroups.map(({ key, items }) => {
             const dotTone = key === 'ready' ? 'is-ok' : 'is-idle'
             return (
@@ -773,6 +903,7 @@ export function ModelCardPicker(props) {
     if (partitioned.experimentalItems.length > 0 || (partitioned.currentItems.length > 0 && partitioned.otherProviderItems.length > 0)) {
       return (
         <>
+          {renderCustomSection()}
           {partitioned.currentItems.map((preset) => renderOption(preset, runningIndex++))}
           {renderExperimentalFold(partitioned.experimentalItems)}
           {renderUnavailableFold(partitioned.otherProviderItems)}
@@ -780,7 +911,12 @@ export function ModelCardPicker(props) {
       )
     }
 
-    return visibleList.map((preset, index) => renderOption(preset, index))
+    return (
+      <>
+        {renderCustomSection()}
+        {builtinVisibleList.map((preset, index) => renderOption(preset, index))}
+      </>
+    )
   }
 
   return (
@@ -907,6 +1043,14 @@ export function ModelCardPicker(props) {
               <div className="ofs-model-head">
                 <span>{t(LABELS.menuTitle)}</span>
                 <span className="ofs-model-head-right">
+                  <button
+                    type="button"
+                    className="ofs-model-exp-toggle"
+                    data-add-custom-model="true"
+                    onClick={() => setCustomModalOpen(true)}
+                  >
+                    + {t('studio.customModels.add')}
+                  </button>
                   {visibleList.some((item) => isExperimentalPreset(item)) ? (
                     <button
                       type="button"
@@ -1023,6 +1167,16 @@ export function ModelCardPicker(props) {
           ) : null}
         </div>
       ) : null}
+      <CustomModelModal
+        open={customModalOpen}
+        t={t}
+        provider={provider}
+        onClose={() => setCustomModalOpen(false)}
+        onOpenSettings={onOpenSettings}
+        onSaved={async () => {
+          await onCatalogChanged?.()
+        }}
+      />
     </div>
   )
 }
