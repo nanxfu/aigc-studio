@@ -117,7 +117,8 @@ import {
   supportsControlNetOf,
 } from '../../logic/control.js'
 import { DEFAULT_RATIOS, ratioToSize } from '../presets.js'
-import { matchPresetForInspiration, matchRatioIdForDimensions } from '../../logic/inspiration.js'
+import { isCustomModelPresetId } from '../../../shared/custom-models.js'
+import { matchRatioIdForDimensions, resolvePresetMatchForInspiration } from '../../logic/inspiration.js'
 import { styleLoraToActiveLoras } from '../../../shared/lora-card.js'
 import { INITIAL_FORM_VALUES, useFormStore } from '../../stores/useFormStore.ts'
 import {
@@ -159,6 +160,7 @@ function samplingContractOf(preset) {
  *   ui: object,
  *   preset: { presets: Array<object>, defaultPreset?: string },
  *   provider?: string,
+ *   configuredProviders?: Array<string>,
  *   localGpuPresets?: Array<string>,
  *   localGpu?: object|null,
  *   runtimeSession?: object|null,
@@ -173,6 +175,7 @@ export function useStudioForm({
   ui,
   preset,
   provider = '',
+  configuredProviders = [],
   localGpuPresets = [],
   localGpu = null,
   runtimeSession = null,
@@ -1383,27 +1386,55 @@ export function useStudioForm({
     const shouldSwitchModel = options.switchModel !== false
     const shouldApplyFrame = options.applyFrame !== false
 
-    let targetPreset = presets.find((entry) => entry && entry.id === formRef.current.presetId) || null
+    const extraPresets = Array.isArray(options.extraPresets) ? options.extraPresets : []
+    const candidatePresets = extraPresets.length > 0
+      ? [
+          ...presets,
+          ...extraPresets.filter((extra) => extra && extra.id && !presets.some((p) => p.id === extra.id)),
+        ]
+      : presets
+
+    let targetPreset = candidatePresets.find((entry) => entry && entry.id === formRef.current.presetId) || null
     const isVideo = Boolean(
       item.mediaType === 'video'
       || targetPreset?.mediaType === 'video'
       || formRef.current.mediaType === 'video',
     )
     let matchedPreset = null
+    let matchResult = null
     if (shouldSwitchModel) {
-      matchedPreset = matchPresetForInspiration(
+      matchResult = resolvePresetMatchForInspiration(
         {
           baseModel: item.baseModel,
           modelName: item.modelName,
           mediaType: isVideo ? 'video' : 'image',
           rating: item.rating,
+          resources: item.resources,
         },
-        presets,
+        candidatePresets,
         provider,
+        {
+          currentPresetId: formRef.current.presetId,
+          configuredProviders,
+        },
       )
+      matchedPreset = matchResult.preset
+      const currentIsCustom = isCustomModelPresetId(formRef.current.presetId)
+      const registeredInModal = currentIsCustom && extraPresets.some((entry) => entry && entry.id === formRef.current.presetId)
       if (matchedPreset && matchedPreset.id !== formRef.current.presetId) {
-        selectPreset(matchedPreset)
-        targetPreset = matchedPreset
+        // 弹窗内刚注册并切到的自定义底模，或跨架构兜底时，不回退覆盖当前自定义底模；
+        // 若用户从首页瀑布流直接点选完全不同架构的作品（如从 SDXL 自定义底模点 FLUX.2），则按同架构内置切换。
+        const canSwitch = matchResult.availableOnCurrentProvider || matchResult.matchTier === 'exact_custom'
+        const allowOverrideCustom = !registeredInModal && (
+          matchResult.isCustom
+          || (matchResult.matchTier === 'arch_builtin' && !matchResult.crossArchitecture)
+        )
+        if (canSwitch && (!currentIsCustom || allowOverrideCustom)) {
+          selectPreset(matchedPreset)
+          targetPreset = matchedPreset
+        } else if (currentIsCustom) {
+          matchedPreset = targetPreset
+        }
       } else if (matchedPreset) {
         targetPreset = matchedPreset
       }
@@ -1415,7 +1446,7 @@ export function useStudioForm({
 
     const rawNegative = typeof item.negativePrompt === 'string' ? item.negativePrompt.trim() : ''
     if (rawNegative && negativePromptActive(targetPreset, formRef.current.cfg)) {
-      const layers = resolveNegativeLayers(formRef.current, presets)
+      const layers = resolveNegativeLayers(formRef.current, candidatePresets)
       Object.assign(patch, negativeLayersPatch({
         model: layers.model,
         user: rawNegative.slice(0, LIMITS.negativePrompt.maxChars),
@@ -1480,6 +1511,11 @@ export function useStudioForm({
     patchForm(patch)
     return {
       matchedPreset,
+      matchTier: matchResult?.matchTier || 'none',
+      crossArchitecture: Boolean(matchResult?.crossArchitecture),
+      isCustom: Boolean(matchResult?.isCustom),
+      availableOnCurrentProvider: matchResult ? matchResult.availableOnCurrentProvider : true,
+      recommendedProvider: matchResult?.recommendedProvider || '',
       switchedModel: Boolean(matchedPreset),
       ratioId: appliedRatioId,
       attachedFirstFrame,

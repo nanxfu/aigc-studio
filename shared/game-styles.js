@@ -230,9 +230,10 @@ export function supportsStyleLora(preset, provider = '') {
 }
 
 export function loraFamilyOf(preset) {
-  const loader = preset?.pipeline?.loader || preset?.loraLoader || ''
+  const loader = String(preset?.pipeline?.loader || preset?.loraLoader || '').trim().toLowerCase()
   if (['sdxl', 'sdxl-lora', 'sdxl-gguf'].includes(loader)) return 'sdxl'
   if (['zimage', 'z-image'].includes(loader)) return 'zimage'
+  if (loader.startsWith('qwen')) return 'qwen'
   if (
     loader === 'video-wan22' ||
     String(preset?.family || '')
@@ -254,14 +255,21 @@ export function loraFamilyOf(preset) {
       .toLowerCase() === 'h3'
   )
     return 'h3'
-  return loader
+  if (loader) return loader
+  const explicit = String(preset?.loraFamily || '').trim().toLowerCase()
+  if (explicit === 'z-image') return 'zimage'
+  if (explicit === 'wan22') return 'wan'
+  return explicit
 }
 
 const LORA_FAMILY_LABELS = Object.freeze({
+  flux1: 'FLUX.1',
   flux2: 'FLUX.2',
   sdxl: 'SDXL',
+  anima: 'Anima',
   chroma: 'Chroma',
   zimage: 'Z-Image',
+  qwen: 'Qwen-Image',
   wan: 'Wan 2.2',
   ltx: 'LTX',
   h3: 'MiniMax H3',

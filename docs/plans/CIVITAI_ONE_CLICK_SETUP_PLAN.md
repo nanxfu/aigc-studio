@@ -166,9 +166,9 @@ AIGC Studio 定位为「本地优先（Local-First）+ 可插拔算力」的桌�
    - 在模型选择卡中直接渲染「自定义模型 / Custom Models」分区，展示每个已注册自定义底模卡片（支持生图与视频筛选联动），清晰标识 `原地引用` / `已下载` / `需下载` / `仅云端` / `文件缺失` 状态，并提供下载、取消、删除及「+ 添加自定义模型」入口。
 3. **注册弹窗（`web/studio/modelPicker/CustomModelModal.jsx`）**：
    - 支持「在线链接导入（Civitai / HuggingFace / ModelScope）」与「本地磁盘文件引用（原地零拷贝）」双标签流：自动识别架构原型并允许用户微调确认、展示安全扫描与文件大小、支持一键保存并在本机模式下立即触发下载。
-4. **跨面板联动**：
-   - `InspirationWall.jsx`：遇到含 `Checkpoint` 资源的灵感图时，支持「注册并应用底模」。
-   - `StyleSection.jsx` / `LoraPickerModal.jsx`：当 LoRA 与当前底模不兼容时，提示可快速跳转添加对应架构的自定义底模或切换至已注册的兼容自定义底模。
+4. **跨面板联动与匹配语义**：
+   - `InspirationWall.jsx` & `web/logic/inspiration.js`：遇到含 `Checkpoint` 资源的灵感图时支持「注册并应用底模」（带入链接自动解析并提示下载/切换）；按 `exact_custom > subtype_custom > arch_builtin > style_fallback` 四级匹配自定义底模与内置底座（`Pony` / `Illustrious` / `NoobAI` 对齐 SDXL 架构不再在 SFW 下误归类为 `Anima` 同架构），注册并切到自定义底模后再点「带入创作」保持不覆盖回退，跨架构兜底提前警示 LoRA 兼容性，应用同款 LoRA 时同步切至匹配底模。
+   - `StyleSection.jsx` / `LoraPickerModal.jsx`：当 LoRA 与当前底模不兼容时，按算力可用性与本地就绪优先推荐切换至已注册的兼容自定义底模或内置底座，并支持快速跳转添加对应架构自定义底模。
    - 同步补全 `web/dict/zh.js` 与 `web/dict/en.js` 国际化文案。
 
 ---

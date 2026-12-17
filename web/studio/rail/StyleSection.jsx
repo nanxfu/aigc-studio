@@ -19,6 +19,8 @@ import {
   styleLoraCompatibility,
 } from '../../../shared/game-styles.js'
 import { isLegacyUnverifiedCivitaiCard, isNonLoraAsset } from '../../../shared/lora-card.js'
+import { localGpuModelStateOf } from '../../../shared/local-gpu-ui.js'
+import { presetAvailableForProvider } from '../../../shared/models-guide.js'
 import { buildRecipeFromForm } from '../../../shared/lora-recipes.js'
 import { activeQualityModeOf } from '../../../shared/variants.js'
 import {
@@ -138,14 +140,26 @@ export function StyleSection({
   const compatiblePresetForFamily = React.useMemo(() => {
     const targetFamily = compatibility.reason === 'family' ? compatibility.expectedFamily : ''
     if (!targetFamily || !Array.isArray(presets) || presets.length === 0) return null
-    return (
-      presets.find((item) => {
-        if (!item || item.mediaType === 'video' || item.inpaintOnly === true) return false
-        if (item.cloud?.vendor) return false
-        return loraFamilyOf(item) === targetFamily
-      }) || null
-    )
-  }, [compatibility.reason, compatibility.expectedFamily, presets])
+    let best = null
+    let bestScore = -1
+    for (const item of presets) {
+      if (!item || item.mediaType === 'video' || item.inpaintOnly === true) continue
+      if (item.cloud?.vendor) continue
+      if (loraFamilyOf(item) !== targetFamily) continue
+      const available = !provider || presetAvailableForProvider(item, provider)
+      const localReady = provider === 'local-gpu'
+        ? (item.isCustom
+            ? item.customMeta?.storageMode === 'reference' && Boolean(item.customMeta?.localPath)
+            : localGpuModelStateOf(item.id, localGpu).downloaded)
+        : false
+      const score = (available ? 100 : 0) + (localReady ? 40 : 0) + (item.isCustom ? 20 : 0)
+      if (score > bestScore) {
+        bestScore = score
+        best = item
+      }
+    }
+    return best
+  }, [compatibility.reason, compatibility.expectedFamily, presets, provider, localGpu])
 
   async function saveCurrentRecipe() {
     const trimmed = recipeName.trim()

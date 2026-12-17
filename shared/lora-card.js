@@ -233,11 +233,13 @@ export function loraWarnings(spec, preset, scale) {
   return warnings
 }
 
-/** SDXL 家族的不同城名可互换（SDXL / Illustrious / Pony 都属于 sdxl）。 */
+/** SDXL 家族的不同别名可互换（SDXL / Illustrious / Pony / NoobAI 都属于 sdxl）；Anima / FLUX.1 / FLUX.2 各自独立。 */
 export function familiesCompatible(left, right) {
   const norm = (value) => {
     const family = text(value, 24).toLowerCase()
-    if (['illustrious', 'pony', 'noobai', 'anima'].includes(family)) return 'sdxl'
+    if (['illustrious', 'pony', 'noobai'].includes(family)) return 'sdxl'
+    if (family === 'z-image') return 'zimage'
+    if (family === 'wan22') return 'wan'
     return family
   }
   return norm(left) === norm(right)
@@ -247,12 +249,15 @@ export function familiesCompatible(left, right) {
 export function mapBaseModelFamily(rawBaseModel) {
   const value = text(rawBaseModel, 80).toLowerCase()
   if (!value) return ''
-  if (/sdxl|pony|illustrious|noobai|anima/.test(value)) return 'sdxl'
-  if (/flux/.test(value)) return 'flux2'
+  if (/\banima\b/.test(value)) return 'anima'
+  if (/sdxl|pony|illustrious|noobai/.test(value)) return 'sdxl'
+  if (/\bflux[\s._-]*2\b|flux2/.test(value)) return 'flux2'
+  if (/\bflux\b/.test(value)) return 'flux1'
   if (/wan\s*2|wan\s*video|\bwan\b/.test(value)) return 'wan'
   if (/ltx/.test(value)) return 'ltx'
   if (/chroma/.test(value)) return 'chroma'
   if (/z[\s-]?image/.test(value)) return 'zimage'
+  if (/\bqwen\b/.test(value)) return 'qwen'
   return ''
 }
 

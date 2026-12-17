@@ -162,6 +162,13 @@ await check('读卡：合并能力卡只补缺省值，不覆盖用户设置', (
 await check('读卡：底座兼容与权重区间告警', () => {
   assert.equal(familiesCompatible('sdxl', 'SDXL'), true)
   assert.equal(familiesCompatible('illustrious', 'sdxl'), true)
+  assert.equal(familiesCompatible('pony', 'sdxl'), true)
+  assert.equal(familiesCompatible('noobai', 'sdxl'), true)
+  assert.equal(familiesCompatible('anima', 'sdxl'), false)
+  assert.equal(familiesCompatible('anima', 'Anima'), true)
+  assert.equal(familiesCompatible('flux1', 'flux2'), false)
+  assert.equal(familiesCompatible('z-image', 'zimage'), true)
+  assert.equal(familiesCompatible('wan22', 'wan'), true)
   assert.equal(familiesCompatible('sdxl', 'flux2'), false)
   const warnings = loraWarnings(
     { family: 'flux2', weightRange: { min: 0.4, max: 0.7 } },
@@ -208,6 +215,13 @@ await check('URL 解析：Civitai / HuggingFace / ModelScope 与非法链接', (
 
 await check('第 2/3 层合并：Civitai 映射与原词锁定防 LLM 幻觉改写', async () => {
   assert.equal(mapBaseModelFamily('Illustrious'), 'sdxl')
+  assert.equal(mapBaseModelFamily('Pony'), 'sdxl')
+  assert.equal(mapBaseModelFamily('NoobAI'), 'sdxl')
+  assert.equal(mapBaseModelFamily('Anima'), 'anima')
+  assert.equal(mapBaseModelFamily('Anima Turbo v1.1'), 'anima')
+  assert.equal(mapBaseModelFamily('Flux.1 D'), 'flux1')
+  assert.equal(mapBaseModelFamily('Flux.2 D'), 'flux2')
+  assert.equal(mapBaseModelFamily('Qwen-Image'), 'qwen')
   assert.equal(mapBaseModelFamily('Wan Video 14B'), 'wan')
   assert.equal(mapBaseModelFamily('LTXV 2.5'), 'ltx')
 

@@ -1383,6 +1383,8 @@ export function Stage(props) {
               presets={compute.presets}
               activePreset={compute.activePreset}
               provider={compute.provider}
+              configuredProviders={compute.configuredProviders}
+              onSwitchProvider={compute.switchProvider}
               onUseText={useInspiration}
               onApplyItem={applyInspirationItem}
               onApplyLora={form?.patchForm ? (nextLora) => form.patchForm({ styleLora: nextLora }) : undefined}
@@ -1578,6 +1580,8 @@ export function Stage(props) {
               presets={compute.presets}
               activePreset={compute.activePreset}
               provider={compute.provider}
+              configuredProviders={compute.configuredProviders}
+              onSwitchProvider={compute.switchProvider}
               onUseText={useInspiration}
               onApplyItem={applyInspirationItem}
               onApplyLora={form?.patchForm ? (nextLora) => form.patchForm({ styleLora: nextLora }) : undefined}

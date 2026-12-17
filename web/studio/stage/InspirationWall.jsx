@@ -13,8 +13,9 @@ import {
   LORA_SCALE_BOUNDS,
   loraFamilyLabel,
   loraFamilyOf,
+  supportsStyleLora,
 } from '../../../shared/game-styles.js'
-import { customModelToPreset } from '../../../shared/custom-models.js'
+import { customModelToPreset, parseBaseModelUrl } from '../../../shared/custom-models.js'
 import { buildCivitaiDownloadUrl, familiesCompatible } from '../../../shared/lora-card.js'
 import {
   flattenInspirations,
@@ -31,9 +32,10 @@ import { formatText } from '../../logic/format.js'
 import {
   extractSuggestedTags,
   matchesInspirationFilterTerms,
-  matchPresetForInspiration,
   matchRatioIdForDimensions,
+  resolvePresetMatchForInspiration,
 } from '../../logic/inspiration.js'
+import { providerLabelOf } from '../../logic/status.js'
 import {
   getCachedInspirationBookmarkThumbUrl,
   loadInspirationBookmarkThumbUrl,
@@ -305,6 +307,7 @@ function InspirationPreviewModal({
   presets,
   activePreset = null,
   provider,
+  configuredProviders = [],
   bookmarked = false,
   frameBusy = false,
   includeTerms = [],
@@ -317,7 +320,9 @@ function InspirationPreviewModal({
   onApplyWithFirstFrame,
   onApplyLora,
   onSelectPreset,
+  onSwitchProvider,
   onCatalogChanged,
+  onCustomPresetRegistered,
   onOpenSettings,
   onPrefetchMore,
   onToggleIncludeTag,
@@ -519,15 +524,49 @@ function InspirationPreviewModal({
     return () => window.removeEventListener('keydown', handleKey)
   }, [index, total, onPrev, onNext, onToggleBookmark, item])
 
-  const matchedPreset = React.useMemo(
-    () => matchPresetForInspiration({
+  const matchResult = React.useMemo(
+    () => resolvePresetMatchForInspiration({
       baseModel: item.baseModel,
       modelName: item.modelName,
       mediaType: isVideo ? 'video' : 'image',
       rating: item.rating,
-    }, presets, provider),
-    [item.baseModel, item.modelName, item.rating, isVideo, presets, provider],
+      resources: item.resources,
+    }, presets, provider, {
+      configuredProviders,
+      currentPresetId: activePreset?.id || '',
+    }),
+    [
+      item.baseModel,
+      item.modelName,
+      item.rating,
+      item.resources,
+      isVideo,
+      presets,
+      provider,
+      configuredProviders,
+      activePreset?.id,
+    ],
   )
+  const matchedPreset = matchResult.preset
+  const targetPresetForLora = matchedPreset || activePreset
+  const targetLoraSupported = !targetPresetForLora || supportsStyleLora(targetPresetForLora, provider)
+  const loraApplyBlocked = Boolean(targetPresetForLora && !targetLoraSupported && provider !== 'cloud-api')
+  const registeredVersionIds = React.useMemo(() => {
+    const ids = new Set()
+    for (const preset of Array.isArray(presets) ? presets : []) {
+      if (!preset?.isCustom) continue
+      for (const rawUrl of [
+        preset.customMeta?.sourceUrl,
+        preset.customMeta?.downloadUrl,
+        preset.pipeline?.singleFileUrl,
+        preset.video?.customBackboneUrl,
+      ]) {
+        const parsed = typeof rawUrl === 'string' && rawUrl ? parseBaseModelUrl(rawUrl) : null
+        if (parsed?.versionId) ids.add(String(parsed.versionId))
+      }
+    }
+    return ids
+  }, [presets])
   const matchedRatio = React.useMemo(
     () => matchRatioIdForDimensions(
       item.width,
@@ -646,10 +685,24 @@ function InspirationPreviewModal({
         ...(range ? { weightRange: range } : {}),
         ...(info?.card ? { card: info.card } : {}),
       }
+      let switchedModel = false
+      if (
+        matchedPreset
+        && matchedPreset.id !== activePreset?.id
+        && typeof onSelectPreset === 'function'
+        && (matchResult.availableOnCurrentProvider || matchResult.matchTier === 'exact_custom')
+      ) {
+        onSelectPreset(matchedPreset)
+        switchedModel = true
+      }
       onApplyLora(nextLora)
       setLoraState({
         busyId: '',
-        message: t('studio.inspire.loraApplied'),
+        message: switchedModel
+          ? formatText(t('studio.inspire.loraAppliedWithModel'), {
+              model: matchedPreset.short || matchedPreset.label || matchedPreset.id,
+            })
+          : t('studio.inspire.loraApplied'),
         error: false,
         authRequired: false,
         appliedVersionId: versionId,
@@ -1004,6 +1057,19 @@ function InspirationPreviewModal({
                 <div className="ofs-inspire-modal-block-head">
                   <span>{t('studio.inspire.loraResourcesTitle')}</span>
                 </div>
+                {matchResult.crossArchitecture && matchedPreset ? (
+                  <p className="ofs-inspire-lora-hint is-warning" role="note">
+                    {formatText(t('studio.inspire.loraCrossArchWarning'), {
+                      model: matchedPreset.short || matchedPreset.label || matchedPreset.id,
+                    })}
+                  </p>
+                ) : targetPresetForLora && !targetLoraSupported && provider !== 'cloud-api' ? (
+                  <p className="ofs-inspire-lora-hint" role="note">
+                    {formatText(t('studio.inspire.loraUnsupportedOnModel'), {
+                      model: targetPresetForLora.short || targetPresetForLora.label || targetPresetForLora.id,
+                    })}
+                  </p>
+                ) : null}
                 <div className="ofs-inspire-lora-list">
                   {loraResources.map((res) => {
                     const versionId = String(res.modelVersionId)
@@ -1021,7 +1087,14 @@ function InspirationPreviewModal({
                           <button
                             type="button"
                             className={`ofs-chip${isApplied ? ' is-on' : ''}`}
-                            disabled={Boolean(loraState.busyId)}
+                            disabled={Boolean(loraState.busyId) || loraApplyBlocked}
+                            title={
+                              loraApplyBlocked && targetPresetForLora
+                                ? formatText(t('studio.inspire.loraUnsupportedOnModel'), {
+                                    model: targetPresetForLora.short || targetPresetForLora.label || targetPresetForLora.id,
+                                  })
+                                : undefined
+                            }
                             onClick={() => void handleApplyLoraResource(res)}
                           >
                             <Icon name={isApplied ? 'check' : 'sparkles'} size={12} />
@@ -1087,12 +1160,19 @@ function InspirationPreviewModal({
                   {checkpointResources.map((res) => {
                     const versionId = String(res.modelVersionId)
                     const modelUrl = buildCivitaiDownloadUrl(versionId, { nsfw: item.rating === 'nsfw' })
+                    const alreadyRegistered = registeredVersionIds.has(versionId)
                     return (
                       <div key={versionId} className="ofs-inspire-lora-row">
                         <span className="ofs-inspire-lora-name">
                           {res.modelName || res.name || `Checkpoint #${versionId}`}
                         </span>
                         <div className="ofs-inspire-lora-actions">
+                          {alreadyRegistered ? (
+                            <span className="ofs-inspire-lora-badge">
+                              <Icon name="check" size={11} />
+                              <span>{t('studio.customModels.alreadyRegistered')}</span>
+                            </span>
+                          ) : null}
                           <button
                             type="button"
                             className="ofs-chip"
@@ -1115,19 +1195,26 @@ function InspirationPreviewModal({
               provider={provider}
               initialUrl={registerModelUrl}
               onClose={() => setRegisterModelUrl('')}
-              onSaved={async (savedModel) => {
+              onSaved={async (savedModel, meta = {}) => {
+                const customPreset = savedModel?.id ? customModelToPreset(savedModel) : null
+                if (customPreset) onCustomPresetRegistered?.(customPreset)
                 await onCatalogChanged?.()
                 let switched = false
-                if (savedModel?.id && typeof onSelectPreset === 'function') {
-                  onSelectPreset(customModelToPreset(savedModel))
+                if (customPreset && typeof onSelectPreset === 'function') {
+                  onSelectPreset(customPreset)
                   switched = true
                 }
                 if (savedModel?.name || savedModel?.id) {
+                  const messageKey = meta?.downloadStarted && switched
+                    ? 'studio.customModels.registeredAndDownloading'
+                    : switched
+                      ? 'studio.customModels.registeredAndSwitched'
+                      : 'studio.customModels.registeredHint'
                   setLoraState((prev) => ({
                     ...prev,
                     error: false,
                     message: formatText(
-                      t(switched ? 'studio.customModels.registeredAndSwitched' : 'studio.customModels.registeredHint'),
+                      t(messageKey),
                       { model: savedModel.name || savedModel.id },
                     ),
                   }))
@@ -1140,15 +1227,46 @@ function InspirationPreviewModal({
               }
             />
 
-            <div className="ofs-inspire-modal-match">
+            <div className={`ofs-inspire-modal-match${matchResult.crossArchitecture ? ' is-cross-arch' : matchResult.isCustom ? ' is-custom' : ''}`}>
               <Icon name="sparkles" size={13} />
-              <span>
-                {matchedPreset
-                  ? formatText(t('studio.inspire.willMatchModel'), {
-                      model: matchedPreset.short || matchedPreset.label || matchedPreset.id,
-                    })
-                  : t('studio.inspire.keepCurrentModel')}
-              </span>
+              <div className="ofs-inspire-modal-match-body">
+                <span>
+                  {matchedPreset
+                    ? formatText(
+                        t(
+                          matchResult.matchTier === 'exact_custom'
+                            ? 'studio.inspire.willMatchCustomExact'
+                            : matchResult.matchTier === 'subtype_custom'
+                              ? 'studio.inspire.willMatchCustomSubtype'
+                              : matchResult.crossArchitecture
+                                ? 'studio.inspire.willMatchCrossArch'
+                                : 'studio.inspire.willMatchModel',
+                        ),
+                        {
+                          model: matchedPreset.short || matchedPreset.label || matchedPreset.id,
+                        },
+                      )
+                    : t('studio.inspire.keepCurrentModel')}
+                </span>
+                {matchedPreset && !matchResult.availableOnCurrentProvider && matchResult.recommendedProvider ? (
+                  <div className="ofs-inspire-modal-match-provider">
+                    <span>
+                      {formatText(t('studio.inspire.needsProviderSwitch'), {
+                        provider: providerLabelOf(t, matchResult.recommendedProvider) || matchResult.recommendedProvider,
+                      })}
+                    </span>
+                    {typeof onSwitchProvider === 'function' ? (
+                      <button
+                        type="button"
+                        className="ofs-chip"
+                        onClick={() => void onSwitchProvider(matchResult.recommendedProvider)}
+                      >
+                        <span>{t('studio.inspire.switchProviderNow')}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
             </div>
           </div>
 
@@ -1408,11 +1526,13 @@ export function InspirationWall({
   presets = [],
   activePreset = null,
   provider = '',
+  configuredProviders = [],
   onUseText,
   onApplyItem,
   onApplyWithFirstFrame,
   onApplyLora,
   onSelectPreset,
+  onSwitchProvider,
   onCatalogChanged,
   onOpenSettings,
   onToast,
@@ -1451,8 +1571,25 @@ export function InspirationWall({
   const [appliedId, setAppliedId] = React.useState('')
   const [notice, setNotice] = React.useState('')
   const [columnCount, setColumnCount] = React.useState(3)
+  const [registeredCustomPresets, setRegisteredCustomPresets] = React.useState([])
   const noticeTimerRef = React.useRef(null)
   const forceRefreshRef = React.useRef(false)
+
+  const effectivePresets = React.useMemo(() => {
+    const base = Array.isArray(presets) ? presets : []
+    if (registeredCustomPresets.length === 0) return base
+    const seen = new Set(base.map((p) => p?.id).filter(Boolean))
+    const extras = registeredCustomPresets.filter((p) => p?.id && !seen.has(p.id))
+    return extras.length > 0 ? [...base, ...extras] : base
+  }, [presets, registeredCustomPresets])
+
+  const handleCustomPresetRegistered = React.useCallback((customPreset) => {
+    if (!customPreset?.id) return
+    setRegisteredCustomPresets((prev) => {
+      const rest = prev.filter((p) => p?.id !== customPreset.id)
+      return [...rest, customPreset]
+    })
+  }, [])
 
   // 从图片切到视频（或反向）时，在首次提交请求前同步切换该媒体类型专属的排序、时间范围与筛选词。
   if (prevFeedType !== feedType) {
@@ -1708,6 +1845,16 @@ export function InspirationWall({
       message = modelLabel
         ? formatText(t('studio.inspire.appliedWithCoverFrameModel'), { model: modelLabel })
         : t('studio.inspire.appliedWithCoverFrame')
+    } else if (modelLabel && outcome.availableOnCurrentProvider === false && outcome.recommendedProvider) {
+      message = formatText(t('studio.inspire.appliedWithModelProvider'), {
+        model: modelLabel,
+        provider: providerLabelOf(t, outcome.recommendedProvider) || outcome.recommendedProvider,
+      })
+    } else if (modelLabel && outcome.crossArchitecture) {
+      message = formatText(
+        t(outcome.ratioId ? 'studio.inspire.appliedWithCrossArchRatio' : 'studio.inspire.appliedWithCrossArch'),
+        { model: modelLabel, ...(outcome.ratioId ? { ratio: outcome.ratioId } : {}) },
+      )
     } else if (modelLabel && outcome.ratioId) {
       message = formatText(t('studio.inspire.appliedWithModelRatio'), { model: modelLabel, ratio: outcome.ratioId })
     } else if (modelLabel) {
@@ -1724,7 +1871,10 @@ export function InspirationWall({
   function handleApply(item, options) {
     if (typeof onApplyItem !== 'function') return
     const normalized = { ...item, mediaType: item.mediaType || feedType, rating: item.rating || rating }
-    const outcome = onApplyItem(normalized, options)
+    const nextOptions = registeredCustomPresets.length > 0
+      ? { ...(options || {}), extraPresets: registeredCustomPresets }
+      : options
+    const outcome = onApplyItem(normalized, nextOptions)
     setAppliedId(item.id)
     setPreviewIndex(-1)
     showApplyNotice(outcome)
@@ -2232,9 +2382,10 @@ export function InspirationWall({
           item={activePreviewItem}
           index={previewIndex}
           total={items.length}
-          presets={presets}
+          presets={effectivePresets}
           activePreset={activePreset}
           provider={provider}
+          configuredProviders={configuredProviders}
           bookmarked={bookmarkMap.has(activePreviewItem.id)}
           frameBusy={frameBusy}
           includeTerms={includeTerms}
@@ -2247,7 +2398,9 @@ export function InspirationWall({
           onApplyWithFirstFrame={feedType === 'video' ? handleApplyWithFirstFrame : undefined}
           onApplyLora={onApplyLora}
           onSelectPreset={onSelectPreset}
+          onSwitchProvider={onSwitchProvider}
           onCatalogChanged={onCatalogChanged}
+          onCustomPresetRegistered={handleCustomPresetRegistered}
           onOpenSettings={onOpenSettings}
           onPrefetchMore={prefetchMore}
           onToggleBookmark={handleToggleBookmark}

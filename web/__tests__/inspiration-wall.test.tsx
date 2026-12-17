@@ -21,6 +21,15 @@ const loraApi = vi.hoisted(() => ({
   importLocalLoraFromUrl: vi.fn(),
 }))
 
+const customModelApi = vi.hoisted(() => ({
+  fetchCustomModels: vi.fn(),
+  inspectCustomModel: vi.fn(),
+  saveCustomModel: vi.fn(),
+  deleteCustomModel: vi.fn(),
+  downloadCustomModel: vi.fn(),
+  cancelCustomModelDownload: vi.fn(),
+}))
+
 vi.mock('../api/core.ts', () => ({
   fetchInspirations: api.fetchInspirations,
   fetchInspirationTagSuggestions: api.fetchInspirationTagSuggestions,
@@ -41,6 +50,15 @@ vi.mock('../api/core.ts', () => ({
 vi.mock('../api/localModels.ts', () => ({
   inspectLoraUrl: loraApi.inspectLoraUrl,
   importLocalLoraFromUrl: loraApi.importLocalLoraFromUrl,
+}))
+
+vi.mock('../api/customModels.ts', () => ({
+  fetchCustomModels: customModelApi.fetchCustomModels,
+  inspectCustomModel: customModelApi.inspectCustomModel,
+  saveCustomModel: customModelApi.saveCustomModel,
+  deleteCustomModel: customModelApi.deleteCustomModel,
+  downloadCustomModel: customModelApi.downloadCustomModel,
+  cancelCustomModelDownload: customModelApi.cancelCustomModelDownload,
 }))
 
 const LABELS: Record<string, string> = {
@@ -104,18 +122,41 @@ const LABELS: Record<string, string> = {
   'studio.inspire.filterTagHint': '点击仅看含此标签的作品',
   'studio.inspire.filterTagActiveHint': '已加入包含筛选，点击移除',
   'studio.inspire.keepCurrentModel': '保留当前所选模型',
+  'studio.inspire.willMatchModel': '将自动匹配内置模型：{model}',
+  'studio.inspire.willMatchCustomExact': '已匹配同款自定义底模：{model}',
+  'studio.inspire.willMatchCustomSubtype': '已匹配同生态自定义底模：{model}',
+  'studio.inspire.willMatchCrossArch': '当前算力无同架构底座，将跨架构近似匹配：{model}（原图 LoRA 可能不兼容）',
+  'studio.inspire.needsProviderSwitch': '当前算力暂不支持，需切换至 {provider}',
+  'studio.inspire.switchProviderNow': '切换算力',
   'studio.inspire.applyAll': '带入创作（做同款）',
   'studio.inspire.loraResourcesTitle': '同款 LoRA 风格',
+  'studio.inspire.loraCrossArchWarning': '当前为跨架构近似匹配（{model}），原图 LoRA 可能因架构不同无法直接兼容。',
+  'studio.inspire.loraUnsupportedOnModel': '当前匹配模型（{model}）暂不支持挂载外部 LoRA。',
+  'studio.customModels.checkpointResourcesTitle': '同款底模',
+  'studio.customModels.registerFromInspiration': '注册为自定义底模',
+  'studio.customModels.alreadyRegistered': '已注册',
+  'studio.customModels.registeredAndSwitched': '已注册并切换至 {model}',
+  'studio.customModels.registeredHint': '已注册 {model}',
+  'studio.customModels.modalTitle': '添加自定义底模',
+  'studio.customModels.inspect': '解析',
+  'studio.customModels.save': '保存',
+  'studio.customModels.saveAndDownload': '保存并下载',
   'studio.inspire.applyLora': '应用同款 LoRA',
   'studio.inspire.applyingLora': '读取中…',
   'studio.inspire.loraAppliedBtn': '已应用',
   'studio.inspire.loraApplied': '已将同款 LoRA 带入风格栏。',
+  'studio.inspire.loraAppliedWithModel': '已切换至 {model} 并应用同款 LoRA。',
   'studio.inspire.loraInspectFailed': 'LoRA 信息读取失败，请稍后重试。',
   'studio.inspire.loraIncompatible': '该 LoRA 适用于 {expected}，与当前模型底座（{current}）不兼容。',
   'studio.inspire.downloadLoraLocal': '下载到本机',
   'studio.style.openCivitaiSettings': '去设置填写 Civitai API Key',
   'studio.inspire.applyPromptOnly': '仅填入提示词',
   'studio.inspire.appliedPromptOnly': '已将提示词填入左栏',
+  'studio.inspire.appliedWithModelRatio': '已带入灵感，切换至 {model} · {ratio}',
+  'studio.inspire.appliedWithModel': '已带入灵感，并切换至 {model}',
+  'studio.inspire.appliedWithModelProvider': '已带入灵感，切换至 {model}（需切换至 {provider}）',
+  'studio.inspire.appliedWithCrossArchRatio': '已带入灵感 · 跨架构近似：{model} · {ratio}',
+  'studio.inspire.appliedWithCrossArch': '已带入灵感 · 跨架构近似：{model}',
   'studio.inspire.loadingMore': '正在加载更多灵感…',
   'studio.inspire.loadMore': '加载更多',
   'studio.inspire.noMore': '已经到底了',
@@ -169,6 +210,13 @@ beforeEach(() => {
   api.deleteInspirationBookmark.mockReset()
   loraApi.inspectLoraUrl.mockReset()
   loraApi.importLocalLoraFromUrl.mockReset()
+  customModelApi.fetchCustomModels.mockReset()
+  customModelApi.inspectCustomModel.mockReset()
+  customModelApi.saveCustomModel.mockReset()
+  customModelApi.deleteCustomModel.mockReset()
+  customModelApi.downloadCustomModel.mockReset()
+  customModelApi.cancelCustomModelDownload.mockReset()
+  customModelApi.fetchCustomModels.mockResolvedValue({ ok: true, models: [] })
   api.fetchInspirationTagSuggestions.mockResolvedValue({ ok: true, status: 200, data: { tags: ['portrait', 'porcelain'] } })
   api.fetchInspirationBookmarks.mockResolvedValue({
     ok: true,
@@ -889,5 +937,222 @@ describe('InspirationWall interactions', () => {
       expect.objectContaining({ type: 'video', rating: 'nsfw', include: 'dance' }),
     ))
     expect(screen.getByRole('button', { name: 'NSFW' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('keeps newly registered custom checkpoint active when applying inspiration item and warns on cross-architecture fallback', async () => {
+    const animaPreset = {
+      id: 'anima-turbo-v1.1',
+      label: 'Anima Turbo v1.1',
+      short: 'Anima Turbo',
+      family: 'Anima',
+      loraLoader: 'anima',
+      tier: 'fast',
+      size: 1024,
+      sizeStep: 16,
+      sizeRange: { min: 256, max: 1536, maxPixels: 2097152, step: 16 },
+      steps: 10,
+      cfg: 1,
+      negativeHint: '',
+      supportsNegative: true,
+      providers: ['kaggle', 'colab'],
+    }
+    const ponyItem = makeItem('pony-1', {
+      prompt: '1girl, anime illustration, sunset rooftop',
+      negativePrompt: 'lowres, bad anatomy',
+      baseModel: 'Pony',
+      modelName: 'Pony Diffusion V6 XL',
+      rating: 'sfw',
+      resources: [
+        { type: 'checkpoint', modelVersionId: '290640', modelName: 'Pony Diffusion V6 XL' },
+        { type: 'lora', modelVersionId: '777888', modelName: 'Pony Lineart Style', weight: 0.8 },
+      ],
+    })
+    api.fetchInspirations.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [ponyItem], nextCursor: null, stale: false },
+    })
+
+    const savedCard = {
+      id: 'civitai-290640-pony',
+      name: 'Pony Diffusion V6 XL',
+      archetype: 'sdxl',
+      subtype: 'Pony',
+      sourceType: 'civitai',
+      storageMode: 'managed',
+      format: 'safetensors',
+      fileName: 'pony_v6.safetensors',
+      sourceUrl: 'https://civitai.com/api/download/models/290640',
+      downloadUrl: 'https://civitai.com/api/download/models/290640',
+      baseModel: 'Pony',
+      triggers: [],
+    }
+    customModelApi.inspectCustomModel.mockResolvedValue({ ok: true, inspected: savedCard })
+    customModelApi.saveCustomModel.mockResolvedValue({ ok: true, model: savedCard, models: [savedCard] })
+
+    const stableAlive = <T,>(promise: Promise<T>) => promise
+    const stableUi = { fail: vi.fn(), warn: vi.fn(), toast: vi.fn(), showToast: vi.fn() }
+    const stablePreset = { presets: [animaPreset], defaultPreset: animaPreset.id }
+
+    function Harness() {
+      const studioForm = useStudioForm({
+        t,
+        isEn: false,
+        alive: stableAlive,
+        ui: stableUi,
+        preset: stablePreset,
+        provider: 'kaggle',
+        configuredProviders: ['kaggle', 'vast'],
+        initialPrompt: '',
+        initialSession: null,
+      })
+      return (
+        <InspirationWall
+          t={t}
+          presets={stablePreset.presets}
+          activePreset={studioForm.activePreset}
+          provider="kaggle"
+          configuredProviders={['kaggle', 'vast']}
+          onApplyItem={studioForm.applyInspirationItem}
+          onApplyLora={(nextLora) => studioForm.patchForm({ styleLora: nextLora })}
+          onSelectPreset={studioForm.selectPreset}
+        />
+      )
+    }
+
+    renderWithQuery(<Harness />)
+    await screen.findByText(ponyItem.prompt)
+
+    fireEvent.click(screen.getByRole('button', { name: `灵感画面预览: ${ponyItem.prompt}` }))
+    await screen.findByRole('dialog')
+
+    // 未注册同款 Pony 模型且在 kaggle（无 SDXL 二次元内置）时，应诚实标为跨架构兜底并提示原图 LoRA 可能不兼容，
+    // 且目标模型 Anima Turbo 不支持挂载外部 LoRA 时禁用按钮
+    expect(screen.getByText(/当前算力无同架构底座，将跨架构近似匹配：Anima Turbo/)).toBeInTheDocument()
+    expect(screen.getByText(/当前为跨架构近似匹配（Anima Turbo），原图 LoRA 可能因架构不同无法直接兼容/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '应用同款 LoRA' })).toBeDisabled()
+
+    // 在弹窗内点击「注册为自定义底模」，应自动触发解析并直接出现保存按钮
+    fireEvent.click(screen.getByRole('button', { name: '注册为自定义底模' }))
+    await screen.findByRole('button', { name: '保存' })
+    expect(customModelApi.inspectCustomModel).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+
+    await waitFor(() => {
+      expect(useFormStore.getState().form.presetId).toBe('custom:civitai-290640-pony')
+    })
+
+    // 弹窗应立即更新为命中同款自定义底模，不再提示跨架构 LoRA 警告且按钮可用
+    expect(await screen.findByText(/已匹配同款自定义底模：Pony Diffusion V6 XL/)).toBeInTheDocument()
+    expect(screen.queryByText(/当前为跨架构近似匹配/)).toBeNull()
+    expect(screen.getByRole('button', { name: '应用同款 LoRA' })).toBeEnabled()
+
+    // 再点击「带入创作（做同款）」，不能被回切覆盖回 Anima Turbo，并提示需切换算力
+    fireEvent.click(screen.getByRole('button', { name: '带入创作（做同款）' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(useFormStore.getState().form.presetId).toBe('custom:civitai-290640-pony')
+    expect(useFormStore.getState().form.prompt).toBe(ponyItem.prompt)
+    expect(screen.getByText(/已带入灵感，切换至 Pony Diffusion V6 XL（需切换至 vast）/)).toBeInTheDocument()
+  })
+
+  it('auto-switches to matched base preset when applying compatible LoRA from preview modal', async () => {
+    const fluxPreset = {
+      id: 'flux2-klein-4b',
+      label: 'FLUX.2 Klein 4B',
+      short: 'Klein 4B',
+      family: 'FLUX',
+      pipeline: { loader: 'flux2' },
+      tier: 'fast',
+      size: 1024,
+      sizeStep: 16,
+      sizeRange: { min: 256, max: 2048, maxPixels: 4194304, step: 16 },
+      steps: 4,
+      cfg: 1,
+      negativeHint: '',
+      supportsNegative: false,
+      providers: ['vast', 'local-gpu'],
+    }
+    const waiPreset = {
+      id: 'wai-nsfw-illustrious',
+      label: 'WAI-NSFW-Illustrious v14',
+      short: 'WAI-Illustrious',
+      family: 'SDXL',
+      loraLoader: 'sdxl',
+      tier: 'usable',
+      size: 1024,
+      sizeStep: 8,
+      sizeRange: { min: 256, max: 1536, maxPixels: 2097152, step: 8 },
+      steps: 26,
+      cfg: 6,
+      negativeHint: 'bad quality',
+      supportsNegative: true,
+      providers: ['vast', 'local-gpu'],
+    }
+    const sdxlItem = makeItem('sdxl-lora-sync', {
+      baseModel: 'Illustrious',
+      modelName: 'WAI Illustrious',
+      resources: [{ type: 'lora', modelVersionId: '901234', modelName: 'Anime Watercolor', weight: 0.7 }],
+    })
+    api.fetchInspirations.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: { items: [sdxlItem], nextCursor: null, stale: false },
+    })
+    loraApi.inspectLoraUrl.mockResolvedValue({
+      ok: true,
+      status: 200,
+      data: {
+        inspected: {
+          provider: 'civitai',
+          family: 'sdxl',
+          card: {
+            name: 'Anime Watercolor',
+            family: 'sdxl',
+            requiredTriggers: ['watercolor_anime'],
+            triggers: ['watercolor_anime'],
+          },
+        },
+      },
+    })
+
+    const stableAlive = <T,>(promise: Promise<T>) => promise
+    const stableUi = { fail: vi.fn(), warn: vi.fn(), toast: vi.fn(), showToast: vi.fn() }
+    const stablePreset = { presets: [fluxPreset, waiPreset], defaultPreset: fluxPreset.id }
+
+    function Harness() {
+      const studioForm = useStudioForm({
+        t,
+        isEn: false,
+        alive: stableAlive,
+        ui: stableUi,
+        preset: stablePreset,
+        provider: 'local-gpu',
+        initialPrompt: '',
+        initialSession: null,
+      })
+      return (
+        <InspirationWall
+          t={t}
+          presets={stablePreset.presets}
+          activePreset={studioForm.activePreset}
+          provider="local-gpu"
+          onApplyItem={studioForm.applyInspirationItem}
+          onApplyLora={(nextLora) => studioForm.patchForm({ styleLora: nextLora })}
+          onSelectPreset={studioForm.selectPreset}
+        />
+      )
+    }
+
+    renderWithQuery(<Harness />)
+    await screen.findByText(sdxlItem.prompt)
+    fireEvent.click(screen.getByRole('button', { name: `灵感画面预览: ${sdxlItem.prompt}` }))
+    await screen.findByRole('dialog')
+
+    fireEvent.click(screen.getByRole('button', { name: '应用同款 LoRA' }))
+    await waitFor(() => {
+      expect(useFormStore.getState().form.presetId).toBe('wai-nsfw-illustrious')
+      expect(useFormStore.getState().form.styleLora?.family).toBe('sdxl')
+    })
+    expect(screen.getByText('已切换至 WAI-Illustrious 并应用同款 LoRA。')).toBeInTheDocument()
   })
 })

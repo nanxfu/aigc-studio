@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### 自定义底模与灵感墙匹配及架构语义收口（2026-12-17）
+
+- **修正 LoRA 家族兼容性与自定义底模 `loraFamily` 键名**：`shared/lora-card.js` 将 `anima` 从 `sdxl` 别名集合剥离保持独立，并在 `mapBaseModelFamily()` 中区分 `FLUX.1`（`flux1`）与 `FLUX.2`（`flux2`）及 `qwen`；`shared/custom-models.js` 将 `z-image`、`wan22` 的 `loraFamily` 统一为 `zimage`、`wan`；`shared/game-styles.js` 的 `loraFamilyOf()` 与 `LORA_FAMILY_LABELS` 同步补全 `qwen` / `anima` / `flux1`。
+- **灵感墙四级模型匹配与跨架构语义**：`web/logic/inspiration.js` 新增 `resolvePresetMatchForInspiration()`（`matchPresetForInspiration()` 保留原返回值形态向后兼容），支持按 `exact_custom`（解析 `checkpointResources` `modelVersionId` 与模型名）> `subtype_custom`（同子类型/原型自定义底模）> `arch_builtin`（`Pony` / `Illustrious` / `NoobAI` 在 SFW/NSFW 下对齐 SDXL 体系 `wai-nsfw-illustrious`，`Anima` 对齐 `anima-turbo-v1.1`）> `style_fallback`（仅无同架构可用底座时跨架构兜底并标 `crossArchitecture: true`）分层匹配，并透出跨算力切换建议（`availableOnCurrentProvider` / `recommendedProvider`）。
+- **灵感墙、自定义底模弹窗与风格区体验闭环**：`web/studio/hooks/useStudioForm.js`、`web/studio/useStudio.ts`、`web/studio/Stage.jsx` 与 `web/studio/stage/InspirationWall.jsx` 防止弹窗注册并切至自定义底模后被「带入创作」回切覆盖，在预览弹窗与外层卡片 Toast 区分展示自定义匹配、跨算力提示（含一键切换入口）与跨架构 LoRA 警示；应用兼容 LoRA 时同步切换匹配的底模，不可挂载外部 LoRA 的目标模型禁用对应按钮；`web/studio/modelPicker/CustomModelModal.jsx` 支持带入 `initialUrl` 时自动解析并区分 `local-gpu` 主次保存按钮；`web/studio/rail/StyleSection.jsx` 按算力可用性与本地就绪优先推荐同家族切换模型；同步补全 `web/dict/{zh,en}.js` 与 `web/styles/stage.css`。
+- 验证：补充 `test/check-lora-card.mjs`、`test/custom-models.mjs`、`test/inspirations.mjs`、`web/__tests__/inspiration-wall.test.tsx` 与 `web/__tests__/style-section.test.tsx` 用例；`npm run check:fast`（10/10）、`npm run lint`、`npm run typecheck`、`npm run build:web`、`npm run test:contract`、`npm run test:client`、`npm run test:host:smoke`、`npm run test:worker` 全部通过（高负载并发下偶发时序超时的 `test/inspirations.mjs`、`test/host-e2e.mjs`、`test/jobs-wait.mjs` 单跑分别 24/24、70/70、56/56 通过）。
+
 ### Civitai Phase 1/2 自定义底模下载、安全门禁与跨面板联动收口（2026-12-17）
 
 - **修复托管下载签名、完整性校验与重试锁死**：`server/local-gpu/custom-models.js` 对齐 `httpStream(null, url, { destPath, ... })` 真实签名（64 GiB 上限、4h 总超时、45s 停滞超时、Civitai 单并发、`onProgress` 双参），补齐 SafeTensors/GGUF 文件头校验、SHA-256 校验（不匹配即删 `.part`）、Civitai `sizeKB` 容差复用与 `.meta.json` sidecar；拆分 `activeDownloads` 与 `lastDownloadErrors`，支持失败后立即重试并透出 `429`/`401`/`403`/HTML 拦截原因；`server/net-stream.js` 的 `416` 重试分支补回 `headerResolver` 与 `rejectHtml`。

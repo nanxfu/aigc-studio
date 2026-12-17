@@ -7,12 +7,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import {
+  CUSTOM_MODEL_ARCHETYPES,
   classifyBaseModelFamily,
   customModelToPreset,
   inferArchetypeFromBaseModel,
   isSafeCustomModelId,
   parseBaseModelUrl,
 } from '../shared/custom-models.js'
+import { loraFamilyOf } from '../shared/game-styles.js'
+import { LORA_FAMILIES } from '../shared/lora-card.js'
 import { presetById, registerCustomPresetResolver } from '../shared/models.js'
 import {
   registerLocalCustomModelsResolver,
@@ -133,6 +136,25 @@ function makeGgufBuffer(hint = 'flux') {
   assert.equal(videoPreset.mediaType, 'video')
   assert.equal(videoPreset.video?.backend, 'wan22')
   assert.equal(videoPreset.video?.customBackboneUrl, 'https://civitai.com/api/download/models/999')
+  assert.equal(videoPreset.loraFamily, 'wan')
+
+  // loraFamily 一致性校验：z-image -> zimage、wan22 -> wan，且与 loraFamilyOf() 一致
+  assert.equal(CUSTOM_MODEL_ARCHETYPES['z-image'].loraFamily, 'zimage')
+  assert.equal(CUSTOM_MODEL_ARCHETYPES.wan22.loraFamily, 'wan')
+  for (const arch of Object.values(CUSTOM_MODEL_ARCHETYPES)) {
+    const projected = customModelToPreset({
+      id: `consist-${arch.id}`,
+      name: `Test ${arch.id}`,
+      archetype: arch.id,
+      sourceType: 'local',
+      localPath: `/tmp/${arch.id}.safetensors`,
+    })
+    assert.equal(projected.loraFamily, arch.loraFamily)
+    assert.equal(loraFamilyOf(projected), arch.loraFamily)
+    if (arch.id !== 'qwen') {
+      assert.ok(LORA_FAMILIES.includes(arch.loraFamily), `${arch.id}.loraFamily (${arch.loraFamily}) should be in LORA_FAMILIES`)
+    }
+  }
 }
 
 // 2. model-reader.js: Civitai 安全扫描拦截 + .ckpt 拒绝 + HF Range + 本地原地读头

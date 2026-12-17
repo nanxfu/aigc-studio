@@ -277,6 +277,49 @@ describe('custom LoRA editor', () => {
     await user.click(jumpBtn)
     expect(onOpenSettings).toHaveBeenCalledWith(null, 'compute', { field: 'civitaiApiKey' })
   })
+
+  it('prefers available and locally ready custom preset when switching to match incompatible LoRA family', async () => {
+    const user = userEvent.setup()
+    const selectPreset = vi.fn()
+    const sdxlLightning = {
+      id: 'sdxl-lightning',
+      label: 'SDXL Lightning',
+      mediaType: 'image',
+      pipeline: { loader: 'sdxl' },
+      providers: ['kaggle', 'colab'],
+    }
+    const customSdxl = {
+      id: 'custom:local-pony',
+      label: 'Local Pony Ref',
+      isCustom: true,
+      customMeta: { storageMode: 'reference', localPath: '/models/pony.safetensors' },
+      mediaType: 'image',
+      pipeline: { loader: 'sdxl' },
+      providers: ['local-gpu'],
+    }
+    renderWithQuery(
+      <StyleSection
+        t={fallbackTranslate('en')}
+        activePreset={activePreset}
+        presets={[sdxlLightning, customSdxl]}
+        selectPreset={selectPreset}
+        provider="local-gpu"
+        styleLora={{
+          id: 'custom',
+          source: 'hf',
+          repo: 'owner/sdxl-lora',
+          weight: 'style.safetensors',
+          family: 'sdxl',
+          compatibleModes: ['fast', 'quality'],
+        } as any}
+        patchForm={vi.fn()}
+      />,
+    )
+    await openPicker(user)
+    const switchBtn = await screen.findByRole('button', { name: /Local Pony Ref/i })
+    await user.click(switchBtn)
+    expect(selectPreset).toHaveBeenCalledWith(customSdxl)
+  })
 })
 
 function deferredInspection() {

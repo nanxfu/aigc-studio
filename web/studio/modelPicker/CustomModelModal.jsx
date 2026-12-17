@@ -53,6 +53,7 @@ function CustomModelModalInner({
 
   const panelRef = React.useRef(null)
   const closeRef = React.useRef(null)
+  const autoInspectedUrlRef = React.useRef('')
   const inspectMutation = useInspectCustomModelMutation()
   const saveMutation = useSaveCustomModelMutation()
   const downloadMutation = useDownloadCustomModelMutation()
@@ -68,15 +69,13 @@ function CustomModelModalInner({
     },
   })
 
-  async function handleInspect(event) {
-    event?.preventDefault()
+  const runInspect = React.useCallback(async (payload) => {
     setErrorMsg('')
     setErrorCode('')
     setDraft(null)
     setCandidates([])
     setSelectedCandidateUrl('')
     try {
-      const payload = mode === 'local' ? { path: pathInput.trim() } : { url: urlInput.trim() }
       const res = await inspectMutation.mutateAsync(payload)
       if (res?.inspected) {
         const inspected = res.inspected
@@ -89,6 +88,19 @@ function CustomModelModalInner({
       setErrorMsg(error?.message || t('studio.customModels.inspectFailed'))
       setErrorCode(error?.code || '')
     }
+  }, [inspectMutation, t])
+
+  React.useEffect(() => {
+    const trimmed = String(initialUrl || '').trim()
+    if (!trimmed || autoInspectedUrlRef.current === trimmed) return
+    autoInspectedUrlRef.current = trimmed
+    void runInspect({ url: trimmed })
+  }, [initialUrl, runInspect])
+
+  async function handleInspect(event) {
+    event?.preventDefault()
+    const payload = mode === 'local' ? { path: pathInput.trim() } : { url: urlInput.trim() }
+    await runInspect(payload)
   }
 
   function handleSelectCandidate(nextUrl) {
@@ -132,17 +144,19 @@ function CustomModelModalInner({
     setErrorCode('')
     try {
       const res = await saveMutation.mutateAsync(draft)
+      let downloadStarted = false
       if (andDownload && res?.model?.id && res.model.storageMode === 'managed') {
         try {
           await downloadMutation.mutateAsync(res.model.id)
+          downloadStarted = true
         } catch (dlError) {
-          await onSaved?.(res?.model)
+          await onSaved?.(res?.model, { downloadStarted: false })
           setErrorMsg(`${t('studio.customModels.downloadStartFailed')}${dlError?.message ? `：${dlError.message}` : ''}`)
           setErrorCode(dlError?.code || '')
           return
         }
       }
-      await onSaved?.(res?.model)
+      await onSaved?.(res?.model, { downloadStarted })
       onClose?.()
     } catch (error) {
       setErrorMsg(error?.message || t('studio.customModels.saveFailed'))
@@ -382,7 +396,7 @@ function CustomModelModalInner({
               ) : null}
               <button
                 type="button"
-                className="ofs-btn is-primary"
+                className={canDownloadNow ? 'ofs-btn' : 'ofs-btn is-primary'}
                 disabled={busy}
                 onClick={() => void handleSave({ andDownload: false })}
               >

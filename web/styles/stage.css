@@ -4922,9 +4922,31 @@
   color: var(--ofs-danger, #e5534b);
 }
 
+.ofs-inspire-lora-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ofs-ink-2);
+}
+
+.ofs-inspire-lora-hint.is-warning {
+  color: var(--ofs-warn, #d29922);
+}
+
+.ofs-inspire-lora-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--ofs-ok, #3fb950);
+  background: rgba(63, 185, 80, 0.12);
+}
+
 .ofs-inspire-modal-match {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 7px;
   padding: 0;
   color: var(--ofs-ink-2);
@@ -4932,9 +4954,33 @@
   line-height: 1.6;
 }
 
+.ofs-inspire-modal-match.is-cross-arch {
+  color: var(--ofs-warn, #d29922);
+}
+
+.ofs-inspire-modal-match.is-custom {
+  color: var(--ofs-ink);
+}
+
+.ofs-inspire-modal-match-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.ofs-inspire-modal-match-provider {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--ofs-ink-2);
+}
+
 .ofs-inspire-modal-match .ofs-icon {
   flex: 0 0 auto;
-  color: var(--ofs-ink-2);
+  margin-top: 3px;
+  color: currentColor;
 }
 
 .ofs-inspire-modal-actions {

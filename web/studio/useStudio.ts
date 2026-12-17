@@ -146,6 +146,7 @@ export function useStudio(props?: Record<string, any>) {
     ui,
     preset: { presets, defaultPreset },
     provider,
+    configuredProviders: [...configuredProviderSet],
     localGpuPresets,
     localGpu: state?.localGpu,
     runtimeSession: control.session,

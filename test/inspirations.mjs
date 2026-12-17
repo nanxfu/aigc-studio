@@ -19,7 +19,9 @@ import {
   extractSuggestedTags,
   matchPresetForInspiration,
   matchRatioIdForDimensions,
+  resolvePresetMatchForInspiration,
 } from '../web/logic/inspiration.js'
+import { customModelToPreset } from '../shared/custom-models.js'
 import { createInspirationRoutes } from '../server/routes/inspirations.js'
 import { INSPIRATION_CACHE } from '../shared/inspiration-cache.js'
 import { createInspirationCache } from '../web/logic/inspirationCache.js'
@@ -171,16 +173,120 @@ test('matchPresetForInspiration matches built-in presets and respects provider a
     { id: 'krea-2', family: 'Krea', providers: ['colab', 'local-gpu'] },
     { id: 'flux2-klein-9b', family: 'FLUX', providers: ['colab', 'local-gpu'] },
     { id: 'anima-turbo-v1.1', family: 'Anima', providers: ['colab', 'local-gpu'] },
+    { id: 'wai-nsfw-illustrious', family: 'SDXL', providers: ['salad', 'vast', 'private-worker', 'local-gpu'] },
     { id: 'realvisxl-lightning', family: 'SDXL', providers: ['colab'] },
     { id: 'sdxl-lightning', family: 'SDXL', providers: ['colab', 'local-gpu'] },
   ]
 
   assert.equal(matchPresetForInspiration({ baseModel: 'Krea 2 Turbo' }, presets, 'local-gpu')?.id, 'krea-2')
-  assert.equal(matchPresetForInspiration({ baseModel: 'Flux.1 D' }, presets, 'local-gpu')?.id, 'flux2-klein-9b')
-  assert.equal(matchPresetForInspiration({ baseModel: 'Illustrious' }, presets, 'local-gpu')?.id, 'anima-turbo-v1.1')
+  assert.equal(matchPresetForInspiration({ baseModel: 'Flux.2 D' }, presets, 'local-gpu')?.id, 'flux2-klein-9b')
+  assert.equal(matchPresetForInspiration({ baseModel: 'Anima' }, presets, 'colab')?.id, 'anima-turbo-v1.1')
+  // Pony / Illustrious / NoobAI 在 SFW 与 NSFW 下均对齐同架构 SDXL 二次元底座，不再误归类为 Anima 同架构
+  assert.equal(matchPresetForInspiration({ baseModel: 'Illustrious', rating: 'sfw' }, presets, 'local-gpu')?.id, 'wai-nsfw-illustrious')
+  assert.equal(matchPresetForInspiration({ baseModel: 'Pony', rating: 'sfw' }, presets, 'local-gpu')?.id, 'wai-nsfw-illustrious')
+  assert.equal(matchPresetForInspiration({ baseModel: 'NoobAI', rating: 'nsfw' }, presets, 'vast')?.id, 'wai-nsfw-illustrious')
   assert.equal(matchPresetForInspiration({ baseModel: 'SDXL 1.0', modelName: 'RealVisXL Photo' }, presets, 'colab')?.id, 'realvisxl-lightning')
   assert.equal(matchPresetForInspiration({ baseModel: 'SDXL 1.0', modelName: 'RealVisXL Photo' }, presets, 'local-gpu')?.id, 'sdxl-lightning')
   assert.equal(matchPresetForInspiration({ baseModel: 'UnknownModelX' }, presets, 'local-gpu'), null)
+})
+
+test('resolvePresetMatchForInspiration ranks exact_custom > subtype_custom > arch_builtin > style_fallback', () => {
+  const builtinPresets = [
+    { id: 'flux2-klein-9b', family: 'FLUX', providers: ['kaggle', 'colab', 'local-gpu'] },
+    { id: 'anima-turbo-v1.1', family: 'Anima', providers: ['kaggle', 'colab'] },
+    { id: 'wai-nsfw-illustrious', family: 'SDXL', providers: ['salad', 'vast', 'local-gpu'] },
+    { id: 'sdxl-lightning', family: 'SDXL', providers: ['kaggle', 'colab', 'local-gpu'] },
+  ]
+  const customPony = customModelToPreset({
+    id: 'my-pony-v6',
+    name: 'Pony Diffusion V6 XL',
+    archetype: 'sdxl',
+    subtype: 'Pony',
+    sourceType: 'civitai',
+    storageMode: 'managed',
+    downloadUrl: 'https://civitai.com/api/download/models/290640',
+    sourceUrl: 'https://civitai.com/models/257749?modelVersionId=290640',
+    baseModel: 'Pony',
+  })
+  const customIllustrious = customModelToPreset({
+    id: 'my-illustrious',
+    name: 'My Illustrious Custom',
+    archetype: 'sdxl',
+    subtype: 'Illustrious',
+    sourceType: 'local',
+    localPath: '/models/my-illustrious.safetensors',
+    baseModel: 'Illustrious',
+  })
+  const allPresets = [...builtinPresets, customPony, customIllustrious]
+
+  // 1. exact_custom: 命中 checkpointResources 的 modelVersionId（即使当前在 kaggle 也保留识别并提示所需算力）
+  const exactHit = resolvePresetMatchForInspiration(
+    {
+      baseModel: 'Pony',
+      modelName: 'Pony Diffusion V6 XL',
+      rating: 'sfw',
+      resources: [{ type: 'checkpoint', modelVersionId: '290640', modelName: 'Pony Diffusion V6 XL' }],
+    },
+    allPresets,
+    'kaggle',
+    { configuredProviders: ['kaggle', 'vast'] },
+  )
+  assert.equal(exactHit.preset?.id, 'custom:my-pony-v6')
+  assert.equal(exactHit.matchTier, 'exact_custom')
+  assert.equal(exactHit.crossArchitecture, false)
+  assert.equal(exactHit.isCustom, true)
+  assert.equal(exactHit.availableOnCurrentProvider, false)
+  assert.equal(exactHit.recommendedProvider, 'vast')
+
+  // 2. subtype_custom: 无 versionId 命中但同子类型自定义底模可用时优先命中
+  const subtypeHit = resolvePresetMatchForInspiration(
+    { baseModel: 'Pony', modelName: 'Some Other Pony Model', rating: 'sfw' },
+    allPresets,
+    'local-gpu',
+  )
+  assert.equal(subtypeHit.preset?.id, 'custom:my-pony-v6')
+  assert.equal(subtypeHit.matchTier, 'subtype_custom')
+  assert.equal(subtypeHit.crossArchitecture, false)
+  assert.equal(subtypeHit.availableOnCurrentProvider, true)
+
+  // 3. arch_builtin: 无匹配自定义模型时走同架构内置模型
+  const builtinPony = resolvePresetMatchForInspiration(
+    { baseModel: 'Pony', rating: 'sfw' },
+    builtinPresets,
+    'local-gpu',
+  )
+  assert.equal(builtinPony.preset?.id, 'wai-nsfw-illustrious')
+  assert.equal(builtinPony.matchTier, 'arch_builtin')
+  assert.equal(builtinPony.crossArchitecture, false)
+
+  const builtinAnima = resolvePresetMatchForInspiration(
+    { baseModel: 'Anima', rating: 'sfw' },
+    builtinPresets,
+    'kaggle',
+  )
+  assert.equal(builtinAnima.preset?.id, 'anima-turbo-v1.1')
+  assert.equal(builtinAnima.matchTier, 'arch_builtin')
+  assert.equal(builtinAnima.crossArchitecture, false)
+
+  // 4. style_fallback: 仅当当前算力没有可用 SDXL 二次元底座时，Pony 才跨架构退回 Anima 并标 crossArchitecture: true
+  const fallbackAnima = resolvePresetMatchForInspiration(
+    { baseModel: 'Pony', rating: 'sfw' },
+    builtinPresets,
+    'kaggle',
+  )
+  assert.equal(fallbackAnima.preset?.id, 'anima-turbo-v1.1')
+  assert.equal(fallbackAnima.matchTier, 'style_fallback')
+  assert.equal(fallbackAnima.crossArchitecture, true)
+
+  // Flux.1 D 跨架构近似到 FLUX.2，诚实标记 style_fallback + crossArchitecture: true
+  const flux1Fallback = resolvePresetMatchForInspiration(
+    { baseModel: 'Flux.1 D' },
+    builtinPresets,
+    'kaggle',
+  )
+  assert.equal(flux1Fallback.preset?.id, 'flux2-klein-9b')
+  assert.equal(flux1Fallback.matchTier, 'style_fallback')
+  assert.equal(flux1Fallback.crossArchitecture, true)
 })
 
 test('matchRatioIdForDimensions maps image aspect ratios to closest studio ratio', () => {
@@ -517,13 +623,14 @@ test('client inspiration cache isolates sfw and nsfw buckets and preset matching
   assert.equal(cache.read('Most Reactions', 'Month', 'image', 'nsfw')?.items[0].id, 'n1')
 
   const presets = [
-    { id: 'anima-turbo-v1.1', family: 'Anima', providers: ['colab', 'local-gpu'] },
-    { id: 'wai-nsfw-illustrious', family: 'Anima', providers: ['colab', 'local-gpu'] },
+    { id: 'anima-turbo-v1.1', family: 'Anima', providers: ['colab', 'kaggle'] },
+    { id: 'wai-nsfw-illustrious', family: 'SDXL', providers: ['salad', 'vast', 'local-gpu'] },
     { id: 'wan22-i2v-a14b', family: 'Wan', mediaType: 'video', providers: ['vast'] },
     { id: 'wan22-rapid-aio-nsfw', family: 'Wan', mediaType: 'video', providers: ['vast'] },
   ]
   assert.equal(matchPresetForInspiration({ baseModel: 'Illustrious', rating: 'nsfw' }, presets, 'local-gpu')?.id, 'wai-nsfw-illustrious')
-  assert.equal(matchPresetForInspiration({ baseModel: 'Illustrious', rating: 'sfw' }, presets, 'local-gpu')?.id, 'anima-turbo-v1.1')
+  assert.equal(matchPresetForInspiration({ baseModel: 'Illustrious', rating: 'sfw' }, presets, 'local-gpu')?.id, 'wai-nsfw-illustrious')
+  assert.equal(matchPresetForInspiration({ baseModel: 'Illustrious', rating: 'sfw' }, presets, 'colab')?.id, 'anima-turbo-v1.1')
   assert.equal(matchPresetForInspiration({ baseModel: 'Wan 2.2', mediaType: 'video', rating: 'nsfw' }, presets, 'vast')?.id, 'wan22-rapid-aio-nsfw')
 })
 
