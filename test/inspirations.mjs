@@ -963,3 +963,122 @@ test('createInspirationRoutes serves bookmark CRUD and cached thumb endpoints', 
   assert.equal(delRes.status, 200)
   assert.equal(JSON.parse(delRes.body.toString('utf8')).removed, true)
 })
+
+test('video nsfw include filter ignores image-only models and backfills from global video feed', async () => {
+  const feed = createInspirationFeed()
+  const requestedUrls = []
+  const fetchImpl = async (url) => {
+    requestedUrls.push(url)
+    if (url.includes('/api/v1/models')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            items: [
+              { id: 1, name: 'Cute Girl Mix', modelVersions: [{ id: 16677, baseModel: 'SD 1.5' }] },
+              { id: 2, name: 'Wan Girl Motion', modelVersions: [{ id: 2540892, baseModel: 'Wan Video 2.2 I2V-A14B' }] },
+            ],
+          }
+        },
+      }
+    }
+    const parsed = new URL(url)
+    const ver = parsed.searchParams.get('modelVersionId')
+    if (ver === '2540892') {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            items: [
+              {
+                id: 8001,
+                type: 'video',
+                nsfw: true,
+                nsfwLevel: 'X',
+                url: 'https://image.civitai.com/v/8001/orig.mp4',
+                thumbnail: { url: 'https://image.civitai.com/v/8001/poster.jpg' },
+                tags: [{ name: 'girl' }],
+                meta: { prompt: 'girl dancing in studio' },
+              },
+            ],
+            metadata: { nextCursor: null },
+          }
+        },
+      }
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return {
+          items: [
+            {
+              id: 8002,
+              type: 'video',
+              nsfw: true,
+              nsfwLevel: 'Mature',
+              url: 'https://image.civitai.com/v/8002/orig.mp4',
+              thumbnail: { url: 'https://image.civitai.com/v/8002/poster.jpg' },
+              tags: [{ name: 'girl' }],
+              meta: { prompt: '1girl neon dance loop' },
+            },
+            {
+              id: 8003,
+              type: 'video',
+              nsfwLevel: 'None',
+              url: 'https://image.civitai.com/v/8003/orig.mp4',
+              thumbnail: { url: 'https://image.civitai.com/v/8003/poster.jpg' },
+              tags: [{ name: 'girl' }],
+              meta: { prompt: 'sfw girl should be rejected in nsfw mode' },
+            },
+          ],
+          metadata: { nextCursor: 'global-v2' },
+        }
+      },
+    }
+  }
+
+  const res = await feed.fetch({
+    mediaType: 'video',
+    rating: 'nsfw',
+    include: 'girl',
+    limit: 24,
+    fetchImpl,
+  })
+  assert.equal(requestedUrls.some((u) => u.includes('modelVersionId=16677')), false)
+  assert.deepEqual(res.items.map((i) => i.id), ['8001', '8002'])
+  assert.equal(res.nextCursor, 'global-v2')
+  assert.ok(res.items.every((i) => i.mediaType === 'video' && i.rating === 'nsfw'))
+})
+
+test('matchPresetForInspiration matches LTXV and client cache isolates image/video filters and persists rating', () => {
+  const presets = [
+    { id: 'ltx-2.5', family: 'LTX', mediaType: 'video', providers: ['vast'] },
+    { id: 'ltx-2.5-nsfw', family: 'LTX', mediaType: 'video', providers: ['vast'] },
+  ]
+  assert.equal(
+    matchPresetForInspiration({ baseModel: 'LTXV', mediaType: 'video', rating: 'sfw' }, presets, 'vast')?.id,
+    'ltx-2.5',
+  )
+  assert.equal(
+    matchPresetForInspiration({ baseModel: 'LTXV', mediaType: 'video', rating: 'nsfw' }, presets, 'vast')?.id,
+    'ltx-2.5-nsfw',
+  )
+
+  const store = new Map()
+  const storage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)) },
+  }
+  const cache = createInspirationCache({ storage, now: () => 1_800_000_000_000 })
+  cache.setRating('nsfw')
+  cache.setFilters({ include: ['1girl'], exclude: ['blurry'] }, 'image')
+  cache.setFilters({ include: ['dance'], exclude: ['3d'] }, 'video')
+
+  const reloaded = createInspirationCache({ storage, now: () => 1_800_000_000_000 })
+  assert.equal(reloaded.rating(), 'nsfw')
+  assert.deepEqual(reloaded.filters('image'), { include: ['1girl'], exclude: ['blurry'] })
+  assert.deepEqual(reloaded.filters('video'), { include: ['dance'], exclude: ['3d'] })
+})

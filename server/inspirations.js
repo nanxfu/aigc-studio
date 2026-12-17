@@ -170,9 +170,10 @@ export function normalizeCivitaiItem(raw, options = {}) {
   } else if (raw.type && raw.type !== 'image') {
     return null
   }
+  const isNsfw = raw.nsfw === true || (Boolean(raw.nsfwLevel) && raw.nsfwLevel !== 'None')
   if (rating === 'sfw') {
-    if (raw.nsfw === true || (raw.nsfwLevel && raw.nsfwLevel !== 'None')) return null
-  } else if (raw.nsfw === false && (!raw.nsfwLevel || raw.nsfwLevel === 'None')) {
+    if (isNsfw) return null
+  } else if (!isNsfw || raw.nsfwLevel === 'None') {
     return null
   }
 
@@ -368,7 +369,9 @@ function decodeModelCursor(cursor) {
   }
 }
 
-async function searchModelsForTerms({ terms, excludeTerms = [], rating, fetchImpl }) {
+const VIDEO_MODEL_BASE_RE = /\b(wan|hunyuan\s*video|ltxv?|ltx-?\d|minimax|hailuo|kling|veo|sora|seedance|cogvideo\w*|mochi|svd|animatediff|framepack|skyreels|cosmos|video|i2v|t2v)\b/i
+
+async function searchModelsForTerms({ terms, excludeTerms = [], rating, mediaType = 'image', fetchImpl }) {
   const endpoint = rating === 'nsfw' ? CIVITAI_RED_MODELS_ENDPOINT : CIVITAI_MODELS_ENDPOINT
   const queries = terms.slice(0, 2)
   const settled = await Promise.allSettled(
@@ -401,6 +404,12 @@ async function searchModelsForTerms({ terms, excludeTerms = [], rating, fetchImp
     for (const model of entry.value) {
       const versionId = Number(model?.modelVersions?.[0]?.id)
       if (!Number.isFinite(versionId) || versionId <= 0 || seen.has(versionId)) continue
+      if (mediaType === 'video') {
+        const baseModel = typeof model?.modelVersions?.[0]?.baseModel === 'string'
+          ? model.modelVersions[0].baseModel
+          : ''
+        if (!VIDEO_MODEL_BASE_RE.test(baseModel)) continue
+      }
       const modelName = typeof model?.name === 'string' ? model.name : ''
       // 只认模型名整词命中的记录，避免 Civitai 子串检索把 "female" 或通用大模型当成 "male"。
       const nameHitCount = terms.filter(t => textMatchesTerm(modelName, t)).length
@@ -549,7 +558,7 @@ async function fetchUpstream(options = {}) {
   let modelState = decodeModelCursor(cursor)
   const startedFromInitial = !cursor
   if (!modelState && !cursor && includeTerms.length > 0) {
-    const modelIds = await searchModelsForTerms({ terms: includeTerms, excludeTerms, rating, fetchImpl })
+    const modelIds = await searchModelsForTerms({ terms: includeTerms, excludeTerms, rating, mediaType, fetchImpl })
     if (modelIds.length > 0) {
       modelState = { ids: modelIds, idx: 0, c: '' }
     }
@@ -561,8 +570,9 @@ async function fetchUpstream(options = {}) {
     let { ids, idx, c } = modelState
     let nextModelCursor = null
     let stepped = 0
+    const modelBudgetMs = startedFromInitial ? Math.min(FILTER_BUDGET_MS, 9_000) : FILTER_BUDGET_MS
     while (idx < ids.length && stepped < 4 && items.length < minFilteredReady) {
-      if (stepped > 0 && Date.now() - startedAt >= FILTER_BUDGET_MS) {
+      if (stepped > 0 && Date.now() - startedAt >= modelBudgetMs) {
         nextModelCursor = encodeModelCursor({ ids, idx, c })
         break
       }
@@ -620,7 +630,9 @@ async function fetchUpstream(options = {}) {
         break
       }
     }
-    if (items.length > 0 || !startedFromInitial || Date.now() - startedAt >= FILTER_BUDGET_MS) {
+    const shouldFallbackGlobal = startedFromInitial
+      && (items.length === 0 || (items.length < minFilteredReady && !nextModelCursor))
+    if (!shouldFallbackGlobal && (items.length > 0 || !startedFromInitial)) {
       return {
         source: 'civitai',
         mediaType,

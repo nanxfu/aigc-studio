@@ -23,7 +23,7 @@ const VIDEO_MODEL_MATCH_RULES = [
   { pattern: /\bveo\b/i, ids: [], families: ['veo'] },
   { pattern: /\bkling\b/i, ids: [], families: ['kling'] },
   { pattern: /\b(sora|openai)\b/i, ids: [], families: ['sora', 'openai'] },
-  { pattern: /\bltx\b/i, ids: [], nsfwIds: ['ltx-2.5-nsfw', 'ltx-2.5'], families: ['ltx'] },
+  { pattern: /\bltx(?:v|[-_\s]?\d)?\b/i, ids: ['ltx-2.5'], nsfwIds: ['ltx-2.5-nsfw', 'ltx-2.5'], families: ['ltx'] },
   { pattern: /\bhunyuan\b/i, ids: [], families: ['hunyuan'] },
 ]
 

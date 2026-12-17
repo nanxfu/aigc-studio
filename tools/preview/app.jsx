@@ -886,7 +886,7 @@ function ScenarioSwitcher({ current, names, dark }) {
   )
 }
 
-async function waitForVisualSettle() {
+async function waitForVisualSettle(queryClient) {
   if (document.fonts && document.fonts.ready) {
     await Promise.race([
       document.fonts.ready.catch(() => {}),
@@ -897,19 +897,25 @@ async function waitForVisualSettle() {
     new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))),
     new Promise((r) => setTimeout(r, 250)),
   ])
-  const imgs = Array.from(document.querySelectorAll('img'))
-  await Promise.all(
-    imgs.map((img) => {
-      if (img.complete) return Promise.resolve()
-      return new Promise((resolveImg) => {
-        const done = () => resolveImg()
-        img.addEventListener('load', done, { once: true })
-        img.addEventListener('error', done, { once: true })
-        setTimeout(done, 4000)
-      })
-    }),
-  )
-  await new Promise((r) => setTimeout(r, 80))
+  const fetchDeadline = Date.now() + 8000
+  while (Date.now() < fetchDeadline) {
+    const fetching = queryClient ? queryClient.isFetching() > 0 : false
+    const skeleton = Boolean(document.querySelector('.ofs-inspire-skeleton'))
+    if (!fetching && !skeleton) break
+    await new Promise((r) => setTimeout(r, 60))
+  }
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+  const imgDeadline = Date.now() + 15000
+  while (Date.now() < imgDeadline) {
+    const imgs = Array.from(document.querySelectorAll('img'))
+    for (const img of imgs) {
+      if (img.loading === 'lazy') img.loading = 'eager'
+    }
+    if (imgs.every((img) => img.complete)) break
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+  await new Promise((r) => setTimeout(r, 120))
 }
 
 async function boot() {
@@ -963,7 +969,7 @@ async function boot() {
     </QueryClientProvider>,
   )
 
-  await waitForVisualSettle()
+  await waitForVisualSettle(queryClient)
   // Onboarding screenshots show a settled example, not the brief empty typing state.
   if (isShot && scenario.props?.defaultOnboardingOpen) {
     const demo = () => document.querySelector('.ofs-onboarding-demo')

@@ -160,6 +160,7 @@ function makeItem(id: string, overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   window.localStorage.removeItem(INSPIRATION_STORAGE_KEY)
+  inspirationCache.setRating('sfw')
   inspirationCache.setFilters({ include: [], exclude: [] })
   api.fetchInspirations.mockReset()
   api.fetchInspirationTagSuggestions.mockReset()
@@ -810,5 +811,83 @@ describe('InspirationWall interactions', () => {
     await screen.findByRole('heading', { name: '灵感流暂时无法加载' })
     expect(container.querySelector('.ofs-inspire-state-icon.is-error')).not.toBeNull()
     expect(screen.getByRole('button', { name: '重试' })).toHaveClass('is-primary')
+  })
+
+  it('keeps NSFW rating when filtering in video mode and isolates filters/cache across image-to-video switch', async () => {
+    api.fetchInspirations.mockImplementation(async (params: Record<string, unknown>) => {
+      if (params.type === 'video') {
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            items: [
+              makeItem('vid-1', {
+                mediaType: 'video',
+                rating: params.rating === 'nsfw' ? 'nsfw' : 'sfw',
+                posterUrl: 'https://example.com/vid-1-poster.jpg',
+                videoUrl: 'https://example.com/vid-1.mp4',
+                prompt: params.include ? `video ${params.include}` : 'video motion',
+              }),
+            ],
+            nextCursor: null,
+            stale: false,
+          },
+        }
+      }
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          items: [makeItem('img-1', { rating: params.rating === 'nsfw' ? 'nsfw' : 'sfw' })],
+          nextCursor: null,
+          stale: false,
+        },
+      }
+    })
+
+    const { rerender, unmount } = renderWithQuery(
+      <InspirationWall t={t} mediaType="image" onApplyItem={vi.fn()} />,
+    )
+    await waitFor(() => expect(api.fetchInspirations).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'image', rating: 'sfw' }),
+    ))
+
+    // Switch to NSFW and apply an image-only filter.
+    fireEvent.click(screen.getByRole('button', { name: 'NSFW' }))
+    await waitFor(() => expect(api.fetchInspirations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'image', rating: 'nsfw' }),
+    ))
+    fireEvent.click(screen.getByRole('button', { name: '标签与关键词筛选' }))
+    const imageInclude = screen.getByRole('combobox', { name: '包含' })
+    fireEvent.change(imageInclude, { target: { value: '1girl' } })
+    fireEvent.keyDown(imageInclude, { key: 'Enter' })
+    await waitFor(() => expect(api.fetchInspirations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'image', rating: 'nsfw', include: '1girl' }),
+    ))
+
+    // Switch from image generation to video generation: image filter must not leak into video, NSFW stays active.
+    rerender(<InspirationWall t={t} mediaType="video" onApplyItem={vi.fn()} />)
+    await waitFor(() => expect(api.fetchInspirations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'video', rating: 'nsfw', include: undefined }),
+    ))
+    expect(screen.getByRole('button', { name: 'NSFW' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.queryByRole('button', { name: '移除 1girl' })).toBeNull()
+
+    // Apply a filter in video NSFW mode: NSFW classification must stay active.
+    const videoInclude = screen.getByRole('combobox', { name: '包含' })
+    fireEvent.change(videoInclude, { target: { value: 'dance' } })
+    fireEvent.keyDown(videoInclude, { key: 'Enter' })
+    await waitFor(() => expect(api.fetchInspirations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'video', rating: 'nsfw', include: 'dance' }),
+    ))
+    expect(screen.getByRole('button', { name: 'NSFW' })).toHaveAttribute('aria-pressed', 'true')
+
+    // Remounting (e.g. after locking/clearing a cover frame) restores NSFW rating and video filter.
+    unmount()
+    renderWithQuery(<InspirationWall t={t} mediaType="video" onApplyItem={vi.fn()} />)
+    await waitFor(() => expect(api.fetchInspirations).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: 'video', rating: 'nsfw', include: 'dance' }),
+    ))
+    expect(screen.getByRole('button', { name: 'NSFW' })).toHaveAttribute('aria-pressed', 'true')
   })
 })

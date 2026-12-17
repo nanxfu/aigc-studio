@@ -40,12 +40,17 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
     image: { sort: SORTS[0], period: 'Month' },
     video: { sort: SORTS[0], period: 'Month' },
   }
-  let termFilters = { include: [], exclude: [] }
+  let savedRating = 'sfw'
+  const termFiltersByType = {
+    image: { include: [], exclude: [] },
+    video: { include: [], exclude: [] },
+  }
   try {
     const text = storage?.getItem(INSPIRATION_STORAGE_KEY)
     const saved = text && text.length <= INSPIRATION_CACHE.maxStorageChars ? JSON.parse(text) : null
     if (saved?.version === 1 && Array.isArray(saved.buckets)) {
       if (validFilter(saved.sort, saved.period)) selections.image = { sort: saved.sort, period: saved.period }
+      if (saved.rating === 'nsfw' || saved.rating === 'sfw') savedRating = saved.rating
       if (saved.selections && typeof saved.selections === 'object') {
         for (const mediaType of ['image', 'video']) {
           const picked = saved.selections[mediaType]
@@ -54,8 +59,18 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
           }
         }
       }
-      if (saved.termFilters && typeof saved.termFilters === 'object') {
-        termFilters = {
+      if (saved.termFiltersByType && typeof saved.termFiltersByType === 'object') {
+        for (const mediaType of ['image', 'video']) {
+          const picked = saved.termFiltersByType[mediaType]
+          if (picked && typeof picked === 'object') {
+            termFiltersByType[mediaType] = {
+              include: normalizeTerms(picked.include),
+              exclude: normalizeTerms(picked.exclude),
+            }
+          }
+        }
+      } else if (saved.termFilters && typeof saved.termFilters === 'object') {
+        termFiltersByType.image = {
           include: normalizeTerms(saved.termFilters.include),
           exclude: normalizeTerms(saved.termFilters.exclude),
         }
@@ -86,8 +101,9 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
         text = JSON.stringify({
           version: 1,
           ...selections.image,
+          rating: savedRating,
           selections,
-          termFilters,
+          termFiltersByType,
           buckets: entries,
         })
         if (text.length <= INSPIRATION_CACHE.maxStorageChars) break
@@ -105,11 +121,30 @@ export function createInspirationCache({ storage = browserStorage(), now = Date.
       selections[type] = { sort, period }
       persist()
     },
-    filters: () => ({ include: [...termFilters.include], exclude: [...termFilters.exclude] }),
-    setFilters(next = {}) {
-      termFilters = {
+    rating: () => savedRating,
+    setRating(nextRating) {
+      const normalized = normalizeInspirationRating(nextRating)
+      if (savedRating === normalized) return
+      savedRating = normalized
+      persist()
+    },
+    filters: (mediaType = 'image') => {
+      const type = normalizeInspirationType(mediaType)
+      return {
+        include: [...termFiltersByType[type].include],
+        exclude: [...termFiltersByType[type].exclude],
+      }
+    },
+    setFilters(next = {}, mediaType) {
+      const normalized = {
         include: normalizeTerms(next.include),
         exclude: normalizeTerms(next.exclude),
+      }
+      if (mediaType === 'image' || mediaType === 'video') {
+        termFiltersByType[mediaType] = normalized
+      } else {
+        termFiltersByType.image = { include: [...normalized.include], exclude: [...normalized.exclude] }
+        termFiltersByType.video = { include: [...normalized.include], exclude: [...normalized.exclude] }
       }
       persist()
     },

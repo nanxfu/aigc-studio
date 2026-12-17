@@ -2412,6 +2412,7 @@ export function buildScenarios() {
       dark: true,
       state: states.ready,
       history: historyItems,
+      ...(LIVE_SFW_INSPIRATIONS ? { inspirations: LIVE_SFW_INSPIRATIONS } : {}),
       props: { defaultModelOpen: true, initialPrompt: HERO_PROMPT },
     },
     'model-picker-cloud-availability': {
@@ -2641,6 +2642,7 @@ export function buildScenarios() {
         ...states.ready,
         provider: 'local-gpu',
         defaultPreset: 'flux2-klein-4b',
+        probe: { provider: 'local-gpu', auth: { ok: true }, notes: ['Vulkan / CUDA 就绪'] },
         session: {
           state: 'ready',
           provider: 'local-gpu',
@@ -2660,8 +2662,11 @@ export function buildScenarios() {
         },
       },
       settings: { provider: 'local-gpu' },
-      history: historyItems.filter((item) => !item.workshop),
-      props: { initialPrompt: HERO_PROMPT },
+      history: [
+        ...historyItems.filter((item) => !item.workshop && item.presetId === 'flux2-klein-4b'),
+        ...historyItems.filter((item) => !item.workshop && item.presetId !== 'flux2-klein-4b'),
+      ],
+      ...(LIVE_SFW_INSPIRATIONS ? { inspirations: LIVE_SFW_INSPIRATIONS } : {}),
     },
     'readme-inspiration': {
       kind: 'studio',
@@ -2670,6 +2675,7 @@ export function buildScenarios() {
         ...states.ready,
         provider: 'local-gpu',
         defaultPreset: 'flux2-klein-4b',
+        probe: { provider: 'local-gpu', auth: { ok: true }, notes: ['Vulkan / CUDA 就绪'] },
         session: {
           state: 'ready',
           provider: 'local-gpu',
