@@ -17,6 +17,7 @@ import { settingsErrorText } from '../../logic/settings.js'
 import { Icon } from '../icons.jsx'
 import { StudioIcon } from '../StudioIcon.jsx'
 import { SettingsLlmSection } from '../settings/SettingsAppSections.jsx'
+import { ProviderIcon } from '../settings/providerIcons.jsx'
 import { WindowControls } from '../WindowControls.jsx'
 import { OnboardingCompute } from './OnboardingCompute.jsx'
 import { DEMO_FEATURES, OnboardingDemo } from './OnboardingDemo.jsx'
@@ -62,6 +63,8 @@ export function Onboarding({
   const [modelsWarning, setModelsWarning] = React.useState('')
   const [reload, setReload] = React.useState(0)
   const [assistantSaved, setAssistantSaved] = React.useState(false)
+  const [assistantConfigOpen, setAssistantConfigOpen] = React.useState(false)
+  const [assistantProviderPickerOpen, setAssistantProviderPickerOpen] = React.useState(false)
   const [selectedPath, setSelectedPath] = React.useState(compute.onboardingProvider || '')
   const [draftPath, setDraftPath] = React.useState(compute.onboardingProvider || '')
   const [computeBusy, setComputeBusy] = React.useState(false)
@@ -113,6 +116,7 @@ export function Onboarding({
     setView(next)
     setForm(draft)
     setAssistantSaved(next.llm?.configured === true)
+    setAssistantConfigOpen(next.llm?.configured === true)
     setStatus('ready')
     setError(null)
   }, [appSettingsQuery.data, appSettingsQuery.isPending, appSettingsQuery.isError, appSettingsQuery.error])
@@ -125,6 +129,11 @@ export function Onboarding({
   }, [reload])
 
   function patchForm(patch) {
+    if (patch.selectProvider && patch.provider === form?.provider) {
+      setAssistantProviderPickerOpen(false)
+      setAssistantConfigOpen(true)
+      return
+    }
     modelSeq.current += 1
     setModelsLoading(false)
     setModelsError(null)
@@ -132,6 +141,8 @@ export function Onboarding({
     setAssistantSaved(false)
     setError(null)
     if (patch.selectProvider) {
+      setAssistantConfigOpen(true)
+      setAssistantProviderPickerOpen(false)
       setModels([])
       setForm((previous) => ({
         ...previous,
@@ -303,7 +314,7 @@ export function Onboarding({
           <main
             key={step}
             data-dir={stepDir}
-            className={`ofs-onboarding-content${step === 3 ? ' is-finish' : ''}${step === 1 ? ' is-compute' : ''}${step === 0 ? ' is-discover' : ''}`}
+            className={`ofs-onboarding-content${step === 3 ? ' is-finish' : ''}${step === 2 ? ' is-connect' : ''}${step === 1 ? ' is-compute' : ''}${step === 0 ? ' is-discover' : ''}`}
           >
             <div className="ofs-onboarding-copy">
               <h1 ref={headingRef} tabIndex={-1}>
@@ -341,27 +352,90 @@ export function Onboarding({
               {step === 2 ? (
                 <>
                   <fieldset className="ofs-onboarding-form" disabled={saving}>
-                    <SettingsLlmSection
-                      t={t}
-                      status={status}
-                      loadError={error}
-                      onRetry={() => setReload((value) => value + 1)}
-                      view={view}
-                      form={form}
-                      onPatch={patchForm}
-                      models={models}
-                      modelsLoading={modelsLoading}
-                      modelsError={modelsError}
-                      modelsWarning={modelsWarning}
-                      onFetchModels={loadModels}
-                    />
+                    {!assistantConfigOpen ? (
+                      <>
+                        <SettingsLlmSection
+                          t={t}
+                          status={status}
+                          loadError={error}
+                          onRetry={() => setReload((value) => value + 1)}
+                          view={view}
+                          form={form}
+                          onPatch={patchForm}
+                          providerOnly
+                        />
+                        {status === 'ready' ? (
+                          <p className="ofs-onboarding-provider-hint">
+                            {t('onboarding.connect.providerHint')}
+                          </p>
+                        ) : null}
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className="ofs-onboarding-provider-summary"
+                          aria-expanded={assistantProviderPickerOpen}
+                          aria-label={`${t('settings.llm.provider.label')}: ${form ? providerMetaFromView(view, form.provider).label : t('settings.llm.loading')}. ${t('onboarding.connect.changeProvider')}`}
+                          onClick={() =>
+                            setAssistantProviderPickerOpen((value) => !value)
+                          }
+                        >
+                          <span className="ofs-onboarding-provider-summary-mark">
+                            <ProviderIcon id={form?.provider || 'openai'} size={16} />
+                          </span>
+                          <span className="ofs-onboarding-provider-summary-copy">
+                            <small>{t('settings.llm.provider.label')}</small>
+                            <strong>
+                              {form
+                                ? providerMetaFromView(view, form.provider).label
+                                : t('settings.llm.loading')}
+                            </strong>
+                          </span>
+                          <span className="ofs-onboarding-provider-change">
+                            {t('onboarding.connect.changeProvider')}
+                          </span>
+                          <Icon name="chevronDown" size={14} />
+                        </button>
+                        {assistantProviderPickerOpen ? (
+                          <SettingsLlmSection
+                            t={t}
+                            status={status}
+                            loadError={error}
+                            onRetry={() => setReload((value) => value + 1)}
+                            view={view}
+                            form={form}
+                            onPatch={patchForm}
+                            providerOnly
+                          />
+                        ) : null}
+                        <SettingsLlmSection
+                          t={t}
+                          status={status}
+                          loadError={error}
+                          onRetry={() => setReload((value) => value + 1)}
+                          view={view}
+                          form={form}
+                          onPatch={patchForm}
+                          models={models}
+                          modelsLoading={modelsLoading}
+                          modelsError={modelsError}
+                          modelsWarning={modelsWarning}
+                          onFetchModels={loadModels}
+                          compact
+                          hideProvider
+                        />
+                      </>
+                    )}
                   </fieldset>
-                  <div className="ofs-onboarding-trust-note">
-                    <Icon name="lock" size={14} />
-                    <p>
-                      {t('onboarding.connect.privacy')} {t('onboarding.connect.keyHelp')}
-                    </p>
-                  </div>
+                  {assistantConfigOpen ? (
+                    <div className="ofs-onboarding-trust-note">
+                      <Icon name="lock" size={14} />
+                      <p>
+                        {t('onboarding.connect.privacy')} {t('onboarding.connect.keyHelp')}
+                      </p>
+                    </div>
+                  ) : null}
                 </>
               ) : null}
 
@@ -451,46 +525,42 @@ export function Onboarding({
 
             {step === 2 ? (
               <aside className="ofs-onboarding-connect-aside">
-                <div className="ofs-onboarding-mode-group">
-                  <h2 className="ofs-onboarding-mode-title">
-                    <i className="ofs-onboarding-dot is-ok" aria-hidden="true" />
-                    {t('onboarding.connect.directTitle')}
-                  </h2>
-                  <div className="ofs-onboarding-mode-pills">
-                    {DIRECT_CAPABILITIES.map(({ id, icon }) => (
-                      <span key={id} className="ofs-onboarding-mode-pill">
-                        <Icon name={icon} size={14} />
-                        {t(`onboarding.connect.${id}`)}
-                      </span>
-                    ))}
+                <section className="ofs-onboarding-capability-section">
+                  <div className="ofs-onboarding-capability-heading">
+                    <span className="ofs-onboarding-capability-status" aria-hidden="true">
+                      <Icon name="check" size={14} />
+                    </span>
+                    <div>
+                      <h2>{t('onboarding.connect.directTitle')}</h2>
+                      <p>{t('onboarding.connect.asideNote')}</p>
+                    </div>
                   </div>
-                </div>
+                  <p className="ofs-onboarding-capability-inline">
+                    {DIRECT_CAPABILITIES.map(({ id }, index) => (
+                      <React.Fragment key={id}>
+                        {index > 0 ? <span aria-hidden="true"> · </span> : null}
+                        {t(`onboarding.connect.${id}`)}
+                      </React.Fragment>
+                    ))}
+                  </p>
+                </section>
 
-                <div className="ofs-onboarding-mode-divider" aria-hidden="true" />
-
-                <div className="ofs-onboarding-mode-group">
-                  <h2 className="ofs-onboarding-mode-title">
-                    <i
-                      className={`ofs-onboarding-dot${assistantSaved ? ' is-ok' : ''}`}
-                      aria-hidden="true"
-                    />
-                    {t('onboarding.connect.asideTitle')}
-                  </h2>
+                <section className="ofs-onboarding-assistant-section">
+                  <h2>{t('onboarding.connect.asideTitle')}</h2>
                   <ul className="ofs-onboarding-connect-list">
                     {DEMO_FEATURES.map(({ id, icon }) => (
                       <li key={id}>
                         <span className="ofs-onboarding-connect-icon">
                           <Icon name={icon} size={15} />
                         </span>
-                        <strong>{t(`onboarding.feature.${id}.title`)}</strong>
+                        <span className="ofs-onboarding-connect-copy">
+                          <strong>{t(`onboarding.feature.${id}.title`)}</strong>
+                          <small>{t(`onboarding.feature.${id}.description`)}</small>
+                        </span>
                       </li>
                     ))}
                   </ul>
-                </div>
-
-                <p className="ofs-onboarding-connect-aside-note">
-                  {t('onboarding.connect.asideNote')}
-                </p>
+                </section>
               </aside>
             ) : null}
 
@@ -592,7 +662,10 @@ export function Onboarding({
               <button
                 type="button"
                 className="ofs-onboarding-primary"
-                disabled={saving || (step === 2 && status !== 'ready')}
+                disabled={
+                  saving ||
+                  (step === 2 && (status !== 'ready' || !assistantConfigOpen))
+                }
                 onClick={() => (step === 0 ? setStep(1) : step === 2 ? saveAssistant() : finish())}
               >
                 {saving ? t('onboarding.saving') : t(`onboarding.${STEPS[step]}.action`)}

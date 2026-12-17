@@ -396,6 +396,9 @@ export function SettingsLlmSection({
   modelsSource = '',
   modelsWarning = '',
   onFetchModels = null,
+  providerOnly = false,
+  hideProvider = false,
+  compact = false,
 }) {
   const [baseUrlOpen, setBaseUrlOpen] = React.useState(false)
   const endpointId = React.useId()
@@ -432,32 +435,51 @@ export function SettingsLlmSection({
   const showBaseUrl = baseUrlOpen || baseUrlCustom || form.provider === 'custom'
   const effectiveBaseUrl = effectiveBaseUrlOf(meta, form.baseUrl)
 
-  return (
-    <div className="ofs-settings-pane ofs-assistant-settings">
-      {/* 顶部一行连通状态：代替大段解释文案 */}
-      <div className={`ofs-settings-status${configured ? ' is-ready' : ''}`} role="status">
-        <span className={`ofs-dot ${configured ? 'is-ok' : 'is-idle'}`} aria-hidden="true" />
-        {configured ? <ProviderIcon id={savedMeta.id} size={14} /> : null}
-        <span
-          className="ofs-settings-status-text"
-          title={configured ? `${savedMeta.label} / ${llm.model}` : undefined}
-        >
-          {configured
-            ? formatText(t('settings.llm.status.ready'), {
-                provider: savedMeta.label,
-                model: llm.model,
-              })
-            : t('settings.llm.status.unconfigured')}
-        </span>
+  if (providerOnly) {
+    return (
+      <div className="ofs-settings-pane ofs-assistant-settings">
+        <ProviderCombobox
+          t={t}
+          view={view}
+          value={form.provider}
+          onSelect={(id) => onPatch({ provider: id, selectProvider: true })}
+        />
       </div>
-      <p className="ofs-settings-hint ofs-settings-purpose">{t('settings.llm.hint')}</p>
+    )
+  }
 
-      <ProviderCombobox
-        t={t}
-        view={view}
-        value={form.provider}
-        onSelect={(id) => onPatch({ provider: id, selectProvider: true })}
-      />
+  return (
+    <div className={`ofs-settings-pane ofs-assistant-settings${compact ? ' is-compact' : ''}`}>
+      {/* 顶部一行连通状态：代替大段解释文案 */}
+      {!compact ? (
+        <>
+          <div className={`ofs-settings-status${configured ? ' is-ready' : ''}`} role="status">
+            <span className={`ofs-dot ${configured ? 'is-ok' : 'is-idle'}`} aria-hidden="true" />
+            {configured ? <ProviderIcon id={savedMeta.id} size={14} /> : null}
+            <span
+              className="ofs-settings-status-text"
+              title={configured ? `${savedMeta.label} / ${llm.model}` : undefined}
+            >
+              {configured
+                ? formatText(t('settings.llm.status.ready'), {
+                    provider: savedMeta.label,
+                    model: llm.model,
+                  })
+                : t('settings.llm.status.unconfigured')}
+            </span>
+          </div>
+          <p className="ofs-settings-hint ofs-settings-purpose">{t('settings.llm.hint')}</p>
+        </>
+      ) : null}
+
+      {!hideProvider ? (
+        <ProviderCombobox
+          t={t}
+          view={view}
+          value={form.provider}
+          onSelect={(id) => onPatch({ provider: id, selectProvider: true })}
+        />
+      ) : null}
 
       <div className="ofs-settings-field">
         <div className="ofs-settings-label-row">
