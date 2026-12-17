@@ -3,6 +3,7 @@
 > **定位**：在现有 M2.8 `electron-updater`（NSIS + `.blockmap` 差分冷更新）基础上，引入独立的轻量热更新通道，形成「**业务变更走独立热更通道、壳层/原生变更走 GitHub 冷更通道**」的双轨更新体系。本文作为 coding agent 分阶段执行的唯一权威设计规格；现有冷更新基线见 [`M2_8_RELEASE_AND_UPDATER_SPEC.md`](./M2_8_RELEASE_AND_UPDATER_SPEC.md)。
 > **基线**：`0.24.1`；Electron 44 / electron-builder 26；`asar: false`；`ServerHost` 独立子进程架构（`ELECTRON_RUN_AS_NODE=1`）；Windows NSIS + Portable；GitHub Releases + Cloudflare Pages（`https://aigc-studio-8rj.pages.dev`）+ 自定义 HTTPS 镜像源。
 > **规划日期**：2026-12-15（已定稿：采用**独立纯热更通道**方案）。
+> **实施状态**：核心代码、Ed25519 验签工具链、离线单测与 `.github/workflows/hot-release.yml` 已在提交 `088efca` 落地；当前待发出首个包含 `SHELL_ABI = 1` 的冷更 `v*` 基线包，并完成 GitHub Secrets（`HOT_UPDATE_SIGNING_PRIVATE_KEY` 及可选 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`）配置与干净 Windows 环境双轨 E2E 验收。
 > **一句话结论**：采用**清单与冷包彻底隔离的独立热更通道**——热更清单 `hot-manifest.json` 托管在现有 Cloudflare Pages（`https://aigc-studio-8rj.pages.dev/updates/hot-manifest.json`），热更包 `aigc-studio-bundle-<version>.tar.gz` 托管在 GitHub 独立 Tag（`hot-v<version>`，且显式 `--latest=false` 不污染 `releases/latest`）。客户端用内置 Ed25519 公钥验签后落盘至 `<userData>/bundles/`，通过目录联接（Junction）复用壳层 `node_modules`，实现**不退壳、不跑 NSIS、可原子回滚、便携版同样可用**的秒级热更新；涉及 Electron 壳层、原生依赖或内置引擎的变更则通过 `shellAbi` 强门禁走原有冷更新。
 
 ---
@@ -344,12 +345,13 @@ if (activeBundle && activeBundle.shellAbi === CURRENT_SHELL_ABI && isNewerVersio
      4. `npm run build:web`；
      5. `node tools/build-hot-bundle.mjs`：产出 `release/aigc-studio-bundle-<version>.tar.gz` 与使用 `HOT_UPDATE_SIGNING_PRIVATE_KEY` 签名的 `release/hot-manifest.json`；
      6. `node tools/verify-release.mjs --hot-only`：用内置公钥验签并核对压缩包大小、`sha512` 与 `SHA256SUMS.txt`；
-     7. 创建 GitHub Release（Tag `hot-v<version>`，**必须显式传 `--latest=false`**，绝不覆盖 `releases/latest`），上传 `aigc-studio-bundle-<version>.tar.gz`、`hot-manifest.json`、`SHA256SUMS.txt`；
-     8. 更新 Cloudflare Pages 清单：将验证通过的 `hot-manifest.json` 发布到 `site/public/updates/hot-manifest.json`（并在 `site/public/_headers` 为 `/updates/hot-manifest.json` 配置 `Cache-Control: public, max-age=60, must-revalidate`），触发或直接执行 Cloudflare Pages 部署上线。
+     7. 创建 GitHub Release（Tag `hot-v<version>`，**必须显式传 `--latest=false`**，绝不覆盖 `releases/latest`），上传 `aigc-studio-bundle-<version>.tar.gz`、`hot-manifest.json`、`SHA256SUMS.txt`（实际 workflow 直接发布为非 Draft Release，确保随后上线的清单可直接下载资产）；
+     8. 更新 Cloudflare Pages 清单：若已配置 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`，将验证通过的 `hot-manifest.json` 复制到 `site/public/updates/hot-manifest.json`（`site/public/_headers` 已配置 `Cache-Control: public, max-age=60, must-revalidate`），并执行 `wrangler pages deploy site/dist --project-name=aigc-studio`；未配置时跳过部署并在日志提示手动从 artifact 下载上传。
 
 > **Cloudflare Pages 缓存与发布细节**：
-> - `site/public/_headers` 务必为 `/updates/hot-manifest.json` 设置短缓存（`max-age=60`），防止新热更发布后客户端长时间读到旧清单；
-> - workflow 默认创建 GitHub Draft Release 或需人工审核后再发布 Pages 清单（可在 `hot-release.yml` 提供明确的发布确认步骤，确保 `hot-manifest.json` 指向的 GitHub Release 资产已公开可下载后再上线 Pages 清单，避免客户端 404）。
+> - `site/public/_headers` 为 `/updates/hot-manifest.json` 设置短缓存（`max-age=60`），防止新热更发布后客户端长时间读到旧清单；
+> - 正式 `hot-v*` 推送必须提前配置 Secret `HOT_UPDATE_SIGNING_PRIVATE_KEY`（否则构建步骤直接失败退出 1）；发布顺序固定为「先公开上传 GitHub Release 资产 → 再部署 Pages 清单」，避免客户端 404；
+> - 发版操作与 Coding Agent 守则同步收敛在根目录 `AGENTS.md`（Release checklist）与 `CONTRIBUTING.md`。
 
 ---
 

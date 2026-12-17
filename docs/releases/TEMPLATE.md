@@ -2,9 +2,10 @@
   面向最终用户的版本更新说明模板。
 
   用法：
-  1. 复制本文件为 `docs/releases/vX.Y.Z.md`（与 Git Tag 同名，例如 `docs/releases/v0.20.1.md`）；
+  1. 复制本文件为 `docs/releases/vX.Y.Z.md`（与版本号同名，例如 `docs/releases/v0.25.0.md`；**冷更 `vX.Y.Z` 与热更 `hot-vX.Y.Z` 共用本文件名**，不要命名为 `hot-vX.Y.Z.md`）；
   2. 只写用户能直接感知的新功能、体验改进、问题修复与升级注意事项，避免内部模块名和单测细节；
-  3. 推送 `vX.Y.Z` Tag 后，`.github/workflows/release.yml` 会自动将本文件作为 GitHub Release 正文，
+  3. 推送 `vX.Y.Z` Tag 后，`.github/workflows/release.yml` 会自动将本文件作为 GitHub Draft Release 正文；
+     推送 `hot-vX.Y.Z` Tag 后，`.github/workflows/hot-release.yml` 同样读取本文件作为热更新 Release 正文（`--latest=false`）；
      应用内更新弹窗和「设置 → 版本与更新」也会自动提取并展示前几条核心内容。
 -->
 

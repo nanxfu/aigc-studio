@@ -22,7 +22,7 @@
 
 ## 二、进行中 / 待执行的专项规划（`docs/plans/`）
 
-仅存放尚未完全闭环的规划与运行手册（共 20 篇）：
+仅存放尚未完全闭环的规划与运行手册（主要条目）：
 
 - [`CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md`](plans/CLOUD_GPU_COLD_START_OPTIMIZATION_PLAN.md)
 - [`custom_lora_and_video_plan.md`](plans/custom_lora_and_video_plan.md)
@@ -31,6 +31,7 @@
 - [`GPU_RUNTIME_BASELINE_PLAN.md`](plans/GPU_RUNTIME_BASELINE_PLAN.md)
 - [`HIGHRES_ACCEPTANCE_TOOL.md`](plans/HIGHRES_ACCEPTANCE_TOOL.md)
 - [`HIGH_RESOLUTION_GENERATION_PLAN.md`](plans/HIGH_RESOLUTION_GENERATION_PLAN.md)
+- [`HOT_AND_COLD_UPDATE_PLAN.md`](plans/HOT_AND_COLD_UPDATE_PLAN.md)
 - [`LOCAL_GPU_VULKAN_PLAN.md`](plans/LOCAL_GPU_VULKAN_PLAN.md)
 - [`M2_8_RELEASE_AND_UPDATER_SPEC.md`](plans/M2_8_RELEASE_AND_UPDATER_SPEC.md)
 - [`M4_4_CLOUD_3D_PLAN.md`](plans/M4_4_CLOUD_3D_PLAN.md)

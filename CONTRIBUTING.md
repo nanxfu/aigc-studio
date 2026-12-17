@@ -57,7 +57,7 @@ npm run build:web
 仓库自带 `lefthook.yml`，`npm install` 后会自动安装（也可手动 `npm run hooks:install`）：
 
 - **pre-commit**：只对暂存文件跑 Biome / Ruff，秒级；
-- **pre-push**：跑 `check:fast` 与 `lint:deps`，push 前就能发现与 CI 同样的红灯。
+- **pre-push**：跑 `npm run check`（完整并行离线门禁）与 `node tools/prepush-release-tag.mjs`（仅在推送 `v*` / `hot-v*` 发版 Tag 时拦截校验版本号、更新说明与 `SHELL_ABI` 冷更边界），push 前就能发现与 CI 同样的红灯。
 
 钩子安装失败不会阻断 `npm ci`（CI 环境会跳过）；完整门禁始终由 GitHub Actions 兜底。
 
@@ -90,6 +90,14 @@ Node 版本以 `.nvmrc` 为单一来源，CI / Release 都通过 `node-version-f
 这也是历史上「本地全绿、CI 全红」的主要来源之一。
 
 如修改了官网 `site/`，请在 `site/` 目录下执行 `npm run build`。
+
+## 双轨发版约定（冷更新 `v*` / 热更新 `hot-v*`）
+
+日常 commit 和 push 分支无需额外发版操作；只有打 Tag 正式发版时区分两条通道（完整设计见 [`docs/plans/HOT_AND_COLD_UPDATE_PLAN.md`](docs/plans/HOT_AND_COLD_UPDATE_PLAN.md) 与 [`docs/plans/M2_8_RELEASE_AND_UPDATER_SPEC.md`](docs/plans/M2_8_RELEASE_AND_UPDATER_SPEC.md)）：
+
+1. **共同前置**：对齐 `package.json` 的 `version` 与 `shared/contract.js` 的 `APP_VERSION`（改动契约后运行 `npm run contract:gen`），并将非空更新说明提交至 `docs/releases/vX.Y.Z.md`（**冷更 `vX.Y.Z` 与热更 `hot-vX.Y.Z` 共用同一份 `vX.Y.Z.md`**）。
+2. **冷更新（`vX.Y.Z` → `.github/workflows/release.yml`）**：只要相对上一个 `v*` Tag 修改了 `electron/**`、`build/**`、`licenses/**`、`electron-builder.yml`、`tools/prepare-local-gpu-engine.mjs` 或 `package.json` 的依赖/`main`/`engines`/`overrides`/`devDependencies.electron`，就必须走冷更新。涉及不兼容壳层接口/依赖变更时，需递增 `electron/updater/shell-abi.mjs` 中的 `SHELL_ABI`，并本地运行 `node tools/check-shell-abi.mjs --cold-check`（`release.yml` 当前未在 CI 内跑 `--cold-check`）。产物作为 GitHub Draft Release 发布。
+3. **热更新（`hot-vX.Y.Z` → `.github/workflows/hot-release.yml`）**：仅限纯业务层变更（`dist/web`、`server/`、`shared/`、`models/`、`worker/`、`mcp/` 及 `package.json` 元数据）。推送前须通过 `node tools/check-shell-abi.mjs`（`pre-push` 与 CI 双重阻断）。正式 `hot-v*` 推送需配置 GitHub Secret `HOT_UPDATE_SIGNING_PRIVATE_KEY`（对应 `electron/updater/signing-keys.mjs`）；若同时配置 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`，CI 会自动将 `hot-manifest.json` 部署到 Cloudflare Pages 项目 `aigc-studio`。
 
 ## 提交规范与 PR 建议
 

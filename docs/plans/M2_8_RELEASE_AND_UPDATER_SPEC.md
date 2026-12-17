@@ -6,6 +6,8 @@
 > **一句话结论**：先做「发布通道」（阶段 A），再做「应用内更新」（阶段 B）。A 不做完不进入 B，否则更新器没有可信的 `latest.yml` 可测。
 >
 > **实施进度（2026-11-22）**：阶段 A 与阶段 B 的代码/配置已落地，离线回归全绿；Gate 0 的版本收口（`0.15.0`）与「`0.15.0` → `0.15.1` 真实升级 E2E」尚未执行，因此本轮**不改 `package.json.version`、不打 Tag、不创建 Release**。本地联调：`npm run update:mock` + `AIGC_STUDIO_UPDATE_DEV=1 AIGC_STUDIO_UPDATE_FEED=http://127.0.0.1:8787 npm run dev`。
+>
+> **后续演进（2026-12-15）**：本文记录的是 M2.8 纯冷更新基线。仓库现已在 [`HOT_AND_COLD_UPDATE_PLAN.md`](HOT_AND_COLD_UPDATE_PLAN.md) 中实现独立的 `hot-v*` 业务热更新通道（与 `v*` 冷更并存），双轨发版清单见根目录 `AGENTS.md` 与 `CONTRIBUTING.md`。
 
 ---
 
@@ -21,7 +23,7 @@
 ### 0.2 明确不做
 
 - **不购买代码签名证书**：Windows 安装包保持未签名；macOS 只出包、不启用自动更新；Linux AppImage 在本阶段只保留「只读提示」，不承诺自动更新（现有 `AUTO_UPDATE_PLAN.md` 中 AppImage 可自动更新的说法在本阶段收窄，等有 Linux 构建与实测后再放开）。
-- **不做热更新**：模型清单、前端静态包、`server/` 路由、`worker/` 协议全部随整包升级。跨协议改动走 `.blockmap` 差分，不引入第二套资源更新通道。
+- **不做热更新**（历史基线；2026-12-15 起已由 [`HOT_AND_COLD_UPDATE_PLAN.md`](HOT_AND_COLD_UPDATE_PLAN.md) 引入独立的 `hot-v*` 热更新通道）：模型清单、前端静态包、`server/` 路由、`worker/` 协议当时随整包升级，跨协议改动走 `.blockmap` 差分。
 - **不做灰度/分渠道**：只保留 `stable`。需要内测时用 Draft / Pre-release 手工验证，不在客户端做 beta 通道切换。
 - **不做静默下载、静默安装**：检查可以自动，下载必须用户确认，安装必须用户确认或在用户明确选择「退出时安装」后执行。
 

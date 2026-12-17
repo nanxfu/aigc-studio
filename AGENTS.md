@@ -82,13 +82,24 @@ Three places own state. Pick the one that matches the lifetime of the value, and
 - **Unify remote model cache paths** to `/workspace/hf-cache` (`HF_HOME`, `HF_HUB_CACHE`, `AIGC_VIDEO_CACHE_DIR`) so weights are never downloaded twice on the same instance.
 - **Never build Docker images inside Vast containers** (no `unshare`/DinD). Build and smoke-test worker images via GitHub Actions (`.github/workflows/worker-*-image.yml`) and pre-check pinned wheel availability with `python tools/check-worker-image.py --verify-pypi`.
 
-## Release checklist (tagging `v*`)
+## Release checklist (cold `v*` vs. hot `hot-v*`)
 
-Before tagging and pushing a release (`vX.Y.Z`):
+Regular commits and branch pushes require no special release steps (`lefthook` runs `pre-commit` lint and `pre-push` `npm run check`). Release rules apply when modifying cold-layer files or cutting a tag:
 
-- Align `package.json` (`version`) and `shared/contract.js` (`APP_VERSION`), then run `npm run contract:gen` and verify with `node tools/check-release-version.mjs --tag vX.Y.Z`.
-- Write user-facing release notes in `docs/releases/vX.Y.Z.md` (copy from `docs/releases/TEMPLATE.md` or rename `docs/releases/UNRELEASED.md`) and commit it inside the tagged commit. Verify with `node tools/resolve-release-notes.mjs --tag vX.Y.Z --require`.
-- Both local `pre-push` (`tools/prepush-release-tag.mjs` via `lefthook.yml`) and `.github/workflows/release.yml` enforce version parity and non-empty `docs/releases/vX.Y.Z.md` on `v*` tag pushes; the release body is also surfaced inside the app's updater UI.
+- **Cold-layer boundary & `SHELL_ABI` (during iteration)**: Cold-layer paths are `electron/**`, `build/**`, `licenses/**`, `electron-builder.yml`, `tools/prepare-local-gpu-engine.mjs`, and `package.json` fields `dependencies`, `optionalDependencies`, `main`, `engines`, `overrides`, and `devDependencies.electron` (single source: `electron/updater/shell-abi.mjs`).
+  - Whenever a change touches cold-layer paths, flag in your summary that the next release must use a cold `v*` tag (not `hot-v*`).
+  - If the change alters the shell IPC, preload, environment, native dependency, or Electron runtime contract incompatibly relative to the latest `v*` tag, bump `SHELL_ABI` in `electron/updater/shell-abi.mjs` and verify with `node tools/check-shell-abi.mjs --cold-check`. (Note: `.github/workflows/release.yml` does not run `--cold-check` in CI, so check it locally.)
+  - Do not modify public keys in `electron/updater/signing-keys.mjs` unless performing an intentional key rotation paired with a cold `v*` release.
+- **Before tagging a cold release (`vX.Y.Z`)**:
+  - Align `package.json` (`version`) and `shared/contract.js` (`APP_VERSION`), run `npm run contract:gen`, and verify with `node tools/check-release-version.mjs --tag vX.Y.Z`.
+  - Write user-facing release notes in `docs/releases/vX.Y.Z.md` (copy from `docs/releases/TEMPLATE.md` or rename `docs/releases/UNRELEASED.md`) and commit it inside the tagged commit. Verify with `node tools/resolve-release-notes.mjs --tag vX.Y.Z --require`.
+  - Run `node tools/check-shell-abi.mjs --cold-check` if cold-layer files changed since the previous `v*` tag.
+  - Pushing `v*` triggers `.github/workflows/release.yml` (Windows runner, builds NSIS + `.blockmap` + `latest.yml` + Portable + `SHA256SUMS.txt` as a GitHub Draft Release).
+- **Before tagging a hot release (`hot-vX.Y.Z`)**:
+  - Same version parity (`node tools/check-release-version.mjs --tag hot-vX.Y.Z`) and release notes file — note that `hot-vX.Y.Z` still reads `docs/releases/vX.Y.Z.md` (`node tools/resolve-release-notes.mjs --tag hot-vX.Y.Z --require`).
+  - Confirm zero cold-layer changes since the latest `v*` tag with `node tools/check-shell-abi.mjs`. Both local `pre-push` (`tools/prepush-release-tag.mjs` via `lefthook.yml`) and `.github/workflows/hot-release.yml` block `hot-v*` if any cold-layer path changed.
+  - `.github/workflows/hot-release.yml` publishes a non-latest GitHub Release (`--latest=false`) and deploys `hot-manifest.json` to Cloudflare Pages project `aigc-studio` (`aigc-studio-8rj.pages.dev/updates/hot-manifest.json`). Formal `hot-v*` pushes require `HOT_UPDATE_SIGNING_PRIVATE_KEY` (matching `electron/updater/signing-keys.mjs`); automatic Pages deployment also requires `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` (otherwise Pages deploy is skipped with a log notice).
+- Both `v*` and `hot-v*` release note bodies are surfaced inside the app's updater UI.
 
 ## Change safety
 

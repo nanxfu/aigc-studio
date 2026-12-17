@@ -51,8 +51,10 @@ node tools/build-model-samples.mjs --models moss-image,krea-2 --site
 Set-Location d:\document\development\aigc-studio\site
 $env:PUBLIC_SITE_URL = "https://aigc-studio-8rj.pages.dev"
 npm run build
-npx wrangler pages deploy dist --project-name aigc-studio-site
+npx wrangler pages deploy dist --project-name aigc-studio
 ```
+
+> 注：Cloudflare Pages 实际项目名为 `aigc-studio`（对应域名 `aigc-studio-8rj.pages.dev`，与 `site/wrangler.toml` 及 `.github/workflows/hot-release.yml` 一致）。纯热更新发布时，若 GitHub Secrets 已配置 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID`，CI 会自动将 `updates/hot-manifest.json` 随站点一并部署。
 
 ## 上线后必做验收
 
