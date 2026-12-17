@@ -304,11 +304,13 @@ export function registerLocalCustomModelsResolver(fn) {
 function resolveSharedDepFile(ref, modelsDir) {
   if (!ref || !modelsDir) return ''
   const hashSuffix = ref.split('-').pop()?.toLowerCase() || ''
-  for (const asset of Object.values(LOCAL_GPU_MODEL_ASSETS)) {
-    for (const file of asset?.files ?? []) {
-      if (hashSuffix && String(file.sha256 || '').toLowerCase().startsWith(hashSuffix)) {
-        const candidate = join(modelsDir, file.file)
-        if (existsSync(candidate)) return candidate
+  for (const table of [LOCAL_GPU_MODEL_ASSETS, LOCAL_GPU_VARIANT_ASSETS]) {
+    for (const asset of Object.values(table)) {
+      for (const file of asset?.files ?? []) {
+        if (hashSuffix && String(file.sha256 || '').toLowerCase().startsWith(hashSuffix)) {
+          const candidate = join(modelsDir, file.file)
+          if (existsSync(candidate)) return candidate
+        }
       }
     }
   }

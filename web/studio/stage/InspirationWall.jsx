@@ -14,6 +14,7 @@ import {
   loraFamilyLabel,
   loraFamilyOf,
 } from '../../../shared/game-styles.js'
+import { customModelToPreset } from '../../../shared/custom-models.js'
 import { buildCivitaiDownloadUrl, familiesCompatible } from '../../../shared/lora-card.js'
 import {
   flattenInspirations,
@@ -315,6 +316,8 @@ function InspirationPreviewModal({
   onApply,
   onApplyWithFirstFrame,
   onApplyLora,
+  onSelectPreset,
+  onCatalogChanged,
   onOpenSettings,
   onPrefetchMore,
   onToggleIncludeTag,
@@ -1083,8 +1086,7 @@ function InspirationPreviewModal({
                 <div className="ofs-inspire-lora-list">
                   {checkpointResources.map((res) => {
                     const versionId = String(res.modelVersionId)
-                    const host = item.rating === 'nsfw' ? 'https://civitai.red' : 'https://civitai.com'
-                    const modelUrl = `${host}/models/versions/${versionId}`
+                    const modelUrl = buildCivitaiDownloadUrl(versionId, { nsfw: item.rating === 'nsfw' })
                     return (
                       <div key={versionId} className="ofs-inspire-lora-row">
                         <span className="ofs-inspire-lora-name">
@@ -1113,20 +1115,27 @@ function InspirationPreviewModal({
               provider={provider}
               initialUrl={registerModelUrl}
               onClose={() => setRegisterModelUrl('')}
-              onSaved={(savedModel) => {
+              onSaved={async (savedModel) => {
+                await onCatalogChanged?.()
+                let switched = false
+                if (savedModel?.id && typeof onSelectPreset === 'function') {
+                  onSelectPreset(customModelToPreset(savedModel))
+                  switched = true
+                }
                 if (savedModel?.name || savedModel?.id) {
                   setLoraState((prev) => ({
                     ...prev,
                     error: false,
-                    message: formatText(t('studio.customModels.registeredAndSwitched'), {
-                      model: savedModel.name || savedModel.id,
-                    }),
+                    message: formatText(
+                      t(switched ? 'studio.customModels.registeredAndSwitched' : 'studio.customModels.registeredHint'),
+                      { model: savedModel.name || savedModel.id },
+                    ),
                   }))
                 }
               }}
               onOpenSettings={
                 typeof onOpenSettings === 'function'
-                  ? () => onOpenSettings(null, 'compute', { field: 'civitaiApiKey' })
+                  ? (_target, tab, meta) => onOpenSettings(null, tab || 'compute', meta || { field: 'civitaiApiKey' })
                   : null
               }
             />
@@ -1403,6 +1412,8 @@ export function InspirationWall({
   onApplyItem,
   onApplyWithFirstFrame,
   onApplyLora,
+  onSelectPreset,
+  onCatalogChanged,
   onOpenSettings,
   onToast,
 }) {
@@ -2235,6 +2246,8 @@ export function InspirationWall({
           onApply={handleApply}
           onApplyWithFirstFrame={feedType === 'video' ? handleApplyWithFirstFrame : undefined}
           onApplyLora={onApplyLora}
+          onSelectPreset={onSelectPreset}
+          onCatalogChanged={onCatalogChanged}
           onOpenSettings={onOpenSettings}
           onPrefetchMore={prefetchMore}
           onToggleBookmark={handleToggleBookmark}

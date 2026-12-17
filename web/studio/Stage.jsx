@@ -1386,6 +1386,8 @@ export function Stage(props) {
               onUseText={useInspiration}
               onApplyItem={applyInspirationItem}
               onApplyLora={form?.patchForm ? (nextLora) => form.patchForm({ styleLora: nextLora }) : undefined}
+              onSelectPreset={form?.selectPreset}
+              onCatalogChanged={compute?.refreshState}
               onOpenSettings={ui?.openSettings}
               onApplyWithFirstFrame={isVideoDraft ? applyVideoInspirationCover : undefined}
               onToast={ui?.notify}
@@ -1579,6 +1581,8 @@ export function Stage(props) {
               onUseText={useInspiration}
               onApplyItem={applyInspirationItem}
               onApplyLora={form?.patchForm ? (nextLora) => form.patchForm({ styleLora: nextLora }) : undefined}
+              onSelectPreset={form?.selectPreset}
+              onCatalogChanged={compute?.refreshState}
               onOpenSettings={ui?.openSettings}
               onApplyWithFirstFrame={isVideoDraft ? applyVideoInspirationCover : undefined}
               onToast={ui?.notify}

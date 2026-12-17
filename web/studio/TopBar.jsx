@@ -721,10 +721,14 @@ export function TopBar(props) {
             onOpenSettings={(targetPreset, meta) => {
               setModelOpen(false)
               if (!openSettings) return
+              if (meta?.field) {
+                openSettings(pillRef.current, meta?.tab || 'compute', { field: meta.field })
+                return
+              }
               const target = targetPreset?.cloud?.vendor
                 ? { provider: 'cloud-api', vendor: targetPreset.cloud.vendor }
                 : { provider: meta?.provider || (compute.provider === 'local-gpu' ? 'local-gpu' : (presetProviderRestrictionOf(targetPreset) || undefined)) }
-              openSettings(pillRef.current, 'compute', target)
+              openSettings(pillRef.current, meta?.tab || 'compute', target)
             }}
             onChange={(next, meta) => {
               ui?.clearModelPickerRequest?.()

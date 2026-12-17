@@ -48,7 +48,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   const {
     appConfig, appVersion, backendSummaries, cloudInventory, colabLogin, defaultPreset, eventBus, eventsWatcher, workspaceDbManager,
     hardwareProbe, imageModelCatalog, kaggleLogin, localGpuSetup, localModels,
-    localSession, localWorkshop, loras, mcpBridge, mcpTracker, probes, queue, remoteSession,
+    localSession, localWorkshop, loras, customModels, mcpBridge, mcpTracker, probes, queue, remoteSession,
     runtimeEnvironment, session, settings, statePayload, telemetry, toolRegistry,
     trackTelemetry, traces, updateChecker, updateOwner, workspaceManager, workspaceSwitcher, llm,
   } = deps
@@ -91,7 +91,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     ctx, config, appConfig, appVersion, eventBus, workspaceDbManager, workspaceManager, workspaceSwitcher, llm,
     toolRegistry, settings, session, queue, probes, statePayload, backendSummaries,
     defaultPreset, remoteSession, localSession, runtimeEnvironment, imageModelCatalog,
-    localModels, localWorkshop, hardwareProbe, localGpuSetup, loras, kaggleLogin,
+    localModels, localWorkshop, hardwareProbe, localGpuSetup, loras, customModels, kaggleLogin,
     colabLogin, updateChecker, updateOwner, trackTelemetry, traces, log, semanticEngine,
     causalScorer, cloudInventory, loraRecipes, mcpBridge,
   })

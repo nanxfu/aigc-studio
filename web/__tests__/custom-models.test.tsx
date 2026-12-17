@@ -85,33 +85,166 @@ describe('Custom models UI', () => {
     expect(screen.getByText('studio.customModels.groupTitle')).toBeInTheDocument()
   })
 
-  it('inspects a URL and saves a custom model in CustomModelModal', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+  it('shows inline download errors, confirms managed deletion, and folds in cloud-api mode', async () => {
+    const deleteCalls = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input)
+      if (url.includes('/api/custom-models/delete')) {
+        deleteCalls.push(JSON.parse(String(init?.body || '{}')))
+        return new Response(JSON.stringify({ ok: true, removed: true, models: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes('/api/custom-models')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            models: [
+              {
+                id: 'managed-err',
+                presetId: 'custom:managed-err',
+                name: 'Broken Download Model',
+                archetype: 'sdxl',
+                storageMode: 'managed',
+                ready: false,
+                missingFile: false,
+                sizeBytes: 6_500_000_000,
+                download: { phase: 'error', downloadedBytes: 0, totalBytes: 6_500_000_000, error: 'HTTP 403 denied' },
+              },
+              {
+                id: 'wan-cloud',
+                presetId: 'custom:wan-cloud',
+                name: 'Cloud Wan Custom',
+                archetype: 'wan22',
+                storageMode: 'managed',
+                ready: false,
+                missingFile: false,
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 })
+    })
+
+    const presets = [
+      { id: 'realvisxl-lightning', label: 'RealVisXL V5', short: 'RealVisXL', family: 'SDXL', providers: ['local-gpu'] },
+      {
+        id: 'custom:managed-err',
+        customCardId: 'managed-err',
+        isCustom: true,
+        label: 'Broken Download Model',
+        short: 'Broken Download Model',
+        family: 'SDXL',
+        providers: ['local-gpu', 'vast'],
+        customMeta: { storageMode: 'managed', sizeBytes: 6_500_000_000 },
+      },
+      {
+        id: 'custom:wan-cloud',
+        customCardId: 'wan-cloud',
+        isCustom: true,
+        label: 'Cloud Wan Custom',
+        short: 'Cloud Wan Custom',
+        family: 'Wan',
+        mediaType: 'video',
+        providers: ['vast', 'salad'],
+        customMeta: { storageMode: 'managed' },
+      },
+    ]
+
+    const { unmount } = renderWithQuery(
+      <ModelCardPicker
+        t={t}
+        isEn={false}
+        presets={presets}
+        value="realvisxl-lightning"
+        defaultPreset="realvisxl-lightning"
+        provider="local-gpu"
+        open={true}
+        onOpenChange={() => {}}
+        onChange={() => {}}
+      />,
+    )
+
+    expect(await screen.findByText('HTTP 403 denied')).toBeInTheDocument()
+    expect(screen.getByText('studio.customModels.retryDownload')).toBeInTheDocument()
+    expect(screen.getByText('studio.customModels.badgeCloudOnly')).toBeInTheDocument()
+
+    // 删除按钮必须先展开确认条，不会立即触发 delete 请求
+    const trashButtons = screen.getAllByTitle('studio.customModels.delete')
+    fireEvent.click(trashButtons[0])
+    expect(deleteCalls).toHaveLength(0)
+    expect(screen.getByText('studio.customModels.removeCardOnly')).toBeInTheDocument()
+    fireEvent.click(screen.getByText('studio.customModels.removeCardOnly'))
+    await waitFor(() => expect(deleteCalls).toEqual([{ id: 'managed-err', deleteFiles: false }]))
+    unmount()
+
+    renderWithQuery(
+      <ModelCardPicker
+        t={t}
+        isEn={false}
+        presets={presets}
+        value="realvisxl-lightning"
+        defaultPreset="realvisxl-lightning"
+        provider="cloud-api"
+        open={true}
+        onOpenChange={() => {}}
+        onChange={() => {}}
+      />,
+    )
+    expect(await screen.findByText('studio.customModels.cloudApiFoldTitle')).toBeInTheDocument()
+  })
+
+  it('inspects a URL, switches HF candidates, and saves a custom model in CustomModelModal', async () => {
+    const hfOrigin = 'https://' + 'huggingface.co'
+    let savedPayload = null
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/api/custom-models/inspect')) {
         return new Response(
           JSON.stringify({
             ok: true,
             inspected: {
-              id: 'civitai-123',
-              name: 'My Custom Illustrious',
+              id: 'hf-org-q4',
+              name: 'model-q4',
               archetype: 'sdxl',
               subtype: 'Illustrious',
-              sourceType: 'civitai',
+              sourceType: 'huggingface',
               storageMode: 'managed',
-              format: 'safetensors',
-              sizeBytes: 6900000000,
+              format: 'gguf',
+              fileName: 'model-q4.gguf',
+              downloadUrl: `${hfOrigin}/org/repo/resolve/main/model-q4.gguf`,
+              sizeBytes: 3_000_000_000,
               triggers: ['anime'],
+              candidates: [
+                {
+                  path: 'model-q4.gguf',
+                  format: 'gguf',
+                  sizeBytes: 3_000_000_000,
+                  sha256: '1'.repeat(64),
+                  url: `${hfOrigin}/org/repo/resolve/main/model-q4.gguf`,
+                },
+                {
+                  path: 'model-q8.gguf',
+                  format: 'gguf',
+                  sizeBytes: 6_000_000_000,
+                  sha256: '2'.repeat(64),
+                  url: `${hfOrigin}/org/repo/resolve/main/model-q8.gguf`,
+                },
+              ],
             },
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         )
       }
       if (url.includes('/api/custom-models')) {
+        savedPayload = JSON.parse(String(init?.body || '{}'))
         return new Response(
           JSON.stringify({
             ok: true,
-            model: { id: 'civitai-123', presetId: 'custom:civitai-123', name: 'My Custom Illustrious' },
+            model: { id: 'hf-model-q8', presetId: 'custom:hf-model-q8', name: 'model-q8' },
             models: [],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -126,21 +259,25 @@ describe('Custom models UI', () => {
         open={true}
         t={t}
         provider="vast"
+        requiredFamily="sdxl"
         onClose={() => {}}
         onSaved={onSaved}
       />,
     )
 
+    expect(screen.getByText('studio.customModels.requiredFamilyHint')).toBeInTheDocument()
     const input = screen.getByPlaceholderText('studio.customModels.urlPlaceholder')
-    fireEvent.change(input, { target: { value: 'https://civitai.com/models/123' } })
+    fireEvent.change(input, { target: { value: `${hfOrigin}/org/repo` } })
     fireEvent.click(screen.getByText('studio.customModels.inspect'))
 
-    expect(await screen.findByDisplayValue('My Custom Illustrious')).toBeInTheDocument()
-    fireEvent.click(screen.getByText('studio.customModels.save'))
+    expect(await screen.findByDisplayValue('model-q4')).toBeInTheDocument()
+    const select = screen.getByLabelText('studio.customModels.candidatesLabel')
+    fireEvent.change(select, { target: { value: `${hfOrigin}/org/repo/resolve/main/model-q8.gguf` } })
+    expect(await screen.findByDisplayValue('model-q8')).toBeInTheDocument()
 
-    await waitFor(() => {
-      expect(onSaved).toHaveBeenCalledTimes(1)
-    })
-    expect(fetchSpy).toHaveBeenCalled()
+    fireEvent.click(screen.getByText('studio.customModels.save'))
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1))
+    expect(savedPayload?.card?.fileName).toBe('model-q8.gguf')
+    expect(savedPayload?.card?.sha256).toBe('2'.repeat(64))
   })
 })

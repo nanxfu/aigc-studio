@@ -270,7 +270,28 @@ export function customModelIdFromPresetId(presetId) {
   return presetId.slice(CUSTOM_MODEL_PREFIX.length)
 }
 
-/** 根据 Civitai / HF `baseModel` 字段推断架构原型与子类型。 */
+const SAFE_CUSTOM_MODEL_ID_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/i
+const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
+
+/** 校验自定义底模 id 安全性，拦截路径穿越、分隔符与 Windows 保留设备名。 */
+export function isSafeCustomModelId(rawId) {
+  const id = String(rawId || '')
+  if (!SAFE_CUSTOM_MODEL_ID_RE.test(id)) return false
+  if (id.includes('..')) return false
+  if (WINDOWS_RESERVED_NAME_RE.test(id)) return false
+  return true
+}
+
+/** 判定给定架构与格式是否已在云端 Worker 实际接通 singleFile / custom_backbone 加载。 */
+export function isCloudSingleFileSupported(archetypeId, format = 'safetensors') {
+  const arch = archetypeById(archetypeId)
+  if (!arch) return false
+  if (arch.id === 'sdxl') return format === 'safetensors'
+  if (arch.id === 'wan22') return true
+  return false
+}
+
+/** 根据 Civitai / HF `baseModel` 字段推断架构原型与子类型（兼容旧调用返回形状）。 */
 export function inferArchetypeFromBaseModel(baseModel = '') {
   const raw = String(baseModel || '').trim()
   const lower = raw.toLowerCase()
@@ -295,6 +316,65 @@ export function inferArchetypeFromBaseModel(baseModel = '') {
   if (/noobai|noob/.test(lower)) return { archetype: 'sdxl', subtype: 'NoobAI' }
   if (/sdxl|sd\s*xl/.test(lower)) return { archetype: 'sdxl', subtype: 'SDXL' }
   return { archetype: 'sdxl', subtype: raw }
+}
+
+/**
+ * 严格分类 Civitai / 远程元数据中的 `baseModel`：
+ *  - 明确区分 FLUX.2 与 FLUX.1（不将 FLUX.1 误判为 FLUX.2）；
+ *  - 拦截 SD 1.5 / SD 2.1 / SD 3.5 / AuraFlow / Kolors 等未接入架构，绝不静默兜底为 SDXL。
+ */
+export function classifyBaseModelFamily(baseModel = '') {
+  const raw = String(baseModel || '').trim()
+  const lower = raw.toLowerCase()
+  if (!lower) {
+    return {
+      archetype: 'sdxl',
+      subtype: '',
+      supported: false,
+      reason: '未能识别底模架构（baseModel 为空），请确认该模型受支持。',
+    }
+  }
+  if (/wan\s*2\.?2|wan\s*video\s*2\.?2|wan22/.test(lower)) {
+    return { archetype: 'wan22', subtype: raw, supported: true, reason: '' }
+  }
+  if (/z-?image/.test(lower)) {
+    return { archetype: 'z-image', subtype: raw, supported: true, reason: '' }
+  }
+  if (/chroma/.test(lower)) {
+    return { archetype: 'chroma', subtype: raw, supported: true, reason: '' }
+  }
+  if (/qwen/.test(lower)) {
+    return { archetype: 'qwen', subtype: raw, supported: true, reason: '' }
+  }
+  if (/\bflux[\s._-]*2\b/.test(lower)) {
+    return { archetype: 'flux2', subtype: raw, supported: true, reason: '' }
+  }
+  if (/\bflux\b/.test(lower)) {
+    return {
+      archetype: 'flux1',
+      subtype: raw,
+      supported: false,
+      reason: `检测到「${raw}」（FLUX.1 体系，依赖 CLIP-L + T5-XXL + FLUX.1 AE），与当前 FLUX.2（Qwen3-4B + FLUX.2 VAE）不兼容，暂不支持导入。`,
+    }
+  }
+  if (/illustrious/.test(lower)) {
+    return { archetype: 'sdxl', subtype: 'Illustrious', supported: true, reason: '' }
+  }
+  if (/pony/.test(lower)) {
+    return { archetype: 'sdxl', subtype: 'Pony', supported: true, reason: '' }
+  }
+  if (/noobai|noob/.test(lower)) {
+    return { archetype: 'sdxl', subtype: 'NoobAI', supported: true, reason: '' }
+  }
+  if (/sdxl|sd\s*xl/.test(lower)) {
+    return { archetype: 'sdxl', subtype: 'SDXL', supported: true, reason: '' }
+  }
+  return {
+    archetype: 'unsupported',
+    subtype: raw,
+    supported: false,
+    reason: `当前底模架构「${raw}」尚未接入运行时，无法套用 SDXL 管线（仅支持 SDXL / Illustrious / Pony / NoobAI / FLUX.2 / Z-Image / Chroma / Qwen-Image / Wan 2.2）。`,
+  }
 }
 
 /** 校验文件名或路径是否为安全的权重扩展名（拒绝 `.ckpt`/`.pt`/`.bin`/`.pkl`）。 */
@@ -341,7 +421,7 @@ export function parseBaseModelUrl(rawUrl) {
     const canonicalHost = host.endsWith('civitai.red') ? 'civitai.red' : 'civitai.com'
     const origin = `https://${canonicalHost}`
     const path = parsed.pathname
-    const dlMatch = path.match(/^\/api\/download\/models\/(\d+)/i)
+    const dlMatch = path.match(/^\/api\/download\/models\/(\d+)(?:\/|$)/i)
     if (dlMatch) {
       return {
         provider: 'civitai',
@@ -350,7 +430,16 @@ export function parseBaseModelUrl(rawUrl) {
         versionId: dlMatch[1],
       }
     }
-    const modelMatch = path.match(/^\/models\/(\d+)/i)
+    const versionMatch = path.match(/^\/models\/versions\/(\d+)(?:\/|$)/i)
+    if (versionMatch) {
+      return {
+        provider: 'civitai',
+        origin,
+        url: text,
+        versionId: versionMatch[1],
+      }
+    }
+    const modelMatch = path.match(/^\/models\/(\d+)(?:\/|$)/i)
     if (modelMatch) {
       const versionId = parsed.searchParams.get('modelVersionId') || ''
       return {
@@ -408,14 +497,29 @@ export function parseBaseModelUrl(rawUrl) {
           file,
         }
       }
-      const fileParam = parsed.searchParams.get('file') || ''
+      const fileParam = (parsed.searchParams.get('file') || '').trim()
+      if (fileParam) {
+        const cleanParts = fileParam.replace(/\\/g, '/').split('/').filter(Boolean)
+        if (cleanParts.length === 0 || cleanParts.some((seg) => seg === '.' || seg === '..')) {
+          return null
+        }
+        const safeFile = cleanParts.join('/')
+        const encodedFile = cleanParts.map(encodeURIComponent).join('/')
+        return {
+          provider: 'modelscope',
+          origin,
+          url: `${origin}/models/${repo}/resolve/master/${encodedFile}`,
+          repo,
+          revision: 'master',
+          file: safeFile,
+        }
+      }
       return {
         provider: 'modelscope',
         origin,
         url: text,
         repo,
         revision: 'master',
-        ...(fileParam ? { file: fileParam } : {}),
       }
     }
     return null
@@ -489,8 +593,10 @@ export function customModelToPreset(rawCard) {
   const presetId = customModelPresetIdOf(card.id)
   const isVideo = arch.mediaType === 'video'
   const hasRemoteUrl = Boolean(card.downloadUrl && /^https?:\/\//i.test(card.downloadUrl))
-  // 本地原地引用且无远程下载链接的模型，仅限本机 GPU 运行；有远程链接时同时支持本机与云端 Worker。
-  const providers = hasRemoteUrl
+  // 诚实声明算力边界：仅当远程直链且云端 Worker 已真正接通对应架构与格式时才开放云端算力；
+  // 本地原地引用、GGUF SDXL 及尚未在 Worker 接通 singleFileUrl 的架构仅限本机 GPU。
+  const cloudReady = hasRemoteUrl && isCloudSingleFileSupported(arch.id, card.format)
+  const providers = cloudReady
     ? [...arch.providers]
     : (arch.providers.includes('local-gpu') ? ['local-gpu'] : [])
 

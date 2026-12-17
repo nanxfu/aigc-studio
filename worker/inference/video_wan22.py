@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import contextlib
 import tempfile
@@ -692,13 +693,92 @@ def _hf_resolve_url(repo: str, filename: str, *, revision: str = "main") -> str:
     return f"{endpoint}/{repo}/resolve/{revision}/{clean_file}"
 
 
+_CIVITAI_HOSTS = frozenset({"civitai.com", "www.civitai.com", "civitai.red", "www.civitai.red"})
+_HF_HOSTS = frozenset({"huggingface.co", "hf-mirror.com"})
+_REJECTED_WEIGHT_CONTENT_TYPES = ("text/html", "application/json", "text/plain")
+_MAX_SAFETENSORS_HEADER_BYTES = 64 * 1024 * 1024
+
+
+class _NonRetryableContentError(LoadError):
+    """远端返回 HTML / JSON / 纯文本等非权重响应，无需退避重试。"""
+
+
+def _same_auth_family(origin_host: str, target_host: str) -> bool:
+    if not origin_host or not target_host:
+        return False
+    if origin_host in _CIVITAI_HOSTS:
+        return target_host in _CIVITAI_HOSTS
+    if origin_host in _HF_HOSTS:
+        return target_host in _HF_HOSTS
+    return origin_host == target_host
+
+
+class _StripAuthOnCrossHostRedirect(urllib.request.HTTPRedirectHandler):
+    """跨站重定向至 R2 / S3 / CDN 时剥离 Authorization / Cookie，防止预签名失败与凭据泄漏。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is None:
+            return None
+        origin_host = (urllib.parse.urlsplit(req.full_url).hostname or "").lower()
+        target_parts = urllib.parse.urlsplit(newurl)
+        target_host = (target_parts.hostname or "").lower()
+        if target_parts.scheme != "https" or not _same_auth_family(origin_host, target_host):
+            for store in (new_req.headers, new_req.unredirected_hdrs):
+                for key in list(store.keys()):
+                    if key.lower() in ("authorization", "cookie"):
+                        del store[key]
+        return new_req
+
+
+def _build_safe_opener() -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(_StripAuthOnCrossHostRedirect())
+
+
+def _is_civitai_url(url: str) -> bool:
+    try:
+        host = (urllib.parse.urlsplit(str(url or "")).hostname or "").lower()
+        return host in _CIVITAI_HOSTS
+    except Exception:
+        return False
+
+
+def _validate_weight_header_if_applicable(path: Path, filename_hint: str | None = None) -> None:
+    suffix = Path(filename_hint).suffix.lower() if filename_hint else path.suffix.lower()
+    if suffix not in (".safetensors", ".gguf"):
+        return
+    size = path.stat().st_size
+    if size < 16:
+        raise LoadError(f"权重文件过小（{size} 字节）：{path.name}")
+    with path.open("rb") as handle:
+        head = handle.read(16)
+    if suffix == ".gguf":
+        if len(head) < 8 or head[:4] != b"GGUF":
+            raise LoadError(f"下载内容不是有效的 GGUF 权重：{path.name}")
+        version = struct.unpack("<I", head[4:8])[0]
+        if version < 1 or version > 10:
+            raise LoadError(f"GGUF 文件版本号异常（{version}）：{path.name}")
+        return
+    if len(head) < 9:
+        raise LoadError(f"SafeTensors 文件头不完整：{path.name}")
+    header_len = struct.unpack("<Q", head[:8])[0]
+    if header_len < 2 or header_len > _MAX_SAFETENSORS_HEADER_BYTES or 8 + header_len > size:
+        raise LoadError(f"SafeTensors 文件头长度异常（疑似 HTML 或损坏文件）：{path.name}")
+    if head[8:9] != b"{":
+        raise LoadError(f"SafeTensors 元数据不是 JSON 对象：{path.name}")
+
+
 def _auth_headers_for_url(url: str) -> dict[str, str]:
     headers = {"User-Agent": "aigc-studio-worker/2.0"}
+    parts = urllib.parse.urlsplit(str(url or ""))
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https":
+        return headers
     hf_token = (os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or "").strip()
-    if hf_token and ("huggingface.co" in url or "hf-mirror.com" in url):
+    if hf_token and host in _HF_HOSTS:
         headers["Authorization"] = f"Bearer {hf_token}"
     civitai_key = (os.environ.get("CIVITAI_API_KEY") or "").strip()
-    if civitai_key and ("civitai.com" in url or "civitai.red" in url):
+    if civitai_key and host in _CIVITAI_HOSTS:
         headers["Authorization"] = f"Bearer {civitai_key}"
     return headers
 
@@ -835,29 +915,41 @@ def download_file_chunked(
     target.parent.mkdir(parents=True, exist_ok=True)
     expected = str(sha256).strip().lower() if sha256 else None
     if target.is_file() and target.stat().st_size > 0:
-        if expected is None or _sha256_file(target) == expected:
+        header_ok = True
+        try:
+            _validate_weight_header_if_applicable(target)
+        except LoadError:
+            header_ok = False
+        if header_ok and (expected is None or _sha256_file(target) == expected):
             return target
-        log(f"[video:download] 缓存哈希不匹配，重新下载：{target.name}")
+        log(f"[video:download] 缓存校验未通过，重新下载：{target.name}")
         target.unlink(missing_ok=True)
 
     active_cb = progress_cb if progress_cb is not None else _ACTIVE_DOWNLOAD_PROGRESS_CB.get()
     req_headers = {**_auth_headers_for_url(url), **(headers or {})}
+    effective_workers = 1 if _is_civitai_url(url) else int(max_workers)
+    opener = _build_safe_opener()
     total_size = 0
     accepts_ranges = False
     try:
         head_req = urllib.request.Request(url, headers=req_headers, method="HEAD")
-        with urllib.request.urlopen(head_req, timeout=timeout) as resp:
+        with opener.open(head_req, timeout=timeout) as resp:
+            ctype = str(resp.headers.get("Content-Type") or "").lower()
+            if any(bad in ctype for bad in _REJECTED_WEIGHT_CONTENT_TYPES):
+                raise LoadError(f"远端返回非权重内容（Content-Type: {ctype}）：{target.name}")
             raw_len = resp.headers.get("Content-Length")
             if raw_len and raw_len.isdigit():
                 total_size = int(raw_len)
             accepts_ranges = "bytes" in str(resp.headers.get("Accept-Ranges") or "").lower()
+    except LoadError:
+        raise
     except Exception:
         total_size = 0
         accepts_ranges = False
 
     part_path = target.with_suffix(target.suffix + ".part")
     state_path = target.with_suffix(target.suffix + ".chunks.json")
-    if accepts_ranges and total_size > chunk_bytes and max_workers > 1:
+    if accepts_ranges and total_size > chunk_bytes and effective_workers > 1:
         ranges: list[tuple[int, int]] = []
         offset = 0
         while offset < total_size:
@@ -921,7 +1013,12 @@ def download_file_chunked(
                 attempt_bytes = 0
                 try:
                     req = urllib.request.Request(url, headers=range_headers)
-                    with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    with opener.open(req, timeout=timeout) as resp:
+                        ctype = str(resp.headers.get("Content-Type") or "").lower()
+                        if any(bad in ctype for bad in _REJECTED_WEIGHT_CONTENT_TYPES):
+                            raise _NonRetryableContentError(
+                                f"远端返回非权重内容（Content-Type: {ctype}）：{target.name}"
+                            )
                         while True:
                             piece = resp.read(_DOWNLOAD_STREAM_BLOCK_BYTES)
                             if not piece:
@@ -936,6 +1033,10 @@ def download_file_chunked(
                         )
                     last_exc = None
                     break
+                except _NonRetryableContentError:
+                    if attempt_bytes > 0:
+                        tracker.add(-attempt_bytes)
+                    raise
                 except (urllib.error.URLError, OSError, TimeoutError, LoadError) as exc:
                     if attempt_bytes > 0:
                         tracker.add(-attempt_bytes)
@@ -952,9 +1053,9 @@ def download_file_chunked(
                 _persist_state()
 
         if pending:
-            workers = min(int(max_workers), len(pending))
+            workers = min(effective_workers, len(pending))
             log(
-                f"[video:download] 8 路分片下载 {target.name}（{total_size / (1024**2):.1f} MiB，"
+                f"[video:download] {workers} 路分片下载 {target.name}（{total_size / (1024**2):.1f} MiB，"
                 f"剩余 {len(pending)}/{len(ranges)} 块 × {workers} 并发）"
             )
             tracker.add(0, force=True)
@@ -967,7 +1068,10 @@ def download_file_chunked(
     else:
         req = urllib.request.Request(url, headers=req_headers)
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp, part_path.open("wb") as out:
+            with opener.open(req, timeout=timeout) as resp, part_path.open("wb") as out:
+                ctype = str(resp.headers.get("Content-Type") or "").lower()
+                if any(bad in ctype for bad in _REJECTED_WEIGHT_CONTENT_TYPES):
+                    raise LoadError(f"远端返回非权重内容（Content-Type: {ctype}）：{target.name}")
                 if total_size <= 0:
                     raw_len = resp.headers.get("Content-Length")
                     if raw_len and raw_len.isdigit():
@@ -989,6 +1093,12 @@ def download_file_chunked(
             part_path.unlink(missing_ok=True)
             raise
 
+    try:
+        _validate_weight_header_if_applicable(part_path, target.name)
+    except LoadError:
+        part_path.unlink(missing_ok=True)
+        state_path.unlink(missing_ok=True)
+        raise
     if expected is not None:
         actual = _sha256_file(part_path)
         if actual != expected:
@@ -2101,6 +2211,15 @@ class Wan22VideoBackend:
         custom_checkpoints: dict[str, dict[str, Any]] = (
             raw_checkpoints if isinstance(raw_checkpoints, dict) else {}
         )
+        custom_backbone_url = str(video_cfg.get("custom_backbone_url") or "").strip()
+        if (
+            custom_backbone_url
+            and not _checkpoint_cache_id(custom_checkpoints.get("high_noise"))
+            and not _checkpoint_cache_id(custom_checkpoints.get("low_noise"))
+        ):
+            raise RequestError(
+                "Wan 2.2 双专家模式需要分别提供 high_noise 与 low_noise 底模；单文件自定义底模请使用 Rapid-AllInOne 路线"
+            )
 
         def _load_safetensors_transformer(
             local_path: Path,
@@ -2665,6 +2784,9 @@ class Wan22VideoBackend:
         custom_entry = None
         if isinstance(raw_ckpts, dict):
             custom_entry = raw_ckpts.get("high_noise") or raw_ckpts.get("low_noise")
+        custom_backbone_url = str(video_cfg.get("custom_backbone_url") or "").strip()
+        if not custom_entry and custom_backbone_url:
+            custom_entry = {"url": custom_backbone_url}
         custom_id = _checkpoint_cache_id(custom_entry)
         hi_cfg = assets.get("highNoiseTransformer") or {}
         caps = probe_accel_capabilities()

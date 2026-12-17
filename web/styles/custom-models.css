@@ -1,0 +1,400 @@
+/* 自定义底模弹窗与 ModelCardPicker 自定义模型分组样式（仅引用 tokens.css 变量） */
+
+.ofs-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--ofs-z-modal);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgb(14 14 18 / 46%);
+  backdrop-filter: blur(6px);
+  animation: ofs-cm-fade-in 160ms var(--ofs-ease-out) backwards;
+}
+
+@keyframes ofs-cm-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes ofs-cm-panel-in {
+  from { opacity: 0.4; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+
+.ofs-modal {
+  display: flex;
+  flex-direction: column;
+  width: min(560px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+  padding: 18px 20px;
+  border: 1px solid var(--ofs-window-border);
+  border-radius: var(--ofs-r-lg);
+  background: var(--ofs-card-solid);
+  color: var(--ofs-ink);
+  box-shadow: var(--ofs-shadow-window);
+  animation: ofs-cm-panel-in 200ms var(--ofs-ease-out) backwards;
+}
+
+.ofs-custom-model-modal {
+  gap: 14px;
+}
+
+.ofs-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ofs-modal-head h3 {
+  margin: 0;
+  color: var(--ofs-ink);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.ofs-modal-close {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--ofs-r-sm);
+  background: transparent;
+  color: var(--ofs-ink-3);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.ofs-modal-close:hover {
+  border-color: var(--ofs-hairline);
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink);
+}
+
+.ofs-modal-close:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
+}
+
+.ofs-custom-model-tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--ofs-sunken-border);
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-sunken);
+}
+
+.ofs-custom-model-context {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ofs-accent-soft-border);
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-ink-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ofs-custom-model-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ofs-custom-model-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.ofs-custom-model-input-row > input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ofs-custom-model-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in oklab, var(--ofs-error) 30%, transparent);
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-error-soft);
+  color: var(--ofs-error);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ofs-custom-model-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 11px;
+  border: 1px solid color-mix(in oklab, var(--ofs-warn) 34%, transparent);
+  border-radius: var(--ofs-r-sm);
+  background: var(--ofs-warn-soft);
+  color: var(--ofs-warn-ink);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ofs-link-btn {
+  appearance: none;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.ofs-link-btn:hover {
+  opacity: 0.8;
+}
+
+.ofs-custom-model-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: var(--ofs-r-md);
+  background: var(--ofs-sunken);
+}
+
+.ofs-custom-model-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.ofs-custom-model-triggers {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--ofs-ink-2);
+}
+
+.ofs-custom-model-triggers code {
+  display: block;
+  padding: 6px 8px;
+  border: 1px solid var(--ofs-hairline);
+  border-radius: var(--ofs-r-inner-sm);
+  background: var(--ofs-card-solid);
+  color: var(--ofs-ink);
+  font-family: var(--ofs-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.ofs-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+/* 通用徽标与迷你操作钮（仅供自定义模型卡片与弹窗） */
+.ofs-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--ofs-card-border);
+  border-radius: var(--ofs-r-pill);
+  background: var(--ofs-card-solid);
+  color: var(--ofs-ink-2);
+  font-size: 10.5px;
+  font-weight: 550;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.ofs-badge.is-ok {
+  border-color: color-mix(in oklab, var(--ofs-ok) 32%, transparent);
+  background: var(--ofs-ok-soft);
+  color: var(--ofs-ok);
+}
+
+.ofs-badge.is-warn {
+  border-color: color-mix(in oklab, var(--ofs-warn) 34%, transparent);
+  background: var(--ofs-warn-soft);
+  color: var(--ofs-warn-ink);
+}
+
+.ofs-badge.is-error {
+  border-color: color-mix(in oklab, var(--ofs-error) 32%, transparent);
+  background: var(--ofs-error-soft);
+  color: var(--ofs-error);
+}
+
+.ofs-badge.is-muted {
+  color: var(--ofs-ink-3);
+  background: var(--ofs-idle-soft);
+}
+
+.ofs-btn-xs {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--ofs-card-border);
+  border-radius: 6px;
+  background: var(--ofs-card-solid);
+  color: var(--ofs-ink-2);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.ofs-btn-xs:hover:not(:disabled) {
+  border-color: var(--ofs-accent-soft-border);
+  color: var(--ofs-ink);
+  background: var(--ofs-sunken);
+}
+
+.ofs-btn-xs:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.ofs-btn-xs.is-danger {
+  color: var(--ofs-error);
+  border-color: color-mix(in oklab, var(--ofs-error) 28%, transparent);
+}
+
+.ofs-btn-xs.is-danger:hover:not(:disabled) {
+  background: var(--ofs-error-soft);
+  border-color: color-mix(in oklab, var(--ofs-error) 46%, transparent);
+}
+
+/* ModelCardPicker 内的自定义模型分组 */
+.ofs-model-custom-group {
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--ofs-hairline);
+}
+
+.ofs-custom-model-option {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+}
+
+.ofs-custom-model-option.is-disabled {
+  opacity: 0.72;
+}
+
+.ofs-custom-model-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.ofs-custom-model-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ofs-custom-model-name {
+  overflow: hidden;
+  color: var(--ofs-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ofs-custom-model-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.ofs-custom-model-actions {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.ofs-custom-model-dl-error {
+  margin: 0;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in oklab, var(--ofs-error) 24%, transparent);
+  border-radius: 6px;
+  background: var(--ofs-error-soft);
+  color: var(--ofs-error);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.ofs-custom-model-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in oklab, var(--ofs-error) 26%, transparent);
+  border-radius: 6px;
+  background: var(--ofs-error-soft);
+  color: var(--ofs-ink-2);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.ofs-custom-model-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ofs-custom-model-fold {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--ofs-hairline);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ofs-modal-backdrop,
+  .ofs-modal {
+    animation-name: ofs-cm-fade-in;
+    animation-duration: 100ms !important;
+  }
+}

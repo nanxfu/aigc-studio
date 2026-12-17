@@ -1,9 +1,10 @@
 # Civitai 社区一键配置 LoRA 与模型实施方案
 
-> 状态：Phase 1 与 Phase 2 均已交付验收  
+> 状态：Phase 1 与 Phase 2 均已交付并完成运行路径与边界收口  
 > 目标范围：
 > - **Phase 1（已完成）**：打通「Civitai 发现 / 链接粘贴 → 元数据与底模校验 → 自动带入触发词与权重 → 本机断点续传落盘 / 云端算力直连」LoRA 一键配置闭环，并补齐 Civitai 下载限流、鉴权与 `.red` 双域容错。
-> - **Phase 2（已完成）**：打通「多源自定义底模（Image + Video）统一语义与架构原型 → Civitai / `.red` / HuggingFace / `hf-mirror` / ModelScope 远程读卡与断点下载 / 本地磁盘原地零拷贝引用 → `ModelCardPicker` 直接展示、灵感墙与 LoRA 冲突弹窗跨面板联动及本机/云端算力无缝执行」。
+> - **Phase 2（已完成并收口）**：打通「多源自定义底模（Image + Video）统一语义与架构原型 → Civitai / `.red` / HuggingFace / `hf-mirror` / ModelScope 远程读卡与断点下载 / 本地磁盘原地零拷贝引用 → `ModelCardPicker` 直接展示、灵感墙与 LoRA 冲突弹窗跨面板联动及诚实算力边界执行」。  
+> **当前已验证的云端边界**：远程 `sdxl` `.safetensors` 支持本机与云端 Worker 直连；`wan22` 云端单文件 `custom_backbone_url` 走 Rapid-AllInOne 路线（双专家模式需分别提供 `high_noise` / `low_noise` 覆盖）；`sdxl` `.gguf` 以及 `flux2` / `z-image` / `chroma` / `qwen` 自定义单文件底模目前仅限 `local-gpu`（云端 Loader 入口 fail-closed 报错，不静默回退默认底座）。
 
 ---
 
@@ -118,15 +119,15 @@ AIGC Studio 定位为「本地优先（Local-First）+ 可插拔算力」的桌�
    - 仿照 `cloudPresetById(id)` 机制，增加 `registerCustomPresetResolver(fn)` 与 `customPresetById(id)`；Host 侧在运行时注册自定义模型存储查询器，前端通过 `state.presets` 与本地自定义模型列表合并查询，保证 `presetById('custom:...')` 在队列、校验器、调度器、Agent 与 UI 中行为一致。
 3. **API 契约与错误码（`shared/contract.js` + `docs/SPEC.md`）**：
    - 新增路由：`customModelsList` (`GET /api/custom-models`)、`customModelsInspect` (`POST /api/custom-models/inspect`)、`customModelsSave` (`POST /api/custom-models`)、`customModelsDelete` (`POST /api/custom-models/delete`)、`customModelsDownload` (`POST /api/custom-models/download`)、`customModelsDownloadCancel` (`POST /api/custom-models/download/cancel`)。
-   - 新增/复用错误码：`unsafe_model_format`（拒绝 `.ckpt`/`.pt` 等不安全 pickle 格式）、`model_scan_failed`（Civitai 病毒/pickle 扫描未通过）、`model_file_missing`（原地引用路径失效）。
+   - 新增/复用错误码：`unsafe_model_format`（拒绝 `.ckpt`/`.pt` 等不安全 pickle 格式）、`invalid_model_type`（拒绝 Civitai 非 `Checkpoint` 资源如 LoRA）、`unsupported_architecture`（区分 `FLUX.1` / `FLUX.2`，拦截 `FLUX.1` / `SD 1.5` / `SD 3.5` 等未接入架构）、`model_scan_failed`（Civitai 病毒/pickle 扫描未通过）、`model_file_missing`（原地引用路径失效）、`sha256_mismatch`（下载校验失败并清理临时 `.part`）。
 
 ### Step 2：多源读卡器与安全前置校验（`server/local-gpu/model-reader.js`）
 
 1. **Civitai（`.com` & `.red`）**：
    - 拉取 `/api/v1/model-versions/:id`（支持用户 `civitaiApiKey` 与 `.red` 回退）。
-   - 安全门禁：仅放行 `SafeTensor` / `GGUF`（拒绝 `.ckpt`/`.pt`）；若 API 返回 `pickleScanResult` / `virusScanResult`，必须均为 `'Success'`，否则抛出 `model_scan_failed`。
-   - 从 `baseModel` 自动映射架构原型（`Illustrious` / `Pony` / `NoobAI` / `SDXL*` → `sdxl`；`Flux.2*` / `Flux.1*` → `flux2`；`Z-Image*` → `z-image`；`Chroma*` → `chroma`；`Qwen*` → `qwen`；`Wan*2.2*` → `wan22`）。
-   - 提取 `sha256`、`sizeBytes`、`downloadUrl`、`trainedWords`、`previewUrl`。
+   - 安全门禁：校验 `model.type === 'Checkpoint'`（拦截 LoRA 等非底模资源）；仅放行 `SafeTensor` / `GGUF`（拒绝 `.ckpt`/`.pt`）；若 API 返回 `pickleScanResult` / `virusScanResult`，必须均为 `'Success'`，否则抛出 `model_scan_failed`。
+   - 从 `baseModel` 严格分类架构原型（`classifyBaseModelFamily()`）：`Illustrious` / `Pony` / `NoobAI` / `SDXL*` → `sdxl`；`Flux.2*` → `flux2`；`Z-Image*` → `z-image`；`Chroma*` → `chroma`；`Qwen*` → `qwen`；`Wan*2.2*` → `wan22`；明确拦截 `Flux.1*` 及未接入架构（`SD 1.5` / `SD 3.5` 等），不再静默兜底为 `sdxl` / `flux2`。
+   - `.com` / `.red` 双域在 `404` / `403` 时均执行回退重试，兜底 `downloadUrl` 使用实际命中的 origin；提取 `sha256`、`sizeBytes`、`downloadUrl`、`trainedWords`、`previewUrl`。
 2. **HuggingFace / `hf-mirror.com` / ModelScope**：
    - 支持单文件直链（`.../blob|resolve/<rev>/<file>.safetensors|.gguf`）或仓库主页 URL（自动枚举仓库内 `.safetensors`/`.gguf` 权重列表供选择）。
    - 通过 HTTP `Range: bytes=0-65535` 零整包下载读取 `.safetensors` JSON Header 或 GGUF Header，推断架构、张量精度与文件总大小（`Content-Range`）。
@@ -154,7 +155,8 @@ AIGC Studio 定位为「本地优先（Local-First）+ 可插拔算力」的桌�
 1. **`worker/transport/validator.py`**：
    - 白名单校验 `pipeline.singleFileUrl` 与 `video.customBackboneUrl`：仅允许 `https://` 且 Host 在 `civitai.com`、`civitai.red`、`huggingface.co`、`hf-mirror.com`、`modelscope.cn` 内，路径扩展名必须为 `.safetensors` 或 `.gguf`。
 2. **`worker/inference/loaders/diffusers.py` & `worker/inference/video_wan22.py`**：
-   - 当 `spec.singleFileUrl`（或 `customBackboneUrl`）存在时，使用重定向剥离鉴权头的下载器拉取至 Worker 本地缓存目录（支持 `civitaiApiKey` / `hfToken`），交由既有 `from_single_file` / GGUF 加载器加载推理。
+   - 使用自定义 `_StripAuthOnCrossHostRedirect` + `add_unredirected_header` 在跨站重定向到 R2/S3/CDN 时剥离 `Authorization` / `Cookie`；拒绝 `text/html` / `application/json` / `text/plain` 响应（`video_wan22.py` 分片下载命中非权重响应立即终止，不做无意义退避重试）；落盘前与缓存命中时复核 SafeTensors / GGUF 文件头；Civitai 下载强制单并发。
+   - `SdxlLoader` 仅支持远程 `.safetensors` 单文件（拒绝 `.gguf` 与 `nativeInpaint`）；其余生图 Loader 对非空 `singleFileUrl` 执行 fail-closed 报错；`video_wan22.py` 的 Rapid-AllInOne 路线消费 `custom_backbone_url`，双专家模式在缺少 `high_noise`/`low_noise` 时明确抛错。
 
 ### Step 5：前端 `ModelCardPicker` 直接展示、注册弹窗与跨面板联动（`web/`）
 

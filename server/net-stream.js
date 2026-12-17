@@ -775,6 +775,9 @@ export async function httpStream(ctx, url, options = {}) {
         try {
           return await viaFetch(activeUrl, {
             headers: retryHeaders,
+            baseHeaders,
+            headerResolver: options.headerResolver,
+            rejectHtml: options.rejectHtml === true,
             destPath,
             timeoutMs,
             stallTimeoutMs,

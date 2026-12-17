@@ -1,11 +1,15 @@
 import React from 'react'
+import { createPortal } from 'react-dom'
 
-import { CUSTOM_MODEL_ARCHETYPES } from '../../../shared/custom-models.js'
+import { CUSTOM_MODEL_ARCHETYPES, isCloudSingleFileSupported } from '../../../shared/custom-models.js'
+import { formatText } from '../../logic/format.js'
 import {
   useDownloadCustomModelMutation,
   useInspectCustomModelMutation,
   useSaveCustomModelMutation,
 } from '../../query/useCustomModelsQueries.ts'
+import { desktop } from '../../runtime.js'
+import { useFocusTrap } from '../hooks/useFocusTrap.js'
 import { Icon } from '../icons.jsx'
 
 function formatGb(bytes) {
@@ -14,11 +18,26 @@ function formatGb(bytes) {
   return gb >= 1 ? `${gb.toFixed(2)} GB` : `${Math.round(Number(bytes) / (1024 ** 2))} MB`
 }
 
-export function CustomModelModal({
-  open,
+function fileNameOf(rawPath) {
+  const clean = String(rawPath || '').split('?')[0].split('#')[0]
+  const parts = clean.split('/').filter(Boolean)
+  return parts[parts.length - 1] || clean
+}
+
+function slugIdForCandidate(prefix, raw) {
+  const clean = String(raw || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+  return `${prefix}-${clean || Date.now().toString(36)}`
+}
+
+function CustomModelModalInner({
   t,
   provider = '',
   initialUrl = '',
+  requiredFamily = '',
   onClose,
   onSaved,
   onOpenSettings = null,
@@ -27,42 +46,83 @@ export function CustomModelModal({
   const [urlInput, setUrlInput] = React.useState(initialUrl)
   const [pathInput, setPathInput] = React.useState('')
   const [draft, setDraft] = React.useState(null)
+  const [candidates, setCandidates] = React.useState([])
+  const [selectedCandidateUrl, setSelectedCandidateUrl] = React.useState('')
   const [errorMsg, setErrorMsg] = React.useState('')
   const [errorCode, setErrorCode] = React.useState('')
 
+  const panelRef = React.useRef(null)
+  const closeRef = React.useRef(null)
   const inspectMutation = useInspectCustomModelMutation()
   const saveMutation = useSaveCustomModelMutation()
   const downloadMutation = useDownloadCustomModelMutation()
 
-  React.useEffect(() => {
-    if (open) {
-      setErrorMsg('')
-      setErrorCode('')
-      if (initialUrl) {
-        setMode('url')
-        setUrlInput(initialUrl)
-      }
-    }
-  }, [open, initialUrl])
-
-  if (!open) return null
-
   const busy = inspectMutation.isPending || saveMutation.isPending || downloadMutation.isPending
+  const canPickLocalFile = typeof desktop().pickFile === 'function'
+
+  useFocusTrap({
+    panelRef,
+    initialFocusRef: closeRef,
+    onClose: () => {
+      if (!busy) onClose?.()
+    },
+  })
 
   async function handleInspect(event) {
     event?.preventDefault()
     setErrorMsg('')
     setErrorCode('')
     setDraft(null)
+    setCandidates([])
+    setSelectedCandidateUrl('')
     try {
       const payload = mode === 'local' ? { path: pathInput.trim() } : { url: urlInput.trim() }
       const res = await inspectMutation.mutateAsync(payload)
       if (res?.inspected) {
-        setDraft({ ...res.inspected })
+        const inspected = res.inspected
+        const list = Array.isArray(inspected.candidates) ? inspected.candidates : []
+        setCandidates(list)
+        setSelectedCandidateUrl(inspected.downloadUrl || list[0]?.url || '')
+        setDraft({ ...inspected })
       }
     } catch (error) {
       setErrorMsg(error?.message || t('studio.customModels.inspectFailed'))
       setErrorCode(error?.code || '')
+    }
+  }
+
+  function handleSelectCandidate(nextUrl) {
+    setSelectedCandidateUrl(nextUrl)
+    const picked = candidates.find((c) => c.url === nextUrl)
+    if (!picked) return
+    const nextFileName = fileNameOf(picked.path)
+    const nextFormat = picked.format || (nextFileName.toLowerCase().endsWith('.gguf') ? 'gguf' : 'safetensors')
+    const displayName = nextFileName.replace(/\.(safetensors|gguf)$/i, '')
+    setDraft((prev) => {
+      if (!prev) return prev
+      return {
+        ...prev,
+        id: slugIdForCandidate(prev.sourceType === 'modelscope' ? 'ms' : 'hf', displayName),
+        name: displayName,
+        fileName: nextFileName,
+        format: nextFormat,
+        downloadUrl: picked.url,
+        sourceUrl: picked.url,
+        sizeBytes: Number(picked.sizeBytes) > 0 ? Number(picked.sizeBytes) : 0,
+        sha256: String(picked.sha256 || '').toLowerCase(),
+      }
+    })
+  }
+
+  async function handleBrowseLocalFile() {
+    if (busy || !canPickLocalFile) return
+    const pickedPath = await desktop().pickFile({
+      filters: [{ name: 'Model Weights', extensions: ['safetensors', 'gguf'] }],
+    })
+    if (pickedPath) {
+      setPathInput(pickedPath)
+      setErrorMsg('')
+      setErrorCode('')
     }
   }
 
@@ -73,15 +133,32 @@ export function CustomModelModal({
     try {
       const res = await saveMutation.mutateAsync(draft)
       if (andDownload && res?.model?.id && res.model.storageMode === 'managed') {
-        await downloadMutation.mutateAsync(res.model.id).catch(() => {})
+        try {
+          await downloadMutation.mutateAsync(res.model.id)
+        } catch (dlError) {
+          await onSaved?.(res?.model)
+          setErrorMsg(`${t('studio.customModels.downloadStartFailed')}${dlError?.message ? `：${dlError.message}` : ''}`)
+          setErrorCode(dlError?.code || '')
+          return
+        }
       }
-      onSaved?.(res?.model)
+      await onSaved?.(res?.model)
       onClose?.()
     } catch (error) {
       setErrorMsg(error?.message || t('studio.customModels.saveFailed'))
       setErrorCode(error?.code || '')
     }
   }
+
+  const settingsField = /huggingface|hf-mirror/i.test(urlInput) ? 'hfToken' : 'civitaiApiKey'
+  const draftCloudSupported = draft
+    ? draft.storageMode === 'managed' && isCloudSingleFileSupported(draft.archetype, draft.format)
+    : false
+  const canDownloadNow = Boolean(
+    draft
+    && draft.storageMode === 'managed'
+    && provider === 'local-gpu',
+  )
 
   return (
     <div
@@ -93,10 +170,11 @@ export function CustomModelModal({
         if (e.target === e.currentTarget && !busy) onClose?.()
       }}
     >
-      <div className="ofs-modal ofs-custom-model-modal">
+      <div className="ofs-modal ofs-custom-model-modal" ref={panelRef}>
         <div className="ofs-modal-head">
           <h3>{t('studio.customModels.modalTitle')}</h3>
           <button
+            ref={closeRef}
             type="button"
             className="ofs-modal-close"
             aria-label={t('common.close')}
@@ -106,6 +184,13 @@ export function CustomModelModal({
           </button>
         </div>
 
+        {requiredFamily ? (
+          <div className="ofs-custom-model-context" role="note">
+            <Icon name="sparkles" size={13} />
+            <span>{formatText(t('studio.customModels.requiredFamilyHint'), { family: requiredFamily })}</span>
+          </div>
+        ) : null}
+
         <div className="ofs-custom-model-tabs" role="tablist">
           <button
             type="button"
@@ -114,6 +199,8 @@ export function CustomModelModal({
             className={`ofs-model-tab${mode === 'url' ? ' is-on' : ''}`}
             onClick={() => {
               setMode('url')
+              setDraft(null)
+              setCandidates([])
               setErrorMsg('')
               setErrorCode('')
             }}
@@ -127,6 +214,8 @@ export function CustomModelModal({
             className={`ofs-model-tab${mode === 'local' ? ' is-on' : ''}`}
             onClick={() => {
               setMode('local')
+              setDraft(null)
+              setCandidates([])
               setErrorMsg('')
               setErrorCode('')
             }}
@@ -166,6 +255,16 @@ export function CustomModelModal({
                   disabled={busy}
                   required
                 />
+                {canPickLocalFile ? (
+                  <button
+                    type="button"
+                    className="ofs-btn"
+                    disabled={busy}
+                    onClick={() => void handleBrowseLocalFile()}
+                  >
+                    {t('studio.customModels.browseFile')}
+                  </button>
+                ) : null}
                 <button type="submit" className="ofs-btn is-primary" disabled={busy || !pathInput.trim()}>
                   {inspectMutation.isPending ? t('studio.customModels.inspecting') : t('studio.customModels.inspect')}
                 </button>
@@ -184,7 +283,7 @@ export function CustomModelModal({
                 className="ofs-link-btn"
                 onClick={() => {
                   onClose?.()
-                  onOpenSettings('credentials')
+                  onOpenSettings(null, 'compute', { field: settingsField })
                 }}
               >
                 {t('studio.customModels.openSettings')}
@@ -195,6 +294,29 @@ export function CustomModelModal({
 
         {draft ? (
           <div className="ofs-custom-model-preview">
+            {draft.warning ? (
+              <div className="ofs-custom-model-warning" role="status">
+                <span>{draft.warning}</span>
+              </div>
+            ) : null}
+
+            {candidates.length > 1 ? (
+              <label className="ofs-field">
+                <span>{t('studio.customModels.candidatesLabel')}</span>
+                <select
+                  value={selectedCandidateUrl}
+                  onChange={(e) => handleSelectCandidate(e.target.value)}
+                  disabled={busy}
+                >
+                  {candidates.map((cand) => (
+                    <option key={cand.url} value={cand.url}>
+                      {`${cand.path}${cand.sizeBytes > 0 ? ` (${formatGb(cand.sizeBytes)})` : ''}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+
             <label className="ofs-field">
               <span>{t('studio.customModels.nameLabel')}</span>
               <input
@@ -229,11 +351,17 @@ export function CustomModelModal({
               </span>
               {draft.sizeBytes > 0 ? <span className="ofs-badge">{formatGb(draft.sizeBytes)}</span> : null}
               {draft.subtype ? <span className="ofs-badge">{draft.subtype}</span> : null}
+              {draft.scanStatus?.pickleScan === 'Success' && draft.scanStatus?.virusScan === 'Success' ? (
+                <span className="ofs-badge is-ok">{t('studio.customModels.scanVerified')}</span>
+              ) : null}
+              {draft.storageMode === 'reference' || !draftCloudSupported ? (
+                <span className="ofs-badge is-muted">{t('studio.customModels.badgeLocalOnly')}</span>
+              ) : null}
             </div>
 
             {Array.isArray(draft.triggers) && draft.triggers.length > 0 ? (
               <div className="ofs-custom-model-triggers">
-                <span>{t('studio.customModels.triggersLabel')}: </span>
+                <span>{t('studio.customModels.triggersLabel')}</span>
                 <code>{draft.triggers.join(', ')}</code>
               </div>
             ) : null}
@@ -242,7 +370,7 @@ export function CustomModelModal({
               <button type="button" className="ofs-btn" onClick={() => onClose?.()} disabled={busy}>
                 {t('common.cancel')}
               </button>
-              {draft.storageMode === 'managed' && provider === 'local-gpu' ? (
+              {canDownloadNow ? (
                 <button
                   type="button"
                   className="ofs-btn is-primary"
@@ -266,4 +394,12 @@ export function CustomModelModal({
       </div>
     </div>
   )
+}
+
+export function CustomModelModal(props) {
+  if (!props.open) return null
+  const content = <CustomModelModalInner {...props} />
+  const portalHost =
+    typeof document !== 'undefined' ? document.querySelector('.ofs-root') || document.body : null
+  return portalHost ? createPortal(content, portalHost) : content
 }

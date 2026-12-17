@@ -9,8 +9,10 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs'
-import { mkdir, rename, rm, stat, statfs } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { mkdir, open, readFile, rename, rm, stat, statfs } from 'node:fs/promises'
+import { basename, isAbsolute, join, relative, resolve } from 'node:path'
 
 import {
   ALLOWED_CUSTOM_MODEL_HOSTS,
@@ -19,6 +21,7 @@ import {
   customModelToPreset,
   detectSafeModelFormat,
   isCustomModelPresetId,
+  isSafeCustomModelId,
   isUnsafeModelExtension,
   normalizeCustomModelCard,
 } from '../../shared/custom-models.js'
@@ -30,10 +33,17 @@ const log = createLogger({ scope: 'custom-models' })
 
 const STORE_FILE = 'custom-models.json'
 const DISK_HEADROOM_BYTES = 512 * 1024 * 1024
+const MAX_MODEL_DOWNLOAD_BYTES = 64 * 1024 * 1024 * 1024
+const MODEL_DOWNLOAD_TIMEOUT_MS = 4 * 60 * 60 * 1000
+const MODEL_STALL_TIMEOUT_MS = 45 * 1000
+const MAX_SAFETENSORS_HEADER_BYTES = 64 * 1024 * 1024
+const SHA256_RE = /^[a-f0-9]{64}$/i
 
 export function customModelAuthHeaderFor(url, { hfToken = '', civitaiApiKey = '' } = {}) {
   try {
-    const host = new URL(url).hostname.toLowerCase()
+    const parsed = new URL(url)
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return {}
+    const host = parsed.hostname.toLowerCase()
     if (host === 'huggingface.co' || host === 'hf-mirror.com') {
       return hfToken ? { Authorization: `Bearer ${hfToken}` } : {}
     }
@@ -43,6 +53,135 @@ export function customModelAuthHeaderFor(url, { hfToken = '', civitaiApiKey = ''
   } catch {}
   // 重定向到 Cloudflare R2 / AWS S3 等预签名域时返回空头，严禁透传 Authorization
   return {}
+}
+
+function isAbortError(error) {
+  if (!error) return false
+  if (error.name === 'AbortError' || error.code === 'ABORT_ERR') return true
+  return /aborted|cancelled|canceled/i.test(String(error.message || ''))
+}
+
+function inferDownloadProvider(rawUrl) {
+  try {
+    const host = new URL(String(rawUrl || '')).hostname.toLowerCase()
+    if (host === 'civitai.com' || host === 'www.civitai.com' || host === 'civitai.red' || host === 'www.civitai.red') {
+      return 'civitai'
+    }
+    if (host === 'huggingface.co' || host === 'hf-mirror.com') return 'huggingface'
+    if (host === 'modelscope.cn' || host === 'www.modelscope.cn') return 'modelscope'
+  } catch {}
+  return ''
+}
+
+function formatModelDownloadError(error, { hasCivitaiKey = false, hasHfToken = false, source = '' } = {}) {
+  const status = Number(error?.status)
+  if (status === 429) {
+    const wait = Number(error?.retryAfter)
+    const sec = Number.isFinite(wait) && wait > 0 ? Math.ceil(wait) : 30
+    return Object.assign(new Error(`请求过于频繁（HTTP 429），请等待 ${sec} 秒后重试`), {
+      status: 429,
+      code: 'api_rate_limited',
+      retryAfter: sec,
+    })
+  }
+  if (error?.htmlPage === true || status === 401 || status === 403) {
+    if (source === 'huggingface') {
+      return Object.assign(
+        new Error(
+          hasHfToken
+            ? '无权访问该 HuggingFace 模型（HTTP 403），请确认已同意仓库许可协议或检查 HF Token 权限'
+            : '该 HuggingFace 模型需要鉴权，请在设置中填入 HF Token 后重试',
+        ),
+        { status: status || 401, code: 'auth_required' },
+      )
+    }
+    if (source === 'civitai' || error?.htmlPage === true) {
+      if (!hasCivitaiKey || status === 401) {
+        return Object.assign(
+          new Error('该模型需要 Civitai 登录鉴权，请在设置中填入 Civitai API Key 后重试'),
+          { status: status || 401, code: 'auth_required' },
+        )
+      }
+      return Object.assign(
+        new Error('该模型可能处于 Early Access 或受访问限制，当前 Civitai API Key 无权下载'),
+        { status: 403, code: 'auth_required' },
+      )
+    }
+  }
+  return error
+}
+
+async function computeFileSha256(filePath, signal) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(filePath, { signal })) {
+    hash.update(chunk)
+  }
+  return hash.digest('hex').toLowerCase()
+}
+
+async function assertModelWeightHeader(filePath, format = 'safetensors') {
+  const info = await stat(filePath).catch(() => null)
+  if (!info?.isFile() || info.size < 16) {
+    throw Object.assign(new Error('下载文件过小或为空，可能被站点拦截'), { code: 'invalid_request', status: 400 })
+  }
+  const fh = await open(filePath, 'r')
+  try {
+    const probe = Buffer.alloc(16)
+    const { bytesRead } = await fh.read(probe, 0, 16, 0)
+    if (bytesRead < 9) {
+      throw Object.assign(new Error('模型文件头不完整'), { code: 'unsafe_model_format', status: 400 })
+    }
+    if (format === 'gguf') {
+      const magic = probe.subarray(0, 4).toString('ascii')
+      const version = probe.readUInt32LE(4)
+      if (magic !== 'GGUF' || version < 1 || version > 10) {
+        throw Object.assign(new Error('下载内容不是有效的 GGUF 模型文件'), { code: 'unsafe_model_format', status: 400 })
+      }
+      return
+    }
+    const headerLenBig = probe.readBigUInt64LE(0)
+    if (
+      headerLenBig < 2n
+      || headerLenBig > BigInt(MAX_SAFETENSORS_HEADER_BYTES)
+      || Number(headerLenBig) + 8 > info.size
+      || probe[8] !== 0x7b
+    ) {
+      throw Object.assign(
+        new Error('下载内容不是有效的 SafeTensors 模型文件（可能返回了网页或已损坏）'),
+        { code: 'unsafe_model_format', status: 400 },
+      )
+    }
+  } finally {
+    await fh.close()
+  }
+}
+
+function isSizeWithinTolerance(actualBytes, expectedBytes, sourceType = '') {
+  if (!Number.isFinite(actualBytes) || actualBytes <= 0) return false
+  if (!Number.isFinite(expectedBytes) || expectedBytes <= 0) return false
+  if (sourceType === 'civitai') {
+    const tolerance = Math.max(4096, Math.round(expectedBytes * 0.002))
+    return Math.abs(actualBytes - expectedBytes) <= tolerance
+  }
+  return actualBytes === expectedBytes
+}
+
+async function readSidecarMeta(metaPath) {
+  try {
+    const parsed = JSON.parse(await readFile(metaPath, 'utf8'))
+    return parsed && typeof parsed === 'object' ? parsed : null
+  } catch {
+    return null
+  }
+}
+
+function resolveContainedModelDir(baseDir, cardId) {
+  if (!baseDir || !isSafeCustomModelId(cardId)) return ''
+  const rootDir = resolve(baseDir, 'custom-models')
+  const targetDir = resolve(rootDir, cardId)
+  const rel = relative(rootDir, targetDir)
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) return ''
+  return targetDir
 }
 
 function isAllowedModelDownloadHost(rawUrl) {
@@ -67,13 +206,16 @@ export function createCustomModelStore({
   const storePath = root ? join(root, STORE_FILE) : ''
   let cards = loadInitial()
   const activeDownloads = new Map()
+  const lastDownloadErrors = new Map()
 
   function loadInitial() {
     if (!storePath || !existsSync(storePath)) return []
     try {
       const raw = JSON.parse(readFileSync(storePath, 'utf8'))
       const items = Array.isArray(raw?.models) ? raw.models : Array.isArray(raw) ? raw : []
-      return items.map((item) => normalizeCustomModelCard(item)).filter((item) => item.id)
+      return items
+        .map((item) => normalizeCustomModelCard(item))
+        .filter((item) => item.id && isSafeCustomModelId(item.id))
     } catch (error) {
       log.warn('读取 custom-models.json 失败，已回退空列表', error?.message ?? error)
       return []
@@ -89,11 +231,20 @@ export function createCustomModelStore({
     )
   }
 
-  function managedFilePathOf(card) {
+  function managedModelDirOf(card) {
     const baseDir = typeof modelsDir === 'function' ? modelsDir() : String(modelsDir || '')
     if (!baseDir || !card?.id) return ''
-    const fileName = card.fileName || `${card.id}.${card.format || 'safetensors'}`
-    return join(baseDir, 'custom-models', card.id, basename(fileName))
+    return resolveContainedModelDir(baseDir, card.id)
+  }
+
+  function managedFilePathOf(card) {
+    const modelDir = managedModelDirOf(card)
+    if (!modelDir) return ''
+    const rawFileName = basename(String(card.fileName || '').trim())
+    const fileName = rawFileName && detectSafeModelFormat(rawFileName)
+      ? rawFileName
+      : `${card.id}.${card.format || 'safetensors'}`
+    return join(modelDir, fileName)
   }
 
   function resolvedModelPathOf(card) {
@@ -118,6 +269,7 @@ export function createCustomModelStore({
   function publicCardOf(card) {
     const state = modelReadyStateOf(card)
     const dl = activeDownloads.get(card.id)
+    const lastErr = !dl ? lastDownloadErrors.get(card.id) : null
     return {
       ...card,
       presetId: customModelPresetIdOf(card.id),
@@ -129,9 +281,17 @@ export function createCustomModelStore({
             phase: dl.phase,
             downloadedBytes: dl.downloadedBytes,
             totalBytes: dl.totalBytes,
-            error: dl.error || '',
+            error: '',
           }
-        : null,
+        : lastErr
+          ? {
+              phase: 'error',
+              downloadedBytes: 0,
+              totalBytes: card.sizeBytes || 0,
+              error: lastErr.error,
+              code: lastErr.code || '',
+            }
+          : null,
     }
   }
 
@@ -155,8 +315,11 @@ export function createCustomModelStore({
 
   async function save(rawCard) {
     const normalized = normalizeCustomModelCard(rawCard)
-    if (!normalized.id) {
-      throw Object.assign(new Error('自定义模型 id 不能为空'), { code: 'invalid_request', status: 400 })
+    if (!normalized.id || !isSafeCustomModelId(normalized.id)) {
+      throw Object.assign(
+        new Error('自定义模型 id 非法（仅允许字母、数字、点、下划线与连字符，且不能包含路径穿越）'),
+        { code: 'invalid_request', status: 400 },
+      )
     }
     const targetName = normalized.localPath || normalized.fileName || normalized.downloadUrl
     if (isUnsafeModelExtension(targetName)) {
@@ -175,11 +338,13 @@ export function createCustomModelStore({
       if (!detectSafeModelFormat(normalized.localPath)) {
         throw Object.assign(new Error('本地引用文件必须是 .safetensors 或 .gguf'), { code: 'unsafe_model_format', status: 400 })
       }
-    } else if (normalized.downloadUrl && !isAllowedModelDownloadHost(normalized.downloadUrl)) {
-      throw Object.assign(
-        new Error('下载地址不在允许的白名单域名内（仅支持 Civitai / HuggingFace / hf-mirror / ModelScope）'),
-        { code: 'invalid_request', status: 400 },
-      )
+    } else {
+      if (!normalized.downloadUrl || !isAllowedModelDownloadHost(normalized.downloadUrl)) {
+        throw Object.assign(
+          new Error('远程托管模型必须提供白名单域名内的合法下载地址（Civitai / HuggingFace / hf-mirror / ModelScope）'),
+          { code: 'invalid_request', status: 400 },
+        )
+      }
     }
 
     const idx = cards.findIndex((item) => item.id === normalized.id)
@@ -199,15 +364,15 @@ export function createCustomModelStore({
     if (activeDownloads.has(card.id)) {
       cancelDownload(card.id)
     }
+    lastDownloadErrors.delete(card.id)
     cards = cards.filter((item) => item.id !== card.id)
     await persist()
 
-    // 工程红线：原地引用模式绝不删除用户本地原文件！仅托管下载模式按需清理目录。
+    // 工程红线：原地引用模式绝不删除用户本地原文件！仅托管下载模式按需清理受控子目录。
     if (deleteFiles && card.storageMode === 'managed') {
-      const target = managedFilePathOf(card)
-      if (target) {
-        const dir = join(target, '..')
-        await rm(dir, { recursive: true, force: true }).catch(() => {})
+      const modelDir = managedModelDirOf(card)
+      if (modelDir) {
+        await rm(modelDir, { recursive: true, force: true }).catch(() => {})
       }
     }
     return { ok: true, removed: true, id: card.id }
@@ -251,8 +416,12 @@ export function createCustomModelStore({
     if (existing?.promise) return existing.promise
 
     const destPath = managedFilePathOf(card)
-    const destDir = join(destPath, '..')
+    if (!destPath) {
+      throw Object.assign(new Error('自定义模型托管目录非法'), { code: 'invalid_request', status: 400 })
+    }
+    const destDir = managedModelDirOf(card)
     const partPath = `${destPath}.part`
+    const metaPath = `${destPath}.meta.json`
     const controller = new AbortController()
     const combinedSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal
 
@@ -261,35 +430,55 @@ export function createCustomModelStore({
       phase: 'downloading',
       downloadedBytes: 0,
       totalBytes: card.sizeBytes || 0,
-      error: '',
       controller,
       promise: null,
     }
+    lastDownloadErrors.delete(card.id)
     activeDownloads.set(card.id, entry)
 
+    const hfToken = String(getHfToken?.() || '').trim()
+    const civitaiApiKey = String(getCivitaiApiKey?.() || '').trim()
+    const source = inferDownloadProvider(card.downloadUrl) || card.sourceType
+    const isCivitai = source === 'civitai'
+    const expectedSha256 = SHA256_RE.test(card.sha256 || '') ? card.sha256.toLowerCase() : ''
+
     const run = async () => {
+      let keepPartOnError = Boolean(expectedSha256)
       try {
         await mkdir(destDir, { recursive: true })
         if (existsSync(destPath)) {
           const st = await stat(destPath).catch(() => null)
-          if (st?.isFile() && st.size > 0 && (!card.sizeBytes || st.size === card.sizeBytes)) {
-            activeDownloads.delete(card.id)
-            return publicCardOf(card)
+          if (st?.isFile() && st.size > 0) {
+            const meta = await readSidecarMeta(metaPath)
+            const shaMatches = expectedSha256
+              ? (meta?.sha256?.toLowerCase() === expectedSha256 && meta?.size === st.size)
+              : false
+            const sizeReusable = shaMatches || !card.sizeBytes || isSizeWithinTolerance(st.size, card.sizeBytes, source)
+            if (sizeReusable) {
+              await assertModelWeightHeader(destPath, card.format)
+              return publicCardOf(card)
+            }
           }
         }
         await checkDiskBudget(destDir, card.sizeBytes)
+        // 无校验和的远程文件无法验证旧 `.part` 来源，续传可能拼出脏文件。
+        if (!expectedSha256) {
+          await rm(partPath, { force: true }).catch(() => {})
+        }
 
-        const hfToken = String(getHfToken?.() || '').trim()
-        const civitaiApiKey = String(getCivitaiApiKey?.() || '').trim()
-        const isCivitai = /civitai\.(com|red)/i.test(card.downloadUrl)
-        const expectedSha256 = /^[a-f0-9]{64}$/i.test(card.sha256 || '') ? card.sha256.toLowerCase() : ''
-
-        await download(card.downloadUrl, partPath, {
+        const maxBytes = Math.max(
+          card.sizeBytes > 0 ? card.sizeBytes + 64 * 1024 * 1024 : 0,
+          MAX_MODEL_DOWNLOAD_BYTES,
+        )
+        const receipt = await download(null, card.downloadUrl, {
+          destPath: partPath,
           signal: combinedSignal,
           resume: Boolean(expectedSha256),
           rejectHtml: true,
-          ...(expectedSha256 ? { sha256: expectedSha256 } : {}),
-          ...(isCivitai ? { maxConnections: 1 } : {}),
+          concurrency: isCivitai ? 1 : 2,
+          maxBytes,
+          timeoutMs: MODEL_DOWNLOAD_TIMEOUT_MS,
+          stallTimeoutMs: MODEL_STALL_TIMEOUT_MS,
           headerResolver: (targetUrl) => customModelAuthHeaderFor(targetUrl, { hfToken, civitaiApiKey }),
           onProgress: (downloaded, total) => {
             entry.downloadedBytes = downloaded
@@ -302,24 +491,78 @@ export function createCustomModelStore({
           },
         })
 
+        const partStat = await stat(partPath).catch(() => null)
+        if (!partStat?.isFile() || partStat.size <= 0) {
+          keepPartOnError = false
+          throw Object.assign(new Error('模型下载为空文件，请检查链接或访问权限'), { code: 'invalid_request', status: 400 })
+        }
+        if (receipt?.bytes > 0 && partStat.size !== receipt.bytes) {
+          keepPartOnError = false
+          throw Object.assign(new Error('模型文件大小与下载回执不一致，已清理'), { code: 'invalid_request', status: 400 })
+        }
+
+        entry.phase = 'verifying'
+        await assertModelWeightHeader(partPath, card.format).catch((err) => {
+          keepPartOnError = false
+          throw err
+        })
+
+        const actualSha256 = (receipt?.sha256 ? String(receipt.sha256) : await computeFileSha256(partPath, combinedSignal)).toLowerCase()
+        if (expectedSha256 && actualSha256 !== expectedSha256) {
+          keepPartOnError = false
+          throw Object.assign(
+            new Error(`模型文件 SHA-256 校验失败（期望 ${expectedSha256.slice(0, 12)}…，实际 ${actualSha256.slice(0, 12)}…）`),
+            { code: 'sha256_mismatch', status: 400 },
+          )
+        }
+        if (!expectedSha256 && card.sizeBytes > 0 && !isSizeWithinTolerance(partStat.size, card.sizeBytes, source)) {
+          keepPartOnError = false
+          throw Object.assign(
+            new Error('下载文件大小与元数据记录不一致，已清理损坏文件'),
+            { code: 'invalid_request', status: 400 },
+          )
+        }
+
+        combinedSignal.throwIfAborted?.()
         await rename(partPath, destPath)
-        activeDownloads.delete(card.id)
+        await writeFileAtomic(
+          metaPath,
+          `${JSON.stringify({
+            id: card.id,
+            size: partStat.size,
+            sha256: actualSha256,
+            fileName: basename(destPath),
+            sourceType: source,
+            downloadedAt: new Date().toISOString(),
+          }, null, 2)}\n`,
+          { ensureDir: true },
+        ).catch(() => {})
+        keepPartOnError = false
+        lastDownloadErrors.delete(card.id)
         return publicCardOf(card)
       } catch (error) {
-        const isAborted = combinedSignal.aborted || error?.name === 'AbortError'
-        if (isAborted) {
-          activeDownloads.delete(card.id)
-          throw error
-        }
-        if (error?.code === 'sha256_mismatch') {
+        const mapped = formatModelDownloadError(error, {
+          hasCivitaiKey: Boolean(civitaiApiKey),
+          hasHfToken: Boolean(hfToken),
+          source,
+        })
+        const aborted = combinedSignal.aborted || isAbortError(mapped)
+        if (!keepPartOnError || mapped?.code === 'sha256_mismatch') {
           await rm(partPath, { force: true }).catch(() => {})
         }
-        entry.phase = 'error'
-        entry.error = error?.message || '下载失败'
-        setTimeout(() => {
-          if (activeDownloads.get(card.id) === entry) activeDownloads.delete(card.id)
-        }, 15000).unref?.()
-        throw error
+        if (aborted) {
+          lastDownloadErrors.delete(card.id)
+        } else {
+          lastDownloadErrors.set(card.id, {
+            error: mapped?.message || '下载失败',
+            code: mapped?.code || 'download_failed',
+            at: Date.now(),
+          })
+        }
+        throw mapped
+      } finally {
+        // 立即移出 activeDownloads，保证失败后用户可立刻点击重试而不会被旧 Promise 卡 15 秒。
+        if (activeDownloads.get(card.id) === entry) activeDownloads.delete(card.id)
       }
     }
 

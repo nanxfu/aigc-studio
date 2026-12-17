@@ -1797,8 +1797,11 @@ export const ERROR_CODES = {
   local_model_not_found: { layer: 'host', status: 404 },
   local_model_unavailable: { layer: 'host', status: 503 },
   unsafe_model_format: { layer: 'host', status: 400 },
+  invalid_model_type: { layer: 'host', status: 400 },
+  unsupported_architecture: { layer: 'host', status: 400 },
   model_scan_failed: { layer: 'host', status: 400 },
   model_file_missing: { layer: 'host', status: 404 },
+  sha256_mismatch: { layer: 'host', status: 400 },
   insufficient_disk: { layer: 'host', status: 400 },
   // 远端日志拉取失败：会话在但 daemon 不可达 / 协议漂移，客户端降级展示原因。
   logs_unavailable: { layer: 'host' },

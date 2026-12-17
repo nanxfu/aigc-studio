@@ -151,6 +151,13 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `vision_unavailable` | 503 | 资产工坊的端侧 L2 视觉感知不可用：模型下载 / SHA-256 校验 / ONNX Runtime 初始化失败、用户用环境变量关闭，或推理异常。客户端必须静默保留 L1，不视为工具操作失败 |
 | `local_model_not_found` | 404 | 本机端侧模型统一管理中请求的模型 id 未在注册表登记 |
 | `local_model_unavailable` | 503 | 本机端侧模型下载 / SHA-256 校验 / 流式读取失败，或已被环境变量关闭 |
+| `unsafe_model_format` | 400 | 自定义底模格式不受信任或不受支持（例如拒绝 `.ckpt`/`.pt` pickle 权重，仅允许 `.safetensors` 与 `.gguf`） |
+| `invalid_model_type` | 400 | Civitai 资源类型不是完整底模（Checkpoint），无法作为自定义底模导入 |
+| `unsupported_architecture` | 400 | 自定义底模架构尚未接入运行时（如 FLUX.1 / SD 1.5 / SD 3.5），已拦截导入 |
+| `model_scan_failed` | 400 | 自定义底模在 Civitai 安全扫描（`pickleScanResult` / `virusScanResult`）中未通过 |
+| `model_file_missing` | 404 | 原地引用的本机自定义底模文件在磁盘上不存在或已被移动 |
+| `sha256_mismatch` | 400 | 自定义底模文件 SHA-256 校验失败，已清理损坏的临时文件 |
+| `insufficient_disk` | 400 | 磁盘可用空间不足以容纳待下载的自定义底模权重与安全余量 |
 | `vlm_not_installed` | 503 | 端侧 VLM 复盘运行时（llama.cpp 或权重）尚未下载，复盘降级为白盒 |
 | `vlm_broken_engine` | 503 | 端侧复盘运行时解压后缺少 `llama-server`，需清理后重新下载 |
 | `vlm_not_running` | 503 | 端侧复盘模型进程未就绪（冷启动或已空闲回收） |
@@ -404,6 +411,12 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | GET | `/api/local-gpu/controlnet` | 查询 SDXL 家族共享 ControlNet Union ProMax 权重状态（`presetId` / `variantId`，不触发下载） |
 | POST | `/api/local-gpu/controlnet` | `{ presetId?, variantId? }` 按需下载并校验共享 ControlNet 权重；已就绪时直接返回状态 |
 | POST | `/api/local-gpu/models/delete` | `{ presetId, variantId? }` 清理指定本机生图模型/变体权重并更新 `local-gpu.json`；其他已配置挡位仍在复用的共享文件自动保留 |
+| GET | `/api/custom-models` | 读取已注册的多源自定义底模列表（含生图 + Wan 2.2 视频主干，附带原地引用可用性、托管下载进度与预设投影） |
+| POST | `/api/custom-models/inspect` | `{ url?, path? }` 解析 Civitai / `.red` / HuggingFace / `hf-mirror` / ModelScope 底模链接（HF/MS 通过 Range 读头）或原地读取本地 `.safetensors`/`.gguf` 文件头，返回安全扫描状态、推断架构与元数据 |
+| POST | `/api/custom-models` | 保存或更新自定义底模卡片到 `custom-models.json`（本地文件默认 `storageMode: 'reference'` 原地零拷贝引用；远程链接支持 `storageMode: 'managed'`） |
+| POST | `/api/custom-models/delete` | `{ id, deleteFiles? }` 删除指定自定义底模卡片（原地引用模式绝不删除用户原文件；托管模式按需清理下载文件与 `.part`） |
+| POST | `/api/custom-models/download` | `{ id }` 触发远程托管自定义底模的断点续传下载（含磁盘余量预检、`headerResolver` 防鉴权泄漏、SHA-256 校验与共享组件补齐） |
+| POST | `/api/custom-models/download/cancel` | `{ id? }` 取消正在进行的自定义底模下载并保留 `.part` 断点 |
 | GET | `/api/traces/summary` | 本地性能账本聚合（`range=7d\|30d\|90d\|all`，可选 `provider` / `presetId`）：KPI、成功样本分段耗时、每日趋势、Provider / 模型排行与归一失败分布 |
 | GET | `/api/traces/runs` | 本地账本分页明细（`range` / `type=all\|run\|session` / `provider` / `presetId` / `status` / `limit` / `offset`），按时间倒序 |
 | GET | `/api/traces/export` | 导出脱敏账本（`format=json\|csv`、`range`），`Content-Disposition: attachment`；不含提示词 / 图片 / 路径 |

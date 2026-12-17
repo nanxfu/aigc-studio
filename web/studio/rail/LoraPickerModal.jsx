@@ -26,6 +26,7 @@ import {
   styleLoraById,
   styleLoraCompatibility,
 } from '../../../shared/game-styles.js'
+import { customModelToPreset } from '../../../shared/custom-models.js'
 import { recipeToFormPatch } from '../../../shared/lora-recipes.js'
 import { modeSwitchPatch } from '../../../shared/variants.js'
 import { formatText } from '../../logic/format.js'
@@ -157,6 +158,7 @@ export function LoraPickerModal({
   onRemoveCard,
   onSaveRecipe,
   onRemoveRecipe,
+  onCatalogChanged = null,
   onOpenSettings = null,
 }) {
   const presence = usePresence(open, 175)
@@ -1605,10 +1607,19 @@ export function LoraPickerModal({
         open={customModelOpen}
         t={t}
         provider={provider}
+        requiredFamily={compatibility.expectedFamily || ''}
         onClose={() => setCustomModelOpen(false)}
+        onSaved={async (savedModel) => {
+          await onCatalogChanged?.()
+          if (savedModel?.id && typeof selectPreset === 'function') {
+            const preserved = styleLora
+            selectPreset(customModelToPreset(savedModel))
+            if (preserved) onPatchForm?.({ styleLora: preserved })
+          }
+        }}
         onOpenSettings={
           typeof onOpenSettings === 'function'
-            ? () => onOpenSettings(null, 'compute', { field: 'civitaiApiKey' })
+            ? (_target, tab, meta) => onOpenSettings(null, tab || 'compute', meta || { field: 'civitaiApiKey' })
             : null
         }
       />

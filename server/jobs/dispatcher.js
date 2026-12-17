@@ -723,10 +723,18 @@ export function taskPayload(queue, job, preset, index, reference = null, referen
   payload.probeLatents = true
   // 协议 v2：binary 时远端只回元数据，Host 用 GET /artifact 下载；旧 daemon 忽略该字段。
   if (resultMode === 'binary') payload.result_mode = 'binary'
+  const isCivitaiHost = (rawUrl) => {
+    try {
+      const host = new URL(String(rawUrl || '')).hostname.toLowerCase()
+      return host === 'civitai.com' || host === 'www.civitai.com' || host === 'civitai.red' || host === 'www.civitai.red'
+    } catch {
+      return false
+    }
+  }
   if (job.provider !== 'local-gpu') {
     const loraUrl = String(styleLora?.downloadUrl || styleLora?.url || '')
     const baseUrl = String(pipeline?.singleFileUrl || '')
-    if (/civitai\.(?:com|red)/i.test(loraUrl) || /civitai\.(?:com|red)/i.test(baseUrl)) {
+    if (isCivitaiHost(loraUrl) || isCivitaiHost(baseUrl)) {
       const civitaiKey = String(queue.options?.getCivitaiApiKey?.() || '').trim()
       if (civitaiKey) payload.civitai_api_key = civitaiKey
     }
@@ -1162,23 +1170,28 @@ export async function generate(queue, job) {
         { code: 'video_worker_unsupported' },
       )
     }
-    const offeredVideoModels = caps?.video?.models
-    if (
-      !Array.isArray(offeredVideoModels) ||
-      !offeredVideoModels.includes(job.presetId)
-    ) {
-      throw Object.assign(
-        new Error(`当前 Worker 未提供视频模型 ${job.presetId}，请切换至支持该模型的云卡或视频镜像`),
-        { code: 'video_worker_unsupported' },
-      )
+    const videoPreset = presetById(job.presetId)
+    const offeredVideoModels = Array.isArray(caps?.video?.models) ? caps.video.models : []
+    const isCustomVideo = Boolean(videoPreset?.isCustom && videoPreset?.video?.customBackboneUrl)
+    let workerVideoModel = job.presetId
+    if (!offeredVideoModels.includes(job.presetId)) {
+      const fallbackModel = isCustomVideo && videoPreset?.video?.backend === 'wan22'
+        ? offeredVideoModels.find((id) => id === 'wan22-rapid-aio-nsfw')
+          || offeredVideoModels.find((id) => id.startsWith('wan22-'))
+        : null
+      if (!fallbackModel) {
+        throw Object.assign(
+          new Error(`当前 Worker 未提供视频模型 ${job.presetId}，请切换至支持该模型的云卡或视频镜像`),
+          { code: 'video_worker_unsupported' },
+        )
+      }
+      workerVideoModel = fallbackModel
     }
     if (job.cancelRequested || queue.disposed) {
       return { results, modelId: null, cancelled: true }
     }
     const remainingMs = deadline - Date.now()
     if (remainingMs <= 0) throw queue.generateTimeoutError(job)
-
-    const videoPreset = presetById(job.presetId)
     const firstFrameB64 = referenceImagesPayload?.[0]?.image_b64 || referencePayload?.image_b64 || null
     const lastFrameB64 = referenceImagesPayload?.[1]?.image_b64 || null
     const batchPlan = queue.queueStats?.()?.batchPlan
@@ -1212,7 +1225,7 @@ export async function generate(queue, job) {
         : {}),
       ...(videoPreset?.pipeline?.videoAssets ? { pipeline: { videoAssets: videoPreset.pipeline.videoAssets } } : {}),
       video: {
-        model: job.presetId,
+        model: workerVideoModel,
         backend: videoPreset?.video?.backend || 'wan22',
         mode: params.videoMode || VIDEO.native.defaultMode,
         width: params.width,
@@ -1250,11 +1263,23 @@ export async function generate(queue, job) {
     }
     if (binary) payload.result_mode = 'binary'
     if (job.provider !== 'local-gpu') {
+      const isCivitaiUrl = (raw) => {
+        try {
+          const host = new URL(String(raw || '')).hostname.toLowerCase()
+          return host === 'civitai.com' || host === 'www.civitai.com' || host === 'civitai.red' || host === 'www.civitai.red'
+        } catch {
+          return false
+        }
+      }
       const videoLoras = [
         ...(Array.isArray(params.loras?.highNoise) ? params.loras.highNoise : []),
         ...(Array.isArray(params.loras?.lowNoise) ? params.loras.lowNoise : []),
       ]
-      if (videoLoras.some((entry) => /civitai\.(?:com|red)/i.test(String(entry?.downloadUrl || entry?.url || entry?.repo || '')))) {
+      const backboneUrl = String(videoPreset?.video?.customBackboneUrl || '')
+      if (
+        isCivitaiUrl(backboneUrl)
+        || videoLoras.some((entry) => isCivitaiUrl(entry?.downloadUrl || entry?.url || entry?.repo))
+      ) {
         const civitaiKey = String(queue.options?.getCivitaiApiKey?.() || '').trim()
         if (civitaiKey) payload.civitai_api_key = civitaiKey
       }

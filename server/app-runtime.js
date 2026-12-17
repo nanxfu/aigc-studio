@@ -27,7 +27,7 @@ import { publicLocalGpuView, readLocalGpuConfig, registerLocalCustomModelsResolv
 import { createLocalGpuSetup } from './local-gpu/setup.js'
 import { createCustomModelStore } from './local-gpu/custom-models.js'
 import { prepareAsset } from './local-gpu/assets.js'
-import { LOCAL_GPU_MODEL_ASSETS, localGpuModelStateOf } from '../shared/local-gpu-assets.js'
+import { LOCAL_GPU_MODEL_ASSETS, LOCAL_GPU_VARIANT_ASSETS, localGpuModelStateOf } from '../shared/local-gpu-assets.js'
 import { customModelSharedRefs, isCustomModelPresetId } from '../shared/custom-models.js'
 import { registerCustomPresetResolver } from '../shared/models.js'
 import { DEFAULT_PRESET, presetById, publicPresets } from './presets.js'
@@ -327,9 +327,11 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
   const findSharedAssetByRef = (ref) => {
     const hashSuffix = String(ref || '').split('-').pop()?.toLowerCase() || ''
     if (!hashSuffix) return null
-    for (const asset of Object.values(LOCAL_GPU_MODEL_ASSETS)) {
-      for (const file of asset?.files ?? []) {
-        if (String(file.sha256 || '').toLowerCase().startsWith(hashSuffix)) return file
+    for (const table of [LOCAL_GPU_MODEL_ASSETS, LOCAL_GPU_VARIANT_ASSETS]) {
+      for (const asset of Object.values(table)) {
+        for (const file of asset?.files ?? []) {
+          if (String(file.sha256 || '').toLowerCase().startsWith(hashSuffix)) return file
+        }
       }
     }
     return null

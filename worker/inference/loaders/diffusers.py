@@ -31,6 +31,7 @@ import hashlib
 import inspect
 import math
 import os
+import struct
 import tempfile
 import urllib.parse
 import urllib.request
@@ -100,11 +101,83 @@ def _is_allowed_lora_url(url: str) -> bool:
         return False
 
 
-def _download_remote_lora_url(url: str, weight_hint: str = "lora.safetensors", *, log=print) -> str:
-    """将白名单远端 LoRA（Civitai / ModelScope / HF 直链）流式下载到 Worker 缓存目录并复用。"""
+_CIVITAI_HOSTS = frozenset({"civitai.com", "www.civitai.com", "civitai.red", "www.civitai.red"})
+_HF_HOSTS = frozenset({"huggingface.co", "hf-mirror.com"})
+_MAX_SAFETENSORS_HEADER_BYTES = 64 * 1024 * 1024
+_REJECTED_CONTENT_TYPES = ("text/html", "application/json", "text/plain")
+
+
+def _same_auth_family(origin_host: str, target_host: str) -> bool:
+    if not origin_host or not target_host:
+        return False
+    if origin_host in _CIVITAI_HOSTS:
+        return target_host in _CIVITAI_HOSTS
+    if origin_host in _HF_HOSTS:
+        return target_host in _HF_HOSTS
+    return origin_host == target_host
+
+
+class _StripAuthOnCrossHostRedirect(urllib.request.HTTPRedirectHandler):
+    """重定向到 R2 / S3 / CDN 等第三方域时剥离 Authorization / Cookie，防止预签名失效与凭据泄漏。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is None:
+            return None
+        origin_host = (urllib.parse.urlsplit(req.full_url).hostname or "").lower()
+        target_parts = urllib.parse.urlsplit(newurl)
+        target_host = (target_parts.hostname or "").lower()
+        if target_parts.scheme != "https" or not _same_auth_family(origin_host, target_host):
+            for store in (new_req.headers, new_req.unredirected_hdrs):
+                for key in list(store.keys()):
+                    if key.lower() in ("authorization", "cookie"):
+                        del store[key]
+        return new_req
+
+
+def _assert_weight_file_valid(path: str, filename_hint: str = "") -> None:
+    size = os.path.getsize(path)
+    if size < 16:
+        raise RuntimeError(f"远端权重文件过小（{size} 字节），可能被拦截或链接已失效")
+    lower = (filename_hint or path).lower()
+    with open(path, "rb") as handle:
+        head = handle.read(16)
+    if lower.endswith(".gguf"):
+        if len(head) < 8 or head[:4] != b"GGUF":
+            raise RuntimeError("下载内容不是有效的 GGUF 权重文件")
+        version = struct.unpack("<I", head[4:8])[0]
+        if version < 1 or version > 10:
+            raise RuntimeError(f"GGUF 文件版本号异常（{version}）")
+        return
+    if lower.endswith(".safetensors"):
+        if len(head) < 9:
+            raise RuntimeError("SafeTensors 文件头不完整")
+        header_len = struct.unpack("<Q", head[:8])[0]
+        if header_len < 2 or header_len > _MAX_SAFETENSORS_HEADER_BYTES or 8 + header_len > size:
+            raise RuntimeError("SafeTensors 文件头长度异常，疑似 HTML 页面或损坏文件")
+        if head[8:9] != b"{":
+            raise RuntimeError("SafeTensors 元数据头部不是 JSON 对象")
+
+
+def _reject_unsupported_single_file(spec: dict, loader_name: str, request_error_cls) -> None:  # noqa: ANN001
+    if str(spec.get("singleFileUrl") or "").strip():
+        raise request_error_cls(
+            f"云端 {loader_name} Loader 暂不支持 singleFileUrl 自定义单文件底模，请切换本机 GPU 运行"
+        )
+
+
+def _download_remote_lora_url(
+    url: str,
+    weight_hint: str = "lora.safetensors",
+    *,
+    log=print,
+    timeout: int = 300,
+    max_bytes: int = 64 * 1024 * 1024 * 1024,
+) -> str:
+    """将白名单远端权重（Civitai / ModelScope / HF 直链）流式下载到 Worker 缓存目录并复用。"""
     clean_url = str(url or "").strip()
     if not _is_allowed_lora_url(clean_url):
-        raise RuntimeError("远端 LoRA 仅支持 Civitai、HuggingFace 或 ModelScope 的 HTTPS 直链")
+        raise RuntimeError("远端权重仅支持 Civitai、HuggingFace 或 ModelScope 的 HTTPS 直链")
     cache_root = os.environ.get("AIGC_LORA_CACHE_DIR") or os.path.join(
         os.environ.get("HF_HOME") or tempfile.gettempdir(),
         "aigc-remote-loras",
@@ -112,31 +185,50 @@ def _download_remote_lora_url(url: str, weight_hint: str = "lora.safetensors", *
     os.makedirs(cache_root, exist_ok=True)
     digest = hashlib.sha256(clean_url.encode("utf-8")).hexdigest()[:24]
     safe_base = os.path.basename(str(weight_hint or "lora.safetensors").strip()) or "lora.safetensors"
-    if not safe_base.lower().endswith(".safetensors"):
+    if not safe_base.lower().endswith((".safetensors", ".gguf")):
         safe_base = f"{safe_base}.safetensors"
     dest = os.path.join(cache_root, f"{digest}_{safe_base}")
-    if os.path.isfile(dest) and os.path.getsize(dest) > 16:
-        log(f"[load] 复用已缓存远端 LoRA：{opaque(dest)}")
-        return dest
+    if os.path.isfile(dest):
+        try:
+            _assert_weight_file_valid(dest, safe_base)
+            log(f"[load] 复用已缓存远端权重：{opaque(dest)}")
+            return dest
+        except Exception:
+            log(f"[load] WARN 已缓存远端权重校验失败，清理并重下：{opaque(dest)}")
+            try:
+                os.remove(dest)
+            except OSError:
+                pass
     part = f"{dest}.part"
-    headers = {"User-Agent": "aigc-studio-worker/1.0"}
+    parsed = urllib.parse.urlsplit(clean_url)
+    host = (parsed.hostname or "").lower()
+    req = urllib.request.Request(clean_url, headers={"User-Agent": "aigc-studio-worker/1.0"})
     hf_token = (os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN") or "").strip()
-    if hf_token and ("huggingface.co" in clean_url or "hf-mirror.com" in clean_url):
-        headers["Authorization"] = f"Bearer {hf_token}"
     civitai_key = (os.environ.get("CIVITAI_API_KEY") or "").strip()
-    if civitai_key and ("civitai.com" in clean_url or "civitai.red" in clean_url):
-        headers["Authorization"] = f"Bearer {civitai_key}"
-    log(f"[load] 下载远端 LoRA：{opaque(clean_url)} -> {opaque(dest)}")
-    req = urllib.request.Request(clean_url, headers=headers)
+    if parsed.scheme == "https" and hf_token and host in _HF_HOSTS:
+        req.add_unredirected_header("Authorization", f"Bearer {hf_token}")
+    elif parsed.scheme == "https" and civitai_key and host in _CIVITAI_HOSTS:
+        req.add_unredirected_header("Authorization", f"Bearer {civitai_key}")
+    opener = urllib.request.build_opener(_StripAuthOnCrossHostRedirect())
+    log(f"[load] 下载远端权重：{opaque(clean_url)} -> {opaque(dest)}")
     try:
-        with urllib.request.urlopen(req, timeout=300) as resp, open(part, "wb") as out:
-            while True:
-                chunk = resp.read(1024 * 1024)
-                if not chunk:
-                    break
-                out.write(chunk)
-        if not os.path.isfile(part) or os.path.getsize(part) <= 16:
-            raise RuntimeError("远端 LoRA 下载为空文件，请检查链接或访问权限")
+        with opener.open(req, timeout=timeout) as resp:
+            ctype = str(resp.headers.get("Content-Type") or "").lower()
+            if any(bad in ctype for bad in _REJECTED_CONTENT_TYPES):
+                raise RuntimeError(
+                    f"远端返回非权重页面（Content-Type: {ctype}），请检查 API Key 或链接有效性"
+                )
+            total = 0
+            with open(part, "wb") as out:
+                while True:
+                    chunk = resp.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise RuntimeError("远端权重体积超过上限")
+                    out.write(chunk)
+        _assert_weight_file_valid(part, safe_base)
         os.replace(part, dest)
         return dest
     except Exception:
@@ -1036,6 +1128,8 @@ class SdxlLoader(DiffusersLoader):
         native_inpaint = spec.get("nativeInpaint") is True
         single_file = str(spec.get("singleFile") or "").strip()
         single_file_url = str(spec.get("singleFileUrl") or "").strip()
+        if single_file_url and native_inpaint:
+            raise request_error_cls("自定义单文件 SDXL 底模暂不支持 nativeInpaint 模式")
         if (single_file or single_file_url) and not native_inpaint:
             from diffusers import StableDiffusionXLPipeline
             from hub_download import hub_file_download
@@ -1044,11 +1138,18 @@ class SdxlLoader(DiffusersLoader):
             torch_dtype = base_kwargs["torch_dtype"]
             revision = str(spec.get("revision") or "").strip() or None
             if single_file_url:
-                log(f"[load] 下载自定义 SDXL 单文件权重 {single_file_url}")
+                url_path = urllib.parse.urlsplit(single_file_url).path.lower()
+                hint_fmt = str(spec.get("singleFileFormat") or "").strip().lower()
+                if url_path.endswith(".gguf") or hint_fmt == "gguf":
+                    raise request_error_cls(
+                        "云端 SDXL Loader 暂不支持 GGUF 单文件底模，请改用 .safetensors 或切换本机 GPU 运行"
+                    )
+                log(f"[load] 下载自定义 SDXL 单文件权重 {opaque(single_file_url)}")
                 ckpt_path = _download_remote_lora_url(
                     single_file_url,
                     weight_hint="checkpoint.safetensors",
                     log=log,
+                    timeout=600,
                 )
             elif os.path.isfile(str(source)):
                 ckpt_path = str(source)
@@ -1291,6 +1392,7 @@ class Flux2Loader(DiffusersLoader):
         error_cls=RuntimeError,
         request_error_cls=ValueError,
     ):
+        _reject_unsupported_single_file(spec, self.name, request_error_cls)
         # 先校验 LoRA 配置：缺字段是请求错误（400），不能等底座加载几十秒后才报。
         lora = _lora_config(spec, request_error_cls)
         from diffusers import AutoPipelineForText2Image
@@ -1360,6 +1462,7 @@ class ZImageLoader(DiffusersLoader):
         error_cls=RuntimeError,
         request_error_cls=ValueError,
     ):
+        _reject_unsupported_single_file(spec, self.name, request_error_cls)
         import diffusers
 
         quantization = spec.get("quantization")
@@ -1548,6 +1651,7 @@ class SanaSprintLoader(DiffusersLoader):
         error_cls=RuntimeError,
         request_error_cls=ValueError,
     ):
+        _reject_unsupported_single_file(spec, self.name, request_error_cls)
         import diffusers
         import torch
 
@@ -1612,6 +1716,7 @@ class QwenImage21Loader(DiffusersLoader):
         error_cls=RuntimeError,
         request_error_cls=ValueError,
     ):
+        _reject_unsupported_single_file(spec, self.name, request_error_cls)
         import diffusers
 
         factory = getattr(diffusers, "QwenImage21Pipeline", None) or diffusers.AutoPipelineForText2Image
@@ -1652,6 +1757,7 @@ class Krea2Loader(DiffusersLoader):
     def construct(self, spec, *, source, local_lora_weight=None, local_style_weight=None,
                   local_style_weights=None, local_quantized_weight=None, on_lora_download=None,
                   log=print, error_cls=RuntimeError, request_error_cls=ValueError):
+        _reject_unsupported_single_file(spec, self.name, request_error_cls)
         import diffusers
 
         factory = getattr(diffusers, "Krea2Pipeline", None)
@@ -1765,6 +1871,7 @@ class Flux3Loader(DiffusersLoader):
 
     def load(self, spec, ctx):
         # Fail before downloading ~18.93 GiB on an incompatible Worker environment.
+        _reject_unsupported_single_file(spec, self.name, ctx.request_error_cls)
         self._resolve_classes(ctx.error_cls)
         return super().load(spec, ctx)
 
@@ -1782,6 +1889,7 @@ class Flux3Loader(DiffusersLoader):
         error_cls=RuntimeError,
         request_error_cls=ValueError,
     ):
+        _reject_unsupported_single_file(spec, self.name, request_error_cls)
         modular_cls, components_manager_cls = self._resolve_classes(error_cls)
         import torch
 
@@ -1876,6 +1984,7 @@ class MossImageLoader(DiffusersLoader):
 
     def load(self, spec, ctx):
         # Fail before downloading ~27 GB on an incompatible private Worker.
+        _reject_unsupported_single_file(spec, self.name, ctx.request_error_cls)
         self._check_dependencies(ctx.error_cls, spec.get("dependencyVersions"))
         return super().load(spec, ctx)
 
@@ -1889,6 +1998,7 @@ class MossImageLoader(DiffusersLoader):
     def construct(self, spec, *, source, local_lora_weight=None, local_style_weight=None,
                   local_style_weights=None, on_lora_download=None, log=print,
                   error_cls=RuntimeError, request_error_cls=ValueError):
+        _reject_unsupported_single_file(spec, self.name, request_error_cls)
         self._check_dependencies(error_cls, spec.get("dependencyVersions"))
         from worker.inference.moss_image import apply_moss_lora, load_moss_pipeline
 
@@ -1960,6 +2070,7 @@ class ChromaLoader(DiffusersLoader):
         error_cls=RuntimeError,
         request_error_cls=ValueError,
     ):
+        _reject_unsupported_single_file(spec, self.name, request_error_cls)
         import diffusers
 
         factory = getattr(diffusers, "ChromaPipeline", None) or diffusers.AutoPipelineForText2Image

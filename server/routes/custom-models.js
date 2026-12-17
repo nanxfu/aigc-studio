@@ -22,9 +22,12 @@ function errorCodeOf(error) {
   const known = new Set([
     'invalid_request',
     'invalid_body',
+    'invalid_model_type',
+    'unsupported_architecture',
     'unsafe_model_format',
     'model_scan_failed',
     'model_file_missing',
+    'sha256_mismatch',
     'auth_required',
     'api_rate_limited',
     'insufficient_disk',
@@ -136,11 +139,11 @@ export function createCustomModelsRoutes({
         if (!id) return sendError(res, 400, 'invalid_request', '缺少自定义模型 id')
         const target = customModels.get(id)
         if (!target) return sendError(res, 404, 'not_found', '未找到对应的自定义模型')
-        // 异步启动下载并立即返回当前队列态，前端通过轮询或 SSE 获取进度
-        void customModels.downloadModel(id).then(() => {
-          onChanged?.()
-        }).catch((error) => {
+        // 异步启动下载并立即返回当前队列态，前端通过轮询获取进度与失败详情
+        void customModels.downloadModel(id).catch((error) => {
           log?.warn?.(`custom_model_download_failed id=${id} message=${error?.message ?? error}`)
+        }).finally(() => {
+          onChanged?.()
         })
         return sendJson(res, 200, { ok: true, model: customModels.publicCardOf(target), models: customModels.list() })
       },

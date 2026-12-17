@@ -62,6 +62,7 @@ export function StyleSection({
   variantId = '',
   fields = {},
   localGpu = null,
+  onCatalogChanged = null,
   onOpenSettings = null,
 }) {
   const loader = String(activePreset?.pipeline?.loader || activePreset?.loraLoader || '').trim()
@@ -891,6 +892,7 @@ export function StyleSection({
         onRemoveCard={removeCard}
         onSaveRecipe={saveCurrentRecipe}
         onRemoveRecipe={removeRecipe}
+        onCatalogChanged={onCatalogChanged}
         onOpenSettings={onOpenSettings}
       />
     </>

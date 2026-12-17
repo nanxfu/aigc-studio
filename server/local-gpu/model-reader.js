@@ -13,8 +13,8 @@ import { open, stat } from 'node:fs/promises'
 import { basename, resolve } from 'node:path'
 
 import {
+  classifyBaseModelFamily,
   detectSafeModelFormat,
-  inferArchetypeFromBaseModel,
   isUnsafeModelExtension,
   parseBaseModelUrl,
 } from '../../shared/custom-models.js'
@@ -92,27 +92,46 @@ export function inferArchetypeFromHeader({ fileName = '', metadata = {}, tensorK
     .toLowerCase()
 
   if (/wan\s*2\.?2|wan22|wan_i2v|blocks\.\d+\.cross_attn\.k_img/.test(joined)) {
-    return { archetype: 'wan22', subtype: 'Wan 2.2' }
+    return { archetype: 'wan22', subtype: 'Wan 2.2', warning: '' }
   }
   if (/z-?image|z_image|cap_embedder/.test(joined)) {
-    return { archetype: 'z-image', subtype: 'Z-Image' }
+    return { archetype: 'z-image', subtype: 'Z-Image', warning: '' }
   }
   if (/qwen[-_]?image|qwen_image/.test(joined)) {
-    return { archetype: 'qwen', subtype: 'Qwen-Image' }
+    return { archetype: 'qwen', subtype: 'Qwen-Image', warning: '' }
   }
   if (/chroma/.test(joined)) {
-    return { archetype: 'chroma', subtype: 'Chroma' }
+    return { archetype: 'chroma', subtype: 'Chroma', warning: '' }
   }
-  if (/flux|double_blocks|single_blocks|img_in\.weight/.test(joined)) {
-    return { archetype: 'flux2', subtype: 'FLUX' }
+  if (/\bflux[\s._-]*2\b|flux2/.test(joined)) {
+    return { archetype: 'flux2', subtype: 'FLUX.2', warning: '' }
   }
-  if (/illustrious/.test(joined)) return { archetype: 'sdxl', subtype: 'Illustrious' }
-  if (/pony/.test(joined)) return { archetype: 'sdxl', subtype: 'Pony' }
-  if (/noobai/.test(joined)) return { archetype: 'sdxl', subtype: 'NoobAI' }
+  if (/\bflux[\s._-]*1\b|flux1|guidance_in\.weight/.test(joined)) {
+    return {
+      archetype: 'flux1',
+      subtype: 'FLUX.1',
+      unsupported: true,
+      warning: '检测到 FLUX.1 权重特征，与当前 FLUX.2（Qwen3-4B + FLUX.2 VAE）不兼容。',
+    }
+  }
+  if (/illustrious/.test(joined)) return { archetype: 'sdxl', subtype: 'Illustrious', warning: '' }
+  if (/pony/.test(joined)) return { archetype: 'sdxl', subtype: 'Pony', warning: '' }
+  if (/noobai/.test(joined)) return { archetype: 'sdxl', subtype: 'NoobAI', warning: '' }
   if (/sdxl|conditioner\.embedders\.1|model\.diffusion_model/.test(joined)) {
-    return { archetype: 'sdxl', subtype: 'SDXL' }
+    return { archetype: 'sdxl', subtype: 'SDXL', warning: '' }
   }
-  return { archetype: 'sdxl', subtype: '' }
+  if (/\bflux\b|double_blocks|single_blocks|img_in\.weight/.test(joined)) {
+    return {
+      archetype: 'flux2',
+      subtype: 'FLUX',
+      warning: '检测到 FLUX 类双/单流 DiT 结构，但无法区分 FLUX.1 与 FLUX.2，请确认后再保存。',
+    }
+  }
+  return {
+    archetype: 'sdxl',
+    subtype: '',
+    warning: '未能从文件头识别模型架构，请在保存前手动确认下方「模型架构」。',
+  }
 }
 
 function slugId(prefix, raw) {
@@ -178,6 +197,10 @@ export async function inspectLocalModelFile(rawPath) {
     })
   }
 
+  if (inferred.unsupported) {
+    throw makeError('unsupported_architecture', inferred.warning, 400)
+  }
+
   const displayName = fileName.replace(/\.(safetensors|gguf)$/i, '')
   return {
     id: slugId('local', displayName),
@@ -196,6 +219,7 @@ export async function inspectLocalModelFile(rawPath) {
     baseModel: inferred.subtype || inferred.archetype.toUpperCase(),
     triggers: [],
     previewUrl: '',
+    ...(inferred.warning ? { warning: inferred.warning } : {}),
   }
 }
 
@@ -254,6 +278,7 @@ async function inspectCivitaiBaseModel(parsed, { fetchImpl = fetch, civitaiApiKe
 
   let version = null
   let model = null
+  let matchedOrigin = parsed.origin
   let lastFail = null
 
   for (const origin of origins) {
@@ -265,6 +290,7 @@ async function inspectCivitaiBaseModel(parsed, { fetchImpl = fetch, civitaiApiKe
       })
       if (res.ok) {
         version = res.data
+        matchedOrigin = origin
         if (version.modelId) {
           const modelRes = await fetchJsonWithRetry(`${origin}/api/v1/models/${version.modelId}`, {
             fetchImpl,
@@ -275,8 +301,10 @@ async function inspectCivitaiBaseModel(parsed, { fetchImpl = fetch, civitaiApiKe
         }
         break
       }
-      lastFail = res
-      if (res.status === 401 || res.status === 403 || res.status === 429) break
+      if (!lastFail || res.status === 401 || res.status === 403 || res.status === 429) {
+        lastFail = res
+      }
+      if (res.status === 429) break
     } else if (parsed.modelId) {
       const res = await fetchJsonWithRetry(`${origin}/api/v1/models/${parsed.modelId}`, {
         fetchImpl,
@@ -285,20 +313,31 @@ async function inspectCivitaiBaseModel(parsed, { fetchImpl = fetch, civitaiApiKe
       })
       if (res.ok) {
         model = res.data
+        matchedOrigin = origin
         const versions = Array.isArray(model.modelVersions) ? model.modelVersions : []
         version = parsed.versionId
           ? versions.find((v) => String(v.id) === String(parsed.versionId)) ?? versions[0]
           : versions[0]
         if (version) break
       }
-      lastFail = res
-      if (res.status === 401 || res.status === 403 || res.status === 429) break
+      if (!lastFail || res.status === 401 || res.status === 403 || res.status === 429) {
+        lastFail = res
+      }
+      if (res.status === 429) break
     }
   }
 
   if (!version) {
     if (lastFail && lastFail.status) throw mapCivitaiAuthError(lastFail.status, Boolean(key), lastFail.retryAfter)
     throw makeError('not_found', '未找到对应的 Civitai 模型版本', 404)
+  }
+
+  const modelType = String(model?.type || version.model?.type || '').trim()
+  if (modelType && modelType.toLowerCase() !== 'checkpoint') {
+    const message = /lora|locon|dora/i.test(modelType)
+      ? '检测到这是 LoRA 权重，不是完整底模（Checkpoint）。请前往左侧风格面板的「LoRA 选择器」导入。'
+      : `该 Civitai 资源类型为「${modelType}」，自定义底模仅支持 Checkpoint。`
+    throw makeError('invalid_model_type', message, 400)
   }
 
   const file = pickSafeCivitaiFile(version.files)
@@ -317,7 +356,10 @@ async function inspectCivitaiBaseModel(parsed, { fetchImpl = fetch, civitaiApiKe
 
   const format = detectSafeModelFormat(file.name) || (String(file.metadata?.format || '').toLowerCase() === 'gguf' ? 'gguf' : 'safetensors')
   const baseModel = String(version.baseModel || model?.baseModel || '').trim()
-  const inferred = inferArchetypeFromBaseModel(baseModel)
+  const classified = classifyBaseModelFamily(baseModel)
+  if (!classified.supported) {
+    throw makeError('unsupported_architecture', classified.reason, 400)
+  }
   const modelName = String(model?.name || version.model?.name || version.name || file.name || '').trim()
   const versionName = String(version.name || '').trim()
   const displayName = versionName && !modelName.includes(versionName)
@@ -328,13 +370,13 @@ async function inspectCivitaiBaseModel(parsed, { fetchImpl = fetch, civitaiApiKe
     : ''
   const sizeBytes = Number(file.sizeKB) > 0 ? Math.round(Number(file.sizeKB) * 1024) : 0
   const sha256 = String(file.hashes?.SHA256 || '').trim().toLowerCase()
-  const downloadUrl = String(file.downloadUrl || `${parsed.origin}/api/download/models/${version.id}`).trim()
+  const downloadUrl = String(file.downloadUrl || `${matchedOrigin}/api/download/models/${version.id}`).trim()
 
   return {
     id: slugId('civitai', `${version.id}-${file.name || modelName}`),
     name: displayName,
-    archetype: inferred.archetype,
-    subtype: inferred.subtype,
+    archetype: classified.archetype,
+    subtype: classified.subtype,
     sourceType: 'civitai',
     storageMode: 'managed',
     format,
@@ -406,6 +448,10 @@ async function inspectRemoteDirectFile(parsed, { fetchImpl = fetch, hfToken = ''
       : inferArchetypeFromHeader({ fileName })
   }
 
+  if (inferred.unsupported) {
+    throw makeError('unsupported_architecture', inferred.warning, 400)
+  }
+
   const displayName = fileName.replace(/\.(safetensors|gguf)$/i, '')
   return {
     id: slugId(parsed.provider === 'modelscope' ? 'ms' : 'hf', `${parsed.repo || ''}-${displayName}`),
@@ -424,6 +470,7 @@ async function inspectRemoteDirectFile(parsed, { fetchImpl = fetch, hfToken = ''
     baseModel: inferred.subtype || inferred.archetype.toUpperCase(),
     triggers: [],
     previewUrl: '',
+    ...(inferred.warning ? { warning: inferred.warning } : {}),
   }
 }
 
@@ -438,6 +485,7 @@ async function inspectHfRepo(parsed, { fetchImpl = fetch, hfToken = '', timeoutM
     .filter((entry) => entry?.type === 'file' && detectSafeModelFormat(entry.path))
     .map((entry) => ({
       path: entry.path,
+      format: detectSafeModelFormat(entry.path),
       sizeBytes: Number(entry.size || entry.lfs?.size || 0),
       sha256: String(entry.lfs?.oid || '').toLowerCase(),
       url: `${parsed.origin}/${parsed.repo}/resolve/${parsed.revision || 'main'}/${entry.path}`,
@@ -454,7 +502,13 @@ async function inspectHfRepo(parsed, { fetchImpl = fetch, hfToken = '', timeoutM
     ...card,
     ...(picked.sha256 ? { sha256: picked.sha256 } : {}),
     ...(picked.sizeBytes > 0 ? { sizeBytes: picked.sizeBytes } : {}),
-    candidates: candidates.map((c) => ({ path: c.path, sizeBytes: c.sizeBytes, url: c.url })),
+    candidates: candidates.map((c) => ({
+      path: c.path,
+      format: c.format,
+      sizeBytes: c.sizeBytes,
+      sha256: c.sha256,
+      url: c.url,
+    })),
   }
 }
 
