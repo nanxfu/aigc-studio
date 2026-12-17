@@ -7,7 +7,7 @@ import { TERMINAL_STATUS } from './scheduler.js'
 const JOB_FIELDS = ['id', 'status', 'stage', 'tool', 'mediaType', 'presetId', 'provider', 'creationProvider',
   'variantId', 'precision', 'downloadGb', 'quantizationScheme', 'runtimePlan', 'params', 'reference',
   'references', 'control', 'saveTo', 'modelId', 'source', 'autoStart', 'execution', 'workshopModel',
-  'workshopSteps', 'workshopOptions', 'mesh3d', 'createdAt', 'startedAt', 'finishedAt', 'seconds',
+  'workshopSteps', 'workshopOptions', 'mesh3d', 'spatial3dgsModel', 'spatial3dgsFormat', 'spatial3dgsPrecision', 'createdAt', 'startedAt', 'finishedAt', 'seconds',
   'output', 'error', 'priority', 'retryOf', 'attempt', 'maxAttempts', 'groupId', 'groupLabel',
   'dependsOn', 'inputBinding', 'upstreamError', 'requestSnapshot', 'retryKept',
   'mesh3dModel', 'mesh3dTargetFaces', 'mesh3dTexture', 'vastSelection', 'saladSelection']

@@ -48,6 +48,15 @@ def mesh3d_capabilities(
     }
 
 
+def spatial3dgs_capabilities(*, available: bool = True, models=None, formats=None) -> dict:
+    """生成实验性单图 3DGS 能力子块，供 Host 在调度前校验证实支持。"""
+    return {
+        "available": bool(available),
+        "formats": list(formats) if formats is not None else ["spz", "ply"],
+        "models": list(models) if models is not None else ["ml-sharp"],
+    }
+
+
 def video_capabilities(
     *,
     models=None,
@@ -76,6 +85,7 @@ def capabilities_payload(
     tools=("generate", "upscale"),
     worker_profile="runtime",
     mesh3d=None,
+    spatial3dgs=None,
     video=None,
     zero_disk: bool | None = None,
     artifact_max_mb: int | None = None,
@@ -134,6 +144,10 @@ def capabilities_payload(
         if isinstance(mesh3d, dict)
         else mesh3d_capabilities(geometry="mesh3d" in payload["tools"])
     )
+    if isinstance(spatial3dgs, dict):
+        payload["spatial3dgs"] = spatial3dgs
+    elif "spatial3dgs" in payload["tools"]:
+        payload["spatial3dgs"] = spatial3dgs_capabilities()
     if isinstance(video, dict):
         payload["video"] = video
     elif "video" in payload["tools"]:

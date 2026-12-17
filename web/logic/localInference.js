@@ -289,16 +289,29 @@ async function ensureHostLocalModelWithSignal(modelId, { onStage, signal } = {})
   }
 }
 
-async function runViaWorker({ modelId, ep, inputName, outputName, dims, tensorData, onStage, signal }) {
+async function runViaWorker({ modelId, ep, inputName, outputName, dims, tensorData, inputs, onStage, signal }) {
   const worker = getWorker()
   if (!worker) throw new Error('当前环境不支持 Web Worker')
   const { ortUrl, wasmDir } = ortPaths()
   const modelUrl = apiUrl(`${routePath('localModelFile')}?id=${encodeURIComponent(modelId)}`)
   const headers = authHeaders()
   const reqId = nextReqId++
-  // 拷贝一份独立 ArrayBuffer 再 Transfer，避免调用方重试同一输入张量时旧 buffer 被 detach。
-  const copy = new Float32Array(tensorData.length)
-  copy.set(tensorData)
+  const copies = []
+  const transfer = []
+  if (inputs && typeof inputs === 'object') {
+    for (const [name, entry] of Object.entries(inputs)) {
+      if (!entry?.data || !Array.isArray(entry.dims)) continue
+      const buf = new Float32Array(entry.data.length)
+      buf.set(entry.data)
+      copies.push({ name, dims: entry.dims, tensorBuffer: buf.buffer })
+      transfer.push(buf.buffer)
+    }
+  } else {
+    const copy = new Float32Array(tensorData.length)
+    copy.set(tensorData)
+    copies.push({ name: inputName, dims, tensorBuffer: copy.buffer })
+    transfer.push(copy.buffer)
+  }
 
   return new Promise((resolve, reject) => {
     let settled = false
@@ -341,9 +354,10 @@ async function runViaWorker({ modelId, ep, inputName, outputName, dims, tensorDa
           inputName,
           outputName,
           dims,
-          tensorBuffer: copy.buffer,
+          tensorBuffer: copies[0]?.tensorBuffer,
+          inputs: copies,
         },
-        [copy.buffer],
+        transfer,
       )
     } catch (error) {
       settle(reject, error)
@@ -351,7 +365,7 @@ async function runViaWorker({ modelId, ep, inputName, outputName, dims, tensorDa
   })
 }
 
-async function runDirectly({ modelId, ep, inputName, outputName, dims, tensorData, onStage, runtimeLoader, modelLoader, signal }) {
+async function runDirectly({ modelId, ep, inputName, outputName, dims, tensorData, inputs, onStage, runtimeLoader, modelLoader, signal }) {
   const cacheKey = `${modelId}:${ep}`
   let entryPromise = directSessions.get(cacheKey)
   if (!entryPromise) {
@@ -378,19 +392,33 @@ async function runDirectly({ modelId, ep, inputName, outputName, dims, tensorDat
   onStage?.({ stage: 'inferring', modelId, ep })
   const resolvedIn = session.inputNames?.[0] || inputName
   const resolvedOut = session.outputNames?.[0] || outputName
-  let tensor = null
+  const tensors = []
   let outputs = null
   try {
-    tensor = new ort.Tensor('float32', tensorData, dims)
-    outputs = await session.run({ [resolvedIn]: tensor })
+    const feeds = {}
+    if (inputs && typeof inputs === 'object') {
+      for (const [name, entry] of Object.entries(inputs)) {
+        if (!entry?.data || !Array.isArray(entry.dims)) continue
+        const t = new ort.Tensor('float32', entry.data, entry.dims)
+        tensors.push(t)
+        feeds[name] = t
+      }
+    } else {
+      const t = new ort.Tensor('float32', tensorData, dims)
+      tensors.push(t)
+      feeds[resolvedIn] = t
+    }
+    outputs = await session.run(feeds)
     throwIfAborted(signal)
     const out = outputs[resolvedOut] || Object.values(outputs)[0]
     if (!out || !out.data) throw new Error('本机模型未返回有效输出张量')
     return { data: Float32Array.from(out.data), dims: out.dims ? [...out.dims] : [] }
   } finally {
-    try {
-      tensor?.dispose?.()
-    } catch {}
+    for (const t of tensors) {
+      try {
+        t?.dispose?.()
+      } catch {}
+    }
     if (outputs) {
       for (const output of Object.values(outputs)) {
         try {
@@ -416,7 +444,7 @@ async function runDirectly({ modelId, ep, inputName, outputName, dims, tensorDat
  * }} options
  */
 export async function runLocalModelCandidates(candidates, options) {
-  const { dims, tensorData, onStage, signal, runtimeLoader, modelLoader, skipEnsure } = options || {}
+  const { dims, tensorData, inputs, onStage, signal, runtimeLoader, modelLoader, skipEnsure } = options || {}
   const useInjected = Boolean(runtimeLoader || modelLoader)
   let lastError = null
 
@@ -437,6 +465,7 @@ export async function runLocalModelCandidates(candidates, options) {
             outputName: spec.input.outputName,
             dims,
             tensorData,
+            inputs,
             onStage,
             runtimeLoader: runtimeLoader || (async () => {
               const { ortUrl, wasmDir } = ortPaths()
@@ -459,6 +488,7 @@ export async function runLocalModelCandidates(candidates, options) {
             outputName: spec.input.outputName,
             dims,
             tensorData,
+            inputs,
             onStage,
             signal,
           })

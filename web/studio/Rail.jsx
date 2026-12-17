@@ -289,8 +289,8 @@ export function Rail(props) {
       {locked ? (
         <div className="ofs-lock-hint" role="note">
           <div className="ofs-lock-head">
-            <Icon name={library.selected?.image?.mediaType === 'mesh3d' ? 'cube' : 'image'} size={12} />
-            <span className="ofs-lock-title">{t(library.selected?.image?.mediaType === 'mesh3d' ? 'studio.mesh3d.title' : 'studio.lock.title')}</span>
+            <Icon name={library.selected?.image?.mediaType === 'mesh3d' || library.selected?.image?.mediaType === 'spatial3dgs' ? 'cube' : 'image'} size={12} />
+            <span className="ofs-lock-title">{t(library.selected?.image?.mediaType === 'mesh3d' ? 'studio.mesh3d.title' : library.selected?.image?.mediaType === 'spatial3dgs' ? 'studio.spatial3dgs.title' : 'studio.lock.title')}</span>
             <button
               type="button"
               className="ofs-lock-action"
@@ -300,7 +300,7 @@ export function Rail(props) {
               {t('studio.rail.newCreation')}
             </button>
           </div>
-          <p className="ofs-lock-body">{t(library.selected?.image?.mediaType === 'mesh3d' ? 'studio.mesh3d.formHint' : 'studio.lock.formHint')}</p>
+          <p className="ofs-lock-body">{t(library.selected?.image?.mediaType === 'mesh3d' ? 'studio.mesh3d.formHint' : library.selected?.image?.mediaType === 'spatial3dgs' ? 'studio.spatial3dgs.formHint' : 'studio.lock.formHint')}</p>
         </div>
       ) : null}
 

@@ -166,6 +166,13 @@ export function artifactExtensionOf(queue, item, job) {
   }
   const mediaType = String(item?.media_type ?? '').toLowerCase()
   if (
+    item?.mediaType === 'spatial3dgs' ||
+    job?.mediaType === 'spatial3dgs'
+  ) {
+    if (String(item?.ext ?? '').toLowerCase() === 'ply') return 'ply'
+    return 'spz'
+  }
+  if (
     mediaType === 'model/gltf-binary' ||
     item?.mediaType === 'mesh3d' ||
     job?.mediaType === 'mesh3d'
@@ -194,6 +201,8 @@ export async function fetchArtifacts(queue, job, remoteJobId, items, { endpoint,
     if (
       (typeof item.image_b64 === 'string' && item.image_b64) ||
       (typeof item.glb_b64 === 'string' && item.glb_b64) ||
+      (typeof item.spz_b64 === 'string' && item.spz_b64) ||
+      (typeof item.ply_b64 === 'string' && item.ply_b64) ||
       (typeof item.video_b64 === 'string' && item.video_b64)
     ) {
       output.push(item)

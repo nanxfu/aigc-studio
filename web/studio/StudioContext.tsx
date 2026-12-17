@@ -29,7 +29,7 @@ export interface StudioUiSlice {
   handoffReceipt: { model?: string; count?: number; ratio?: string; cross?: boolean } | null
   modelPickerRequest: { presetId?: string; variantId?: string } | null
   dismissed: string
-  experimental?: { sketchControl: boolean }
+  experimental?: { sketchControl: boolean; spatial3dgs: boolean }
   setView: (view: StudioUiSlice['view']) => void
   setPanelMode: (mode: StudioUiSlice['panelMode']) => void
   setZoom: (open: boolean) => void

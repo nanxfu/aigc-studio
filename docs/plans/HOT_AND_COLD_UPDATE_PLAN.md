@@ -39,10 +39,10 @@
 
 | 归属 | 仓库目录 / 资产 | 更新通道 | 变更频率 |
 | :--- | :--- | :--- | :--- |
-| **冷更新层（Shell）** | `electron/**`、`build/**`、`package.json`（依赖变更）、`node_modules/**`、`extraResources`（`local-gpu` / `sd-server`）、Electron 二进制、NSIS 脚本 | `electron-updater`（冷更新） | 低 |
-| **热更新层（Bundle）** | `dist/web/**`、`server/**`、`shared/**`、`models/**`、`worker/**`、`mcp/**`、`package.json`（仅版本号/元数据） | Hot Bundle Manager（热更新） | 高 |
+| **冷更新层（Shell）** | `electron/**`、`build/**`、`electron-builder.yml`、Node 运行时 `dependencies` / `optionalDependencies` / `devDependencies.electron`、`extraResources`（`local-gpu` / `sd-server`）、Electron 二进制 | `electron-updater`（冷更新） | 低 |
+| **热更新层（Bundle）** | `dist/web/**`（含通过 `devDependencies` 由 Vite 静态编入浏览器产物的纯前端库）、`server/**`、`shared/**`、`models/**`、`worker/**`、`mcp/**`、`package.json`（版本号/纯前端构建依赖） | Hot Bundle Manager（热更新） | 高 |
 
-> **关键约束**：业务包内不打包 `node_modules/`，也不包含 `electron/` 和 `local-gpu/` 引擎。业务包运行时严格依赖壳层提供的 Node 运行时（`ELECTRON_RUN_AS_NODE=1`）与壳层 `node_modules/`。
+> **关键约束**：业务包内不打包 `node_modules/`，也不包含 `electron/` 和 `local-gpu/` 引擎。业务包运行时严格依赖壳层提供的 Node 运行时（`ELECTRON_RUN_AS_NODE=1`）与壳层 `node_modules/`。**凡只在 `web/**` 导入、由 Vite 完整打入 `dist/web/**` 的浏览器库，应放在 `devDependencies`（而非 `dependencies`）**，避免被静态门禁误判为 Node 运行时冷变更而阻断 `hot-v*` 热更新。
 
 ### 1.2 `SHELL_ABI` 门禁契约
 
@@ -50,7 +50,7 @@
 
 **必须递增 `SHELL_ABI`（即必须发冷更新）的场景**：
 1. `electron/**` 下任意文件发生行为或 IPC 契约变更（尤其是 `preload.cjs`、`native-bridge.mjs`、`server-host.mjs`、`main.mjs` 环境变量契约）；
-2. `package.json` 中 `dependencies` / `optionalDependencies` 发生新增、删除或版本变更（影响 `electron-builder.yml` 随包分发的 `node_modules`）；
+2. `package.json` 中 Node 运行时 `dependencies` / `optionalDependencies` 发生新增、删除或版本变更（影响 `electron-builder.yml` 随包分发的 `node_modules`；纯前端 Vite 包放入 `devDependencies` 不触发此项）；
 3. `devDependencies.electron` 版本升级；
 4. `electron-builder.yml` 的 `extraResources`（如 `local-gpu` 引擎）或 `files` 白名单变更。
 

@@ -45,7 +45,8 @@ export function GalleryCard({
   onDelete,
 }) {
   const item = entry && entry.item ? entry.item : {}
-  const isMesh3d = entry.image.mediaType === 'mesh3d'
+  const isMesh3d = entry.image.mediaType === 'mesh3d' || entry.image.mediaType === 'spatial3dgs'
+  const isSpatial3dgs = entry.image.mediaType === 'spatial3dgs'
   const prompt = item.prompt || ''
   const isWorkshop = Boolean(item.workshop === true || (typeof item.workshopTool === 'string' && item.workshopTool.trim() !== ''))
   const toolId = isWorkshop && WORKSHOP.tools.includes(item.workshopTool) ? item.workshopTool : ''
@@ -98,7 +99,7 @@ export function GalleryCard({
           onClick={openOrPick}
         >
           {isMesh3d ? (
-            <span className="ofs-mesh3d-thumb">{entry.image.previewUrl ? <img src={entry.image.previewUrl} alt={t('studio.mesh3d.convert')} loading="lazy" decoding="async" /> : <Icon name="cube" size={36} />}<span className="ofs-mesh3d-thumb-badge">3D</span></span>
+            <span className="ofs-mesh3d-thumb">{entry.image.previewUrl ? <img src={entry.image.previewUrl} alt={t(isSpatial3dgs ? 'studio.spatial3dgs.badge' : 'studio.mesh3d.convert')} loading="lazy" decoding="async" /> : <Icon name="cube" size={36} />}<span className="ofs-mesh3d-thumb-badge">{isSpatial3dgs ? '3DGS' : '3D'}</span></span>
           ) : entry.image.mediaType === 'video' ? (
             <video
               className="ofs-gallery-video"

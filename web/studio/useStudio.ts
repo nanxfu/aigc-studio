@@ -104,8 +104,12 @@ export function useStudio(props?: Record<string, any>) {
   })
   const appSettingsQuery = useAppSettingsQuery()
   const experimental = React.useMemo(() => {
-    const raw = (appSettingsQuery.data as { experimental?: { sketchControl?: unknown } } | undefined)?.experimental
-    return { sketchControl: raw?.sketchControl === true }
+    const raw = (appSettingsQuery.data as { experimental?: { sketchControl?: unknown; spatial3dgs?: unknown } } | undefined)
+      ?.experimental
+    return {
+      sketchControl: raw?.sketchControl === true,
+      spatial3dgs: raw?.spatial3dgs === true,
+    }
   }, [appSettingsQuery.data])
   const control = useSessionControl({ t, host, ui })
   const { switchProvider, waitForProvider, setVastSessionMode, saving: providerSaving } =
@@ -304,6 +308,7 @@ export function useStudio(props?: Record<string, any>) {
 
   const importLocked =
     library.selected?.image?.mediaType === 'mesh3d' ||
+    library.selected?.image?.mediaType === 'spatial3dgs' ||
     isImportLockedOf(library.workspaceMode === 'work' ? library.selected : null, library.items)
 
   const nav = createStudioNavigation({
@@ -729,6 +734,7 @@ export function useStudio(props?: Record<string, any>) {
     runWorkshopOp: workshop.runWorkshopOp,
     runMesh3d: workshop.runMesh3d,
     runMesh3dPaint: workshop.runMesh3dPaint,
+    runSpatial3dgs: workshop.runSpatial3dgs,
     openMesh3dCreation: workshop.openMesh3dCreation,
     newMesh3dCreation: nav.newMesh3dCreation,
     setMesh3dSource: workshop.setMesh3dSource,
@@ -793,6 +799,7 @@ export function useStudio(props?: Record<string, any>) {
       runWorkshopOp: fn('runWorkshopOp'),
       runMesh3d: fn('runMesh3d'),
       runMesh3dPaint: fn('runMesh3dPaint'),
+      runSpatial3dgs: fn('runSpatial3dgs'),
       openMesh3dCreation: fn('openMesh3dCreation'),
       newMesh3dCreation: fn('newMesh3dCreation'),
       setMesh3dSource: fn('setMesh3dSource'),

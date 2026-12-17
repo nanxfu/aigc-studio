@@ -241,6 +241,8 @@ const CONTENT_TYPES = {
   '.webm': 'video/webm',
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json; charset=utf-8',
+  '.spz': 'application/octet-stream',
+  '.ply': 'application/octet-stream',
   '.bin': 'application/octet-stream',
   '.ktx2': 'image/ktx2',
   '.json': 'application/json; charset=utf-8',

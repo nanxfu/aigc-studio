@@ -744,6 +744,30 @@
     "size": {
       "maxPixels": 4227072
     },
+    "spatial3dgs": {
+      "defaultFormat": "spz",
+      "defaultPrecision": "auto",
+      "formats": [
+        "spz",
+        "ply"
+      ],
+      "maxBytes": 12582912,
+      "maxInputEdge": 1536,
+      "maxOutputBytes": 33554432,
+      "minInputEdge": 256,
+      "models": [
+        {
+          "id": "ml-sharp",
+          "repo": "apple/Sharp"
+        }
+      ],
+      "precisions": [
+        "auto",
+        "bf16",
+        "fp16",
+        "fp32"
+      ]
+    },
     "steps": {
       "max": 60,
       "min": 1
@@ -808,6 +832,13 @@
         "channels": [
           "depth",
           "normal"
+        ],
+        "ldiChannels": [
+          "depth",
+          "normal",
+          "bg_inpaint",
+          "bg_depth",
+          "fg_alpha"
         ],
         "maxBytes": 8388608,
         "maxInputEdge": 1536,

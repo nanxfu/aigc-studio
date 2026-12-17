@@ -103,7 +103,7 @@ export function createStudioNavigation(deps: StudioNavigationDeps) {
   }
 
   function recallTarget(target: any, options: { notice?: boolean } = {}) {
-    if (target?.image?.mediaType === 'mesh3d') return
+    if (target?.image?.mediaType === 'mesh3d' || target?.image?.mediaType === 'spatial3dgs') return
     const notice = options.notice !== false
     if (isBareImportOf(target)) {
       if (form.dirty || form.draftEditing) {

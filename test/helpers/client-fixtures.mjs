@@ -1066,7 +1066,7 @@ export const tracesRunsView = [
  */
 export const appSettingsView = {
   ui: { lang: 'zh', theme: 'system' },
-  experimental: { sketchControl: false },
+  experimental: { sketchControl: false, spatial3dgs: false },
   llm: {
     provider: 'openai',
     baseUrl: 'https://api.example.com/v1',

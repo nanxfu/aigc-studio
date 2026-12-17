@@ -470,6 +470,12 @@ async function main() {
         'depth',
       )
       assert.deepEqual(depth.map((item) => item.channel), [...WORKSHOP.depth.channels])
+      const depthLdi = normalizeWorkshopResults(
+        WORKSHOP.depth.ldiChannels.map((_, index) => ({ index, sha256: `s${index}`, tempPath: `t${index}` })),
+        'depth',
+        { ldi: true },
+      )
+      assert.deepEqual(depthLdi.map((item) => item.channel), [...WORKSHOP.depth.ldiChannels])
     })
 
     await check('normalizeWorkshopResults：数量 / 通道异常显式失败', () => {

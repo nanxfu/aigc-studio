@@ -69,6 +69,7 @@ export const DEFAULT_TELEMETRY = Object.freeze({
 /** 实验特性默认全部关闭；后续新增实验开关统一挂在此段下。 */
 export const DEFAULT_EXPERIMENTAL = Object.freeze({
   sketchControl: false,
+  spatial3dgs: false,
 })
 
 const TELEMETRY_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/
@@ -174,6 +175,7 @@ export function normalizeExperimentalState(raw) {
   const value = isPlainObject(raw) ? raw : {}
   return {
     sketchControl: value.sketchControl === true,
+    spatial3dgs: value.spatial3dgs === true,
   }
 }
 

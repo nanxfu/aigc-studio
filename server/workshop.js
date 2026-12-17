@@ -866,6 +866,14 @@ export async function submitWorkshopOp(ctx, body, queue) {
     }
   }
   let options = steps !== null ? { steps } : null
+  if (op === WORKSHOP.depth.op && body.options && typeof body.options === 'object' && !Array.isArray(body.options)) {
+    if (body.options.ldi !== undefined) {
+      if (typeof body.options.ldi !== 'boolean') {
+        return fail('invalid_request', 'options.ldi 必须是布尔值')
+      }
+      if (body.options.ldi) options = { ...(options || {}), ldi: true }
+    }
+  }
   if (op === WORKSHOP.relight.op) {
     const source = body.options && typeof body.options === 'object' && !Array.isArray(body.options)
       ? body.options

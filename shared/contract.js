@@ -498,7 +498,7 @@ export const VIDEO = {
 }
 
 /** 产物媒体类型（meta.json / HistoryItem / Stage 共用）。旧数据缺省按 image。 */
-export const MEDIA_TYPES = Object.freeze(['image', 'video', 'mesh3d'])
+export const MEDIA_TYPES = Object.freeze(['image', 'video', 'mesh3d', 'spatial3dgs'])
 
 /**
  * 资产工坊（M4.2a / M4.2b）的共享口径：页面工具、复合资产包通道、本机确定性算子与
@@ -615,6 +615,9 @@ export const WORKSHOP = {
       'pixel',
       'tile',
       'depth',
+      'bg_inpaint',
+      'bg_depth',
+      'fg_alpha',
       'relit',
       'depthfx',
       'other',
@@ -744,6 +747,7 @@ export const WORKSHOP = {
     channel: 'depth',
     normalChannel: 'normal',
     channels: Object.freeze(['depth', 'normal']),
+    ldiChannels: Object.freeze(['depth', 'normal', 'bg_inpaint', 'bg_depth', 'fg_alpha']),
     localModel: 'da3-small',
     defaultModel: 'da3mono-large',
     defaultCloudModel: 'da3mono-large',
@@ -1064,6 +1068,40 @@ export const MESH3D = {
 }
 
 /**
+ * 实验性单图前馈 3DGS（Track 2，`tool = 'spatial3dgs'`）：
+ * 与 `MESH3D` 同构的二进制三维产物边界，产物为压缩 `.spz`（兼容 `.ply`），
+ * 不混入 `WORKSHOP.tools` 2D 后处理工具条，受设置页 `experimental.spatial3dgs` 门控。
+ */
+export const SPATIAL3DGS = {
+  op: 'spatial3dgs',
+  defaultModel: 'ml-sharp',
+  models: Object.freeze([
+    {
+      id: 'ml-sharp',
+      repo: 'apple/Sharp',
+      label: 'Apple SHARP',
+      grade: '单图前馈 · 3DGS',
+      license: '非商用研究',
+      licenseKind: 'non-commercial',
+      experimental: true,
+      minVramGb: 6,
+      minFreeVramGb: 4,
+      note: '支持本机 CUDA（FP16/BF16 半精度，>= 6 GB 显存）及云端 GPU · 仅非商用研究 · 输出紧凑 .spz',
+    },
+  ]),
+  formats: Object.freeze(['spz', 'ply']),
+  defaultFormat: 'spz',
+  precisions: Object.freeze(['auto', 'bf16', 'fp16', 'fp32']),
+  defaultPrecision: 'auto',
+  maxInputEdge: 1536,
+  minInputEdge: 256,
+  maxBytes: 12 * 1024 * 1024,
+  maxOutputBytes: 32 * 1024 * 1024,
+  minFreeVramGb: 4,
+  timeoutMs: 300_000,
+}
+
+/**
  * 推理加速开关（阶段十五 Phase C1 脚手架，对应 docs/INFERENCE_ACCELERATION_RESEARCH.md 的 P0 项）。
  *
  * 模型资产 `pipeline.accel` 只允许出现下列布尔键；缺省（整块省略）表示全部关闭，
@@ -1169,6 +1207,7 @@ export const REQUEST_TOOLS = Object.freeze([
   // 已有网格的 PBR 贴图烘焙（Phase 2 两段式工作流第二段）：与 mesh3d 同构，
   // 只多带一份 GLB 网格；落到同一个 outputs/ 归档与版本树。
   'mesh3d-paint',
+  'spatial3dgs',
   'video',
 ])
 
@@ -1923,6 +1962,8 @@ export const ERROR_CODES = {
   // 减面后端报错、写出失败、超时）。与 mesh3d_invalid 分开，客户端才能区分
   // 「源模型坏了」与「后处理环境没装好」。
   mesh3d_optimize_failed: { layer: 'host', status: 500 },
+  // spatial3dgs_invalid：远端返回的 `.spz` / `.ply` 未通过魔数或头部结构校验，落盘前拒绝。
+  spatial3dgs_invalid: { layer: 'host' },
   // ---- Host：应用内用户反馈 ----
   feedback_empty: { layer: 'host', status: 400 },
   feedback_too_long: { layer: 'host', status: 400 },
@@ -2125,7 +2166,7 @@ export const PROTOCOL = {
     // 不单列；Host 请求里的 tool 见 REQUEST_TOOLS（outpaint 由 Host 展开成 generate；
     // remove-bg / pbr / depth / relight 是工坊的 GPU 后处理算子，mesh3d 是图生 3D，
     // 都走同一个远端 job 协议与结果形状）。
-    requestTools: ['generate', 'upscale', 'remove-bg', 'pbr', 'depth', 'relight', 'mesh3d', 'mesh3d-paint', 'video'],
+    requestTools: ['generate', 'upscale', 'remove-bg', 'pbr', 'depth', 'relight', 'mesh3d', 'mesh3d-paint', 'spatial3dgs', 'video'],
     // 原生参考生图（supportsReference）的 job 级载荷形状：Host 以 `referenceImages: [{ image_b64 }]`
     // 下发（数组长度 ≤ limits.referenceImages.maxCount），逐项只认 image_b64——没有 strength /
     // mask 语义，与 `reference`（单图垫图）是两条互斥的请求形状。daemon 侧实现在
@@ -2218,6 +2259,7 @@ export function daemonContract() {
           minInputEdge: WORKSHOP.depth.minInputEdge,
           maxBytes: WORKSHOP.depth.maxBytes,
           channels: WORKSHOP.depth.channels,
+          ldiChannels: WORKSHOP.depth.ldiChannels,
           models: WORKSHOP.depth.models.map((model) => ({
             id: model.id,
             repo: model.repo,
@@ -2261,6 +2303,21 @@ export function daemonContract() {
           // 多视图能力：远端据此拒绝带补视图的请求，前端据此决定是否显示两槽。
           supportsViews: model.supportsViews === true,
           resolutions: model.resolutions,
+        })),
+      },
+      // 单图前馈 3DGS（tool=spatial3dgs，实验特性）：与 mesh3d 同构的二进制边界。
+      spatial3dgs: {
+        maxInputEdge: SPATIAL3DGS.maxInputEdge,
+        minInputEdge: SPATIAL3DGS.minInputEdge,
+        maxBytes: SPATIAL3DGS.maxBytes,
+        maxOutputBytes: SPATIAL3DGS.maxOutputBytes,
+        formats: SPATIAL3DGS.formats,
+        defaultFormat: SPATIAL3DGS.defaultFormat,
+        precisions: SPATIAL3DGS.precisions,
+        defaultPrecision: SPATIAL3DGS.defaultPrecision,
+        models: SPATIAL3DGS.models.map((model) => ({
+          id: model.id,
+          repo: model.repo,
         })),
       },
       // 自托管开源视频（tool=video）：Worker 统一视频骨架校验边界。

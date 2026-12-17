@@ -36,6 +36,7 @@ import { renderDepthFxWebGPU } from '../../logic/depthFxWebGPU.js'
 import { rootOfItem } from '../../logic/lineage.js'
 import { runLocalCutout } from '../../logic/localCutout.js'
 import { runLocalDepth } from '../../logic/localDepth.js'
+import { runLocalLdiEdge } from '../../logic/localInpaint.js'
 import { applyPhysicalRelight } from '../../logic/relight.js'
 import { renderPhysicalRelightWebGPU } from '../../logic/relightWebGPU.js'
 import { jobCountText, jobStatusText } from '../../logic/status.js'
@@ -288,7 +289,7 @@ export function Workshop(props) {
   const libraryGallery = library?.gallery
   const galleryWorks = React.useMemo(() => {
     const gallery = Array.isArray(libraryGallery) ? libraryGallery : []
-    return gallery.filter((entry) => entry && entry.image && !['video', 'mesh3d'].includes(entry.image.mediaType))
+    return gallery.filter((entry) => entry && entry.image && !['video', 'mesh3d', 'spatial3dgs'].includes(entry.image.mediaType))
   }, [libraryGallery])
   const [uploadedWorks, setUploadedWorks] = React.useState([])
   const [savedWorks, setSavedWorks] = React.useState([])
@@ -1048,7 +1049,8 @@ export function Workshop(props) {
     dispatch({ type: 'SET_STATUS', status: '' })
   }
 
-  async function handleComputeDepth(execution = 'edge') {
+  async function handleComputeDepth(execution = 'edge', options = {}) {
+    const ldi = options?.ldi === true
     if (depthBusy) return
     depthCanceledRef.current = false
     if (execution === 'cloud' || execution === 'local') {
@@ -1076,6 +1078,7 @@ export function Workshop(props) {
           provider: compute?.provider,
           model: execution === 'local' ? depthLocalModel : depthCloudModel,
           execution,
+          ...(ldi ? { options: { ldi: true } } : {}),
         })
         if (depthCanceledRef.current) {
           if (response?.ok && response.jobId && compute && typeof compute.cancelJob === 'function') {
@@ -1112,35 +1115,68 @@ export function Workshop(props) {
     setDepthBusy('edge')
     dispatch({ type: 'SET_STATUS', status: t('studio.workshop.depth.loadingLocal') })
     try {
-      const result = await runner({
-        sourcePixels,
-        namespace: workspaceKey,
-        modelId: edgeDepthModel,
-        signal: controller?.signal,
-        onStage(info) {
-          if (!info || depthCanceledRef.current) return
-          if (info.stage === 'downloading') {
-            const total = Number(info.totalBytes) || 0
-            const done = Number(info.downloadedBytes) || 0
-            const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0
-            dispatch({ type: 'SET_STATUS', status: formatText(t('studio.workshop.depth.downloading'), { pct }) })
-          } else if (info.stage === 'inferring') {
-            dispatch({ type: 'SET_STATUS', status: t('studio.workshop.depth.inferring') })
-          }
-        },
-      })
-      if (depthCanceledRef.current || controller?.signal?.aborted) return
-      if (!result?.depth) throw new Error('empty depth')
+      let nextDepth = depthState.depth
+      let nextModelId = depthState.modelId || edgeDepthModel
+      let nextElapsed = depthState.elapsedMs || 0
+      if (!ldi || !nextDepth) {
+        const result = await runner({
+          sourcePixels,
+          namespace: workspaceKey,
+          modelId: edgeDepthModel,
+          signal: controller?.signal,
+          onStage(info) {
+            if (!info || depthCanceledRef.current) return
+            if (info.stage === 'downloading') {
+              const total = Number(info.totalBytes) || 0
+              const done = Number(info.downloadedBytes) || 0
+              const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0
+              dispatch({ type: 'SET_STATUS', status: formatText(t('studio.workshop.depth.downloading'), { pct }) })
+            } else if (info.stage === 'inferring') {
+              dispatch({ type: 'SET_STATUS', status: t('studio.workshop.depth.inferring') })
+            }
+          },
+        })
+        if (depthCanceledRef.current || controller?.signal?.aborted) return
+        if (!result?.depth) throw new Error('empty depth')
+        nextDepth = result.depth
+        nextModelId = result.modelId || edgeDepthModel
+        nextElapsed = result.elapsedMs || 0
+      }
+
+      let ldiResult = null
+      if (ldi) {
+        dispatch({ type: 'SET_STATUS', status: t('studio.workshop.depth.ldiInferring') })
+        ldiResult = await runLocalLdiEdge({
+          sourcePixels,
+          fgDepth: nextDepth,
+          edgeDepthModel,
+          signal: controller?.signal,
+          onStage(info) {
+            if (!info || depthCanceledRef.current) return
+            if (info.stage === 'downloading') {
+              const total = Number(info.totalBytes) || 0
+              const done = Number(info.downloadedBytes) || 0
+              const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0
+              dispatch({ type: 'SET_STATUS', status: formatText(t('studio.workshop.depth.downloading'), { pct }) })
+            }
+          },
+        })
+        if (depthCanceledRef.current || controller?.signal?.aborted) return
+      }
+
       setCompareSpatial(false)
       setShowDepthPreview(false)
       setDepthState({
         key: localDepthKey || `${selectedKey}:local`,
         loading: false,
-        depth: result.depth,
-        normal: normalPixelsFromDepth(result.depth),
+        depth: nextDepth,
+        normal: depthState.normal || normalPixelsFromDepth(nextDepth),
+        bgInpaint: ldiResult?.bgInpaint || null,
+        bgDepth: ldiResult?.bgDepth || null,
+        fgAlpha: ldiResult?.fgAlpha || null,
         source: 'local',
-        modelId: result.modelId || edgeDepthModel,
-        elapsedMs: result.elapsedMs || 0,
+        modelId: nextModelId,
+        elapsedMs: nextElapsed,
         error: '',
       })
       dispatch({ type: 'SET_STATUS', status: '' })
@@ -1511,6 +1547,9 @@ export function Workshop(props) {
           shiftX: savedShiftX,
           shiftY: savedShiftY,
           cameraState: settings.mode === 'parallax' ? 'fixed' : settings.cameraState,
+          bgInpaint: settings.mode === 'parallax' ? depthState.bgInpaint : null,
+          bgDepth: settings.mode === 'parallax' ? depthState.bgDepth : null,
+          fgAlpha: settings.mode === 'parallax' ? depthState.fgAlpha : null,
         }
         const gpuRendered = await renderDepthFxWebGPU(sourcePixels, depthState.depth, {
           ...applyOptions,
@@ -1527,6 +1566,27 @@ export function Workshop(props) {
         if (!data) throw new Error('encode failed')
         const depthData = pixelsToDataUrl(pixelsFromDepth(fullDepth))
         const normalData = pixelsToDataUrl(normalPixels)
+        const bgInpaintData = depthState.bgInpaint ? pixelsToDataUrl(depthState.bgInpaint) : ''
+        const bgDepthData = depthState.bgDepth ? pixelsToDataUrl(pixelsFromDepth(depthState.bgDepth)) : ''
+        let fgAlphaData = ''
+        if (depthState.fgAlpha?.data) {
+          const fw = depthState.fgAlpha.width
+          const fh = depthState.fgAlpha.height
+          const srcA = depthState.fgAlpha.data
+          if (srcA.length >= fw * fh * 4) {
+            fgAlphaData = pixelsToDataUrl(depthState.fgAlpha)
+          } else if (srcA.length >= fw * fh) {
+            const rgba = new Uint8ClampedArray(fw * fh * 4)
+            for (let i = 0; i < fw * fh; i += 1) {
+              const v = Math.max(0, Math.min(255, Math.round((srcA[i] > 1 ? srcA[i] : srcA[i] * 255))))
+              rgba[i * 4] = v
+              rgba[i * 4 + 1] = v
+              rgba[i * 4 + 2] = v
+              rgba[i * 4 + 3] = 255
+            }
+            fgAlphaData = pixelsToDataUrl({ width: fw, height: fh, data: rgba })
+          }
+        }
         nextResult = {
           tool,
           primary: { data, width: rendered.width, height: rendered.height },
@@ -1534,6 +1594,9 @@ export function Workshop(props) {
             { role: 'depthfx', format: 'png', data, label: t('studio.workshop.channel.depthfx'), width: rendered.width, height: rendered.height },
             ...(depthData ? [{ role: 'depth', format: 'png', data: depthData, label: t('studio.workshop.channel.depth'), width: fullDepth.width, height: fullDepth.height }] : []),
             ...(normalData ? [{ role: 'normal', format: 'png', data: normalData, label: t('studio.workshop.channel.normal'), width: normalPixels.width, height: normalPixels.height }] : []),
+            ...(bgInpaintData ? [{ role: 'bg_inpaint', format: 'png', data: bgInpaintData, label: t('studio.workshop.channel.bg_inpaint'), width: depthState.bgInpaint.width, height: depthState.bgInpaint.height }] : []),
+            ...(bgDepthData ? [{ role: 'bg_depth', format: 'png', data: bgDepthData, label: t('studio.workshop.channel.bg_depth'), width: depthState.bgDepth.width, height: depthState.bgDepth.height }] : []),
+            ...(fgAlphaData ? [{ role: 'fg_alpha', format: 'png', data: fgAlphaData, label: t('studio.workshop.channel.fg_alpha'), width: depthState.fgAlpha.width, height: depthState.fgAlpha.height }] : []),
           ],
           meta: {
             ...settings,
@@ -2150,6 +2213,15 @@ export function Workshop(props) {
                 depthCloudModel={depthCloudModel}
                 setDepthCloudModel={setDepthCloudModel}
                 onComputeDepth={handleComputeDepth}
+                spatial3dgsEnabled={ui?.experimental?.spatial3dgs === true}
+                onRunSpatial3dgs={
+                  sourcePath && actions && typeof actions.runSpatial3dgs === 'function'
+                    ? () => {
+                        actions.setWorkshopFocus?.(sourcePath)
+                        return actions.runSpatial3dgs({ sourcePath })
+                      }
+                    : undefined
+                }
                 onUseDepthAsControl={controlFeatureEnabled() ? handleUseDepthAsControl : undefined}
                 onCancelDepth={handleCancelDepth}
                 onClearSpatialPoints={clearSpatialPoints}

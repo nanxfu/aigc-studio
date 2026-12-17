@@ -116,6 +116,44 @@ export function resizePixels(pixels, maxEdge = 512) {
   return { width: targetW, height: targetH, data: out }
 }
 
+export function resizePixelsExact(pixels, targetW, targetH) {
+  if (!pixels?.data || !pixels.width || !pixels.height) return null
+  const srcW = Number(pixels.width)
+  const srcH = Number(pixels.height)
+  if (srcW === targetW && srcH === targetH) {
+    return { width: srcW, height: srcH, data: new Uint8ClampedArray(pixels.data) }
+  }
+  const out = new Uint8ClampedArray(targetW * targetH * 4)
+  const wM1 = srcW - 1
+  const hM1 = srcH - 1
+  for (let y = 0; y < targetH; y += 1) {
+    const sy = Math.min(hM1, Math.max(0, ((y + 0.5) / targetH) * srcH - 0.5))
+    const y0 = Math.floor(sy)
+    const y1 = Math.min(hM1, y0 + 1)
+    const wy = sy - y0
+    for (let x = 0; x < targetW; x += 1) {
+      const sx = Math.min(wM1, Math.max(0, ((x + 0.5) / targetW) * srcW - 0.5))
+      const x0 = Math.floor(sx)
+      const x1 = Math.min(wM1, x0 + 1)
+      const wx = sx - x0
+      const i00 = (y0 * srcW + x0) * 4
+      const i10 = (y0 * srcW + x1) * 4
+      const i01 = (y1 * srcW + x0) * 4
+      const i11 = (y1 * srcW + x1) * 4
+      const w00 = (1 - wx) * (1 - wy)
+      const w10 = wx * (1 - wy)
+      const w01 = (1 - wx) * wy
+      const w11 = wx * wy
+      const dst = (y * targetW + x) * 4
+      out[dst] = Math.round(pixels.data[i00] * w00 + pixels.data[i10] * w10 + pixels.data[i01] * w01 + pixels.data[i11] * w11)
+      out[dst + 1] = Math.round(pixels.data[i00 + 1] * w00 + pixels.data[i10 + 1] * w10 + pixels.data[i01 + 1] * w01 + pixels.data[i11 + 1] * w11)
+      out[dst + 2] = Math.round(pixels.data[i00 + 2] * w00 + pixels.data[i10 + 2] * w10 + pixels.data[i01 + 2] * w01 + pixels.data[i11 + 2] * w11)
+      out[dst + 3] = Math.round(pixels.data[i00 + 3] * w00 + pixels.data[i10 + 3] * w10 + pixels.data[i01 + 3] * w01 + pixels.data[i11 + 3] * w11)
+    }
+  }
+  return { width: targetW, height: targetH, data: out }
+}
+
 /** 把深度场缩放到指定尺寸（双线性）。 */
 export function resizeDepth(depth, width, height) {
   if (!depth || !depth.data) return null
@@ -651,8 +689,33 @@ function sampleBilinearDepthFast(arr, width, wM1, hM1, fx, fy) {
   return top * (1 - wy) + bot * wy
 }
 
+function alphaFieldFromInput(fgAlpha, width, height) {
+  if (!fgAlpha?.data || !fgAlpha.width || !fgAlpha.height) return null
+  const srcW = Number(fgAlpha.width)
+  const srcH = Number(fgAlpha.height)
+  const src = fgAlpha.data
+  const total = srcW * srcH
+  let scalar = null
+  if (src instanceof Float32Array && src.length >= total) {
+    scalar = src
+  } else if (src.length >= total * 4) {
+    scalar = new Float32Array(total)
+    for (let i = 0; i < total; i += 1) {
+      scalar[i] = clamp01(src[i * 4] / 255)
+    }
+  } else if (src.length >= total) {
+    scalar = new Float32Array(total)
+    for (let i = 0; i < total; i += 1) {
+      scalar[i] = clamp01(src[i] > 1 ? src[i] / 255 : src[i])
+    }
+  }
+  if (!scalar) return null
+  if (srcW === width && srcH === height) return scalar
+  return resizeDepth({ width: srcW, height: srcH, data: scalar }, width, height)?.data || null
+}
+
 /**
- * 连续反向视差光线步进（零分配标量热循环 + 双 Int32Array 乒乓背景补洞）。
+ * 连续反向视差光线步进（支持外部 LDI 背景补全与软 Alpha 双层合成，无外部补全时自动退回双 Int32Array JFA 补洞）。
  */
 function applyParallax(source, depth, width, height, settings) {
   const total = width * height
@@ -668,7 +731,28 @@ function applyParallax(source, depth, width, height, settings) {
     out.set(source)
     return out
   }
-  const { bgColor, bgDepth } = buildDisoccludedBackground(source, depth.data, width, height, shiftMag * 1.25)
+  const hasExtBg = Boolean(settings.bgInpaint?.data && settings.bgDepth?.data)
+  let bgColor
+  let bgDepth
+  if (hasExtBg) {
+    const extBg = settings.bgInpaint.width === width && settings.bgInpaint.height === height
+      ? settings.bgInpaint
+      : resizePixelsExact(settings.bgInpaint, width, height)
+    const extBgD = settings.bgDepth.width === width && settings.bgDepth.height === height
+      ? settings.bgDepth
+      : resizeDepth(settings.bgDepth, width, height)
+    if (extBg?.data && extBgD?.data) {
+      bgColor = extBg.data
+      bgDepth = extBgD.data
+    }
+  }
+  const usingLdiBg = Boolean(bgColor && bgDepth)
+  if (!usingLdiBg) {
+    const built = buildDisoccludedBackground(source, depth.data, width, height, shiftMag * 1.25)
+    bgColor = built.bgColor
+    bgDepth = built.bgDepth
+  }
+  const fgAlphaField = usingLdiBg ? alphaFieldFromInput(settings.fgAlpha, width, height) : null
   const steps = Math.min(36, Math.max(16, Math.ceil(shiftMag * 1.4)))
   const stepD = 1 / steps
   const halfStepD = stepD * 0.5
@@ -734,8 +818,17 @@ function applyParallax(source, depth, width, height, settings) {
       let pb = source[fi00 + 2] * fw00 + source[fi10 + 2] * fw10 + source[fi01 + 2] * fw01 + source[fi11 + 2] * fw11
       let pa = source[fi00 + 3] * fw00 + source[fi10 + 3] * fw10 + source[fi01 + 3] * fw01 + source[fi11 + 3] * fw11
 
-      if (!hit || hitEdgeSoft < 0.995) {
-        const bgD = sampleBilinearDepthFast(bgDepth, width, wM1, hM1, x + vx, y + vy)
+      let fgAlpha = 1
+      if (hit && fgAlphaField) {
+        fgAlpha = sampleBilinearDepthFast(fgAlphaField, width, wM1, hM1, hitSrcX, hitSrcY)
+      }
+      const fgCov = hitEdgeSoft * fgAlpha
+      if (!hit || fgCov < 0.995) {
+        let bgD = sampleBilinearDepthFast(bgDepth, width, wM1, hM1, x + vx, y + vy)
+        if (usingLdiBg) {
+          const disp0 = (bgD - 0.5) * 2
+          bgD = sampleBilinearDepthFast(bgDepth, width, wM1, hM1, x + vx * disp0, y + vy * disp0)
+        }
         const bgDisp = (bgD - 0.5) * 2
         const bx = x + vx * bgDisp
         const by = y + vy * bgDisp
@@ -761,7 +854,7 @@ function applyParallax(source, depth, width, height, settings) {
         const bg = bgColor[bi00 + 1] * bw00 + bgColor[bi10 + 1] * bw10 + bgColor[bi01 + 1] * bw01 + bgColor[bi11 + 1] * bw11
         const bb = bgColor[bi00 + 2] * bw00 + bgColor[bi10 + 2] * bw10 + bgColor[bi01 + 2] * bw01 + bgColor[bi11 + 2] * bw11
         const ba = bgColor[bi00 + 3] * bw00 + bgColor[bi10 + 3] * bw10 + bgColor[bi01 + 3] * bw01 + bgColor[bi11 + 3] * bw11
-        const mixW = hit ? (1 - hitEdgeSoft) : 1
+        const mixW = hit ? (1 - fgCov) : 1
         pr += (br - pr) * mixW
         pg += (bg - pg) * mixW
         pb += (bb - pb) * mixW
@@ -803,6 +896,9 @@ export function applyDepthFx(image, depth, options = {}) {
       amplitude: Number(options.amplitude ?? 18),
       shiftX: Number(options.shiftX ?? 0),
       shiftY: Number(options.shiftY ?? 0),
+      bgInpaint: options.bgInpaint,
+      bgDepth: options.bgDepth,
+      fgAlpha: options.fgAlpha,
     })
     return { width, height, data: out, depth: depthField }
   }

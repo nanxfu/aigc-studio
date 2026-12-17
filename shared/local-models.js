@@ -10,7 +10,7 @@
  *  - 客户端（`web/logic/localInference.js`）依此走统一的 Inference Web Worker 执行推理。
  */
 
-/** @typedef {'vision' | 'cutout' | 'depth' | 'upscale'} LocalModelTask */
+/** @typedef {'vision' | 'cutout' | 'depth' | 'inpaint' | 'upscale'} LocalModelTask */
 
 export const LOCAL_MODELS = Object.freeze([
   Object.freeze({
@@ -135,6 +135,35 @@ export const LOCAL_MODELS = Object.freeze([
       outputName: 'predicted_depth',
       outputDepthDirection: 'near-large',
       inputValueRange: 'zero-one',
+    }),
+  }),
+  Object.freeze({
+    id: 'lama-inpaint-fp32',
+    task: 'inpaint',
+    label: 'LaMa Inpainting (FP32 · 本机 CPU)',
+    grade: 'LDI 背景补全',
+    runtime: 'wasm',
+    preferredEps: Object.freeze(['wasm']),
+    repo: 'Carve/LaMa-ONNX',
+    revision: 'c3c0c9e468934d62e79c329e35d82dd09ff8c444',
+    asset: 'lama_fp32.onnx',
+    url: 'https://huggingface.co/Carve/LaMa-ONNX/resolve/c3c0c9e468934d62e79c329e35d82dd09ff8c444/lama_fp32.onnx',
+    sha256: '1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6',
+    bytes: 208_044_816,
+    file: 'lama-inpaint/lama_fp32.onnx',
+    envPathKey: 'AIGC_STUDIO_LOCAL_INPAINT_MODEL',
+    optional: true,
+    license: Object.freeze({
+      name: 'Apache-2.0',
+      kind: 'open',
+      commercial: true,
+    }),
+    input: Object.freeze({
+      width: 512,
+      height: 512,
+      imageInputName: 'image',
+      maskInputName: 'mask',
+      outputName: 'output',
     }),
   }),
   Object.freeze({

@@ -127,6 +127,7 @@ export function normalizeAppSettingsView(view) {
     },
     experimental: {
       sketchControl: objectOf(source.experimental).sketchControl === true,
+      spatial3dgs: objectOf(source.experimental).spatial3dgs === true,
     },
     worker: {
       endpointUrl: textOf(worker.endpointUrl),
@@ -236,6 +237,7 @@ export function experimentalFormOf(view) {
   const experimental = objectOf(view && view.experimental)
   return {
     sketchControl: experimental.sketchControl === true,
+    spatial3dgs: experimental.spatial3dgs === true,
   }
 }
 
@@ -293,6 +295,9 @@ export function buildExperimentalPatch(experimental) {
   const next = {}
   if (typeof source.sketchControl === 'boolean') {
     next.sketchControl = source.sketchControl
+  }
+  if (typeof source.spatial3dgs === 'boolean') {
+    next.spatial3dgs = source.spatial3dgs
   }
   return Object.keys(next).length > 0 ? { experimental: next } : {}
 }

@@ -702,6 +702,8 @@ export function WorkshopParams(props) {
     depthCloudModel,
     setDepthCloudModel,
     onComputeDepth,
+    spatial3dgsEnabled,
+    onRunSpatial3dgs,
     onUseDepthAsControl,
     onCancelDepth,
     onClearSpatialPoints,
@@ -743,7 +745,8 @@ export function WorkshopParams(props) {
     t, computeHardware, depthState, depthBusy, depthExecution, setDepthExecution,
     edgeDepthModel, setEdgeDepthModel,
     depthLocalModel, setDepthLocalModel, depthLocalCapability, depthCloudModel,
-    setDepthCloudModel, onComputeDepth, onUseDepthAsControl, onCancelDepth, disabled, canApply,
+    setDepthCloudModel, onComputeDepth, spatial3dgsEnabled, onRunSpatial3dgs,
+    onUseDepthAsControl, onCancelDepth, disabled, canApply,
   }
   const readout = guideReadout(t, tool, { detected })
   // 说明与控件独立滚动，提交和状态留在固定底部，长内容不推走按钮。
@@ -1570,6 +1573,34 @@ export function WorkshopParams(props) {
           ) : null}
           {depthFx.mode === 'parallax' ? (
             <>
+              <div className="ofs-workshop-pbr-status" data-ready={Boolean(depthState?.bgInpaint && depthState?.bgDepth) ? 'true' : 'false'}>
+                <Icon name="cube" size={13} />
+                <span>{t(depthState?.bgInpaint && depthState?.bgDepth
+                  ? 'studio.workshop.depthFx.ldiReady'
+                  : 'studio.workshop.depthFx.ldiFallback')}</span>
+              </div>
+              {!(depthState?.bgInpaint && depthState?.bgDepth) ? (
+                <button
+                  type="button"
+                  className="ofs-chip"
+                  disabled={disabled || Boolean(depthBusy) || !canApply}
+                  onClick={() => onComputeDepth(depthExecution, { ldi: true })}
+                >
+                  <Icon name="sparkles" size={12} />
+                  {t('studio.workshop.depthFx.runLdi')}
+                </button>
+              ) : null}
+              {spatial3dgsEnabled && typeof onRunSpatial3dgs === 'function' ? (
+                <button
+                  type="button"
+                  className="ofs-chip"
+                  disabled={disabled || Boolean(depthBusy) || !canApply}
+                  onClick={() => onRunSpatial3dgs()}
+                >
+                  <Icon name="cube" size={12} />
+                  {t('studio.spatial3dgs.generateBtn')}
+                </button>
+              ) : null}
               <SegmentedControl
                 ariaLabel={t('studio.workshop.depthFx.cameraState')}
                 options={[

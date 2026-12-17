@@ -367,6 +367,14 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
       getWorkshopCloudProvider: () => settings.current().workshopCloudProvider,
       getWorkshopConfiguredProviders: () => statePayload().workshopConfiguredProviders,
       localWorkshop,
+      getHardwareSnapshot: () => {
+        const hw = hardwareProbe.getCached?.()
+        if (!hw) return null
+        return {
+          ...hw,
+          localWorkshop: localWorkshop.getCachedInfo?.() ?? hw.localWorkshop ?? null,
+        }
+      },
       loraStore: loras,
       getLocalGpuPresets: () => publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env })).configuredPresets,
       isLocalGpuModelReady,

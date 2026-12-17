@@ -8,6 +8,7 @@ import { SettingsSwitch } from './SettingsSwitch.jsx'
 
 export interface ExperimentalFormState {
   sketchControl: boolean
+  spatial3dgs: boolean
 }
 
 export interface SettingsErrorInfo {
@@ -83,6 +84,21 @@ export function SettingsExperimentalSection({
           />
         </div>
         <p className="ofs-settings-hint">{t('settings.experimental.sketchControl.hint')}</p>
+      </div>
+
+      <div className="ofs-settings-row ofs-telemetry-row">
+        <div className="ofs-settings-label-row">
+          <span className="ofs-settings-label">{t('settings.experimental.spatial3dgs.label')}</span>
+          <SettingsSwitch
+            label={t('settings.experimental.spatial3dgs.label')}
+            checked={form.spatial3dgs}
+            disabled={saving}
+            onChange={() => onChange({ spatial3dgs: !form.spatial3dgs })}
+            onText={t('settings.experimental.on')}
+            offText={t('settings.experimental.off')}
+          />
+        </div>
+        <p className="ofs-settings-hint">{t('settings.experimental.spatial3dgs.hint')}</p>
       </div>
 
       <p className="ofs-settings-auto-save" role="status" aria-live="polite">

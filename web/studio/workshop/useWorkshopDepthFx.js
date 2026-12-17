@@ -32,6 +32,9 @@ function emptyDepthState(key = '') {
     loading: false,
     depth: null,
     normal: null,
+    bgInpaint: null,
+    bgDepth: null,
+    fgAlpha: null,
     source: '',
     modelId: '',
     elapsedMs: 0,
@@ -79,6 +82,18 @@ export function useWorkshopDepthFx({
   )
   const normalChannel = React.useMemo(
     () => channelList.find((item) => item.role === 'normal' && item.url) || null,
+    [channelList],
+  )
+  const bgInpaintChannel = React.useMemo(
+    () => channelList.find((item) => item.role === 'bg_inpaint' && item.url) || null,
+    [channelList],
+  )
+  const bgDepthChannel = React.useMemo(
+    () => channelList.find((item) => item.role === 'bg_depth' && item.url) || null,
+    [channelList],
+  )
+  const fgAlphaChannel = React.useMemo(
+    () => channelList.find((item) => item.role === 'fg_alpha' && item.url) || null,
     [channelList],
   )
 
@@ -163,24 +178,51 @@ export function useWorkshopDepthFx({
     writeStoredChoice(EXECUTION_PREF_KEYS.relight, value)
   }
 
-  const channelSyncRef = React.useRef({ depthChannel, normalChannel, depthState, localDepthKey })
-  channelSyncRef.current = { depthChannel, normalChannel, depthState, localDepthKey }
+  const channelSyncRef = React.useRef({
+    depthChannel,
+    normalChannel,
+    bgInpaintChannel,
+    bgDepthChannel,
+    fgAlphaChannel,
+    depthState,
+    localDepthKey,
+  })
+  channelSyncRef.current = {
+    depthChannel,
+    normalChannel,
+    bgInpaintChannel,
+    bgDepthChannel,
+    fgAlphaChannel,
+    depthState,
+    localDepthKey,
+  }
 
   React.useEffect(() => {
     void channelList
     void sourceUrl
     void depthChannel?.url
     void normalChannel?.url
+    void bgInpaintChannel?.url
+    void bgDepthChannel?.url
+    void fgAlphaChannel?.url
     void localDepthKey
     if (!['depth-fx', 'relight'].includes(tool)) return undefined
     const {
       depthChannel: curDepthChannel,
       normalChannel: curNormalChannel,
+      bgInpaintChannel: curBgInpaintChannel,
+      bgDepthChannel: curBgDepthChannel,
+      fgAlphaChannel: curFgAlphaChannel,
       depthState: curDepthState,
       localDepthKey: curLocalDepthKey,
     } = channelSyncRef.current
+    const ldiSig = `${curBgInpaintChannel?.url || ''}|${curBgDepthChannel?.url || ''}|${curFgAlphaChannel?.url || ''}`
     if (curDepthState.depth && curDepthState.key === curLocalDepthKey) return undefined
-    if (curDepthChannel?.url && curDepthState.depth && curDepthState.key === `${selectedKey}:${curDepthChannel.url}`) {
+    if (
+      curDepthChannel?.url
+      && curDepthState.depth
+      && curDepthState.key === `${selectedKey}:${curDepthChannel.url}:${ldiSig}`
+    ) {
       return undefined
     }
     if (!curDepthChannel?.url) {
@@ -197,25 +239,32 @@ export function useWorkshopDepthFx({
         ? previous
         : { ...previous, key: `${selectedKey}:loading`, loading: true, error: '' }
     ))
+    const readChannel = (ch) => {
+      if (!ch?.url) return Promise.resolve(null)
+      return ch.testPixels ? Promise.resolve(ch.testPixels) : pixelsOfUrl(ch.url, { namespace: workspaceKey })
+    }
     Promise.all([
-      curDepthChannel.testPixels
-        ? Promise.resolve(curDepthChannel.testPixels)
-        : pixelsOfUrl(curDepthChannel.url, { namespace: workspaceKey }),
-      curNormalChannel?.url
-        ? (curNormalChannel.testPixels ? Promise.resolve(curNormalChannel.testPixels) : pixelsOfUrl(curNormalChannel.url, { namespace: workspaceKey }))
-        : Promise.resolve(null),
-    ]).then(([depthPixels, normalPixels]) => {
+      readChannel(curDepthChannel),
+      readChannel(curNormalChannel),
+      readChannel(curBgInpaintChannel),
+      readChannel(curBgDepthChannel),
+      readChannel(curFgAlphaChannel),
+    ]).then(([depthPixels, normalPixels, bgInpaintPixels, bgDepthPixels, fgAlphaPixels]) => {
       if (!alive) return
       const depth = depthPixels ? depthMapFromPixels(depthPixels) : null
       if (!depth) {
         setDepthState({ ...emptyDepthState(`${selectedKey}:error`), error: '无法读取 depth 通道' })
         return
       }
+      const bgDepth = bgDepthPixels ? depthMapFromPixels(bgDepthPixels) : null
       setDepthState({
-        key: `${selectedKey}:${curDepthChannel.url}`,
+        key: `${selectedKey}:${curDepthChannel.url}:${ldiSig}`,
         loading: false,
         depth,
         normal: normalPixels || null,
+        bgInpaint: bgInpaintPixels || null,
+        bgDepth: bgDepth || null,
+        fgAlpha: fgAlphaPixels || null,
         source: 'channel',
         modelId: 'channel',
         elapsedMs: 0,
@@ -227,7 +276,19 @@ export function useWorkshopDepthFx({
     return () => {
       alive = false
     }
-  }, [tool, selectedKey, sourceUrl, workspaceKey, depthChannel?.url, normalChannel?.url, localDepthKey, channelList])
+  }, [
+    tool,
+    selectedKey,
+    sourceUrl,
+    workspaceKey,
+    depthChannel?.url,
+    normalChannel?.url,
+    bgInpaintChannel?.url,
+    bgDepthChannel?.url,
+    fgAlphaChannel?.url,
+    localDepthKey,
+    channelList,
+  ])
 
   React.useEffect(() => {
     if (tool !== 'depth-fx' && tool !== 'relight') return undefined
@@ -289,6 +350,9 @@ export function useWorkshopDepthFx({
     const channels = Array.isArray(entry.item?.channels) ? entry.item.channels : []
     const depthUrl = channels.find((item) => item.role === 'depth' && item.url)?.url || ''
     const normalUrl = channels.find((item) => item.role === 'normal' && item.url)?.url || ''
+    const bgInpaintUrl = channels.find((item) => item.role === 'bg_inpaint' && item.url)?.url || ''
+    const bgDepthUrl = channels.find((item) => item.role === 'bg_depth' && item.url)?.url || ''
+    const fgAlphaUrl = channels.find((item) => item.role === 'fg_alpha' && item.url)?.url || ''
     if (!depthUrl) {
       dispatch({ type: 'SET_STATUS', status: t('studio.workshop.depth.failed') })
       setDepthBusy('')
@@ -298,14 +362,21 @@ export function useWorkshopDepthFx({
     Promise.all([
       pixelsOfUrl(depthUrl, { namespace: workspaceKey }),
       normalUrl ? pixelsOfUrl(normalUrl, { namespace: workspaceKey }) : Promise.resolve(null),
-    ]).then(([depthPixels, normalPixels]) => {
+      bgInpaintUrl ? pixelsOfUrl(bgInpaintUrl, { namespace: workspaceKey }) : Promise.resolve(null),
+      bgDepthUrl ? pixelsOfUrl(bgDepthUrl, { namespace: workspaceKey }) : Promise.resolve(null),
+      fgAlphaUrl ? pixelsOfUrl(fgAlphaUrl, { namespace: workspaceKey }) : Promise.resolve(null),
+    ]).then(([depthPixels, normalPixels, bgInpaintPixels, bgDepthPixels, fgAlphaPixels]) => {
       const depth = depthPixels ? depthMapFromPixels(depthPixels) : null
       if (!depth) throw new Error('depth channel unreadable')
+      const bgDepth = bgDepthPixels ? depthMapFromPixels(bgDepthPixels) : null
       setDepthState({
         key: jobContext?.key || localDepthKey || `${selectedKey}:cloud`,
         loading: false,
         depth,
         normal: normalPixels || null,
+        bgInpaint: bgInpaintPixels || null,
+        bgDepth: bgDepth || null,
+        fgAlpha: fgAlphaPixels || null,
         source: jobContext?.execution === 'local' ? 'local-cuda' : 'cloud',
         modelId: entry.item?.presetId || (
           jobContext?.execution === 'local' ? depthLocalModel : depthCloudModel
@@ -364,6 +435,9 @@ export function useWorkshopDepthFx({
         previewPixels,
         rawDepth: depthState.depth,
         normalPixels,
+        bgInpaint: params.depthFx.mode === 'parallax' ? depthState.bgInpaint : null,
+        bgDepth: params.depthFx.mode === 'parallax' ? depthState.bgDepth : null,
+        fgAlpha: params.depthFx.mode === 'parallax' ? depthState.fgAlpha : null,
       }
     }
     const previewEdge = Math.max(WORKSHOP.depthFx.previewMaxEdge, 640)

@@ -545,8 +545,33 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 `
 
 /**
- * Mode 3: 亚像素极线高度场光线追踪（Sub-Pixel Epipolar Raytrace）+ 背墙遮挡剔除 + 水平纯净背景补洞。
- * 步长 <= 0.45px 确保细发丝/肩线零漏采；当光线穿过从背景陡降到前景的背面断崖时直接转交背景补洞纹理。
+ * Pass 0c: 将外部 AI 补全背景（uExtBg）与重估深度（uExtBgDepth）打包为线性空间 rgba16float，
+ * 写入 uBgOut（即 texBgA），直接跳过 JFA 10 轮涂抹补洞。
+ */
+const COMPUTE_PACK_LDI_WGSL = WGSL_COMMON + /* wgsl */ `
+@group(0) @binding(0) var uExtBg: texture_2d<f32>;
+@group(0) @binding(1) var uExtBgDepth: texture_2d<f32>;
+@group(0) @binding(2) var uSamp: sampler;
+@group(0) @binding(3) var<uniform> params: Params;
+@group(0) @binding(4) var outBg: texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let w = u32(params.dims.x);
+  let h = u32(params.dims.y);
+  if (gid.x >= w || gid.y >= h) { return; }
+
+  let uv = (vec2<f32>(f32(gid.x) + 0.5, f32(gid.y) + 0.5)) / params.dims.xy;
+  let col = srgbToLinear(textureSampleLevel(uExtBg, uSamp, uv, 0.0).rgb);
+  let bgDims = vec2<f32>(textureDimensions(uExtBgDepth));
+  let bd = sampleRawDepthBilinear(uExtBgDepth, uv, bgDims);
+  textureStore(outBg, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(col, bd));
+}
+`
+
+/**
+ * Mode 3: 亚像素极线高度场光线追踪（Sub-Pixel Epipolar Raytrace）+ 背墙遮挡剔除 + LDI 双层软边缘合成。
+ * 步长 <= 0.45px 确保细发丝/肩线零漏采；当传入外部补洞背景与前景软遮罩时，自动升级为真双层 Alpha 混合。
  */
 const COMPUTE_PARALLAX_RAY_WGSL = WGSL_COMMON + /* wgsl */ `
 @group(0) @binding(0) var uSource: texture_2d<f32>;
@@ -555,6 +580,57 @@ const COMPUTE_PARALLAX_RAY_WGSL = WGSL_COMMON + /* wgsl */ `
 @group(0) @binding(3) var uSamp: sampler;
 @group(0) @binding(4) var<uniform> params: Params;
 @group(0) @binding(5) var outImage: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(6) var uFgAlpha: texture_2d<f32>;
+
+fn traceBgLayer(
+  rayUv: vec2<f32>,
+  shiftUv: vec2<f32>,
+  steps: i32,
+  dz: f32,
+  tol: f32
+) -> vec4<f32> {
+  let dims = params.dims.xy;
+  let bgMaxC = vec2<i32>(max(i32(dims.x) - 1, 0), max(i32(dims.y) - 1, 0));
+  var prevBgUv = clamp(rayUv - shiftUv, vec2<f32>(0.0), vec2<f32>(1.0));
+  var prevBgS = textureLoad(uBgInpaint, clamp(vec2<i32>(round(prevBgUv * dims - 0.5)), vec2<i32>(0), bgMaxC), 0);
+  var prevBgZ: f32 = 0.0;
+  for (var j: i32 = 1; j <= steps; j = j + 1) {
+    let z = f32(j) * dz;
+    let bUv = clamp(rayUv + shiftUv * ((z - 0.5) * 2.0), vec2<f32>(0.0), vec2<f32>(1.0));
+    let bIdx = clamp(vec2<i32>(round(bUv * dims - 0.5)), vec2<i32>(0), bgMaxC);
+    let bS = textureLoad(uBgInpaint, bIdx, 0);
+    let bd = bS.a;
+    if (z >= bd - 0.002) {
+      if ((z - bd) > tol && (prevBgS.a - bd) > 0.08) {
+        return vec4<f32>(prevBgS.rgb, 1.0);
+      }
+      if (abs(prevBgS.a - bd) <= 0.03) {
+        let denom = (prevBgS.a - bd) + (z - prevBgZ);
+        let frac = clamp((prevBgS.a - prevBgZ) / max(denom, 1e-4), 0.0, 1.0);
+        let finalBgUv = mix(prevBgUv, bUv, frac);
+        let c = clamp(finalBgUv * dims - 0.5, vec2<f32>(0.0), vec2<f32>(bgMaxC));
+        let i0 = vec2<i32>(floor(c));
+        let f = fract(c);
+        let s00 = textureLoad(uBgInpaint, clamp(i0, vec2<i32>(0), bgMaxC), 0);
+        let s10 = textureLoad(uBgInpaint, clamp(i0 + vec2<i32>(1, 0), vec2<i32>(0), bgMaxC), 0);
+        let s01 = textureLoad(uBgInpaint, clamp(i0 + vec2<i32>(0, 1), vec2<i32>(0), bgMaxC), 0);
+        let s11 = textureLoad(uBgInpaint, clamp(i0 + vec2<i32>(1, 1), vec2<i32>(0), bgMaxC), 0);
+        let dMin4 = min(min(s00.a, s10.a), min(s01.a, s11.a));
+        let dMax4 = max(max(s00.a, s10.a), max(s01.a, s11.a));
+        if (dMax4 - dMin4 > 0.12) {
+          return vec4<f32>(textureLoad(uBgInpaint, clamp(vec2<i32>(round(c)), vec2<i32>(0), bgMaxC), 0).rgb, 1.0);
+        }
+        let bCol = mix(mix(s00.rgb, s10.rgb, f.x), mix(s01.rgb, s11.rgb, f.x), f.y);
+        return vec4<f32>(bCol, 0.0);
+      }
+      return vec4<f32>(bS.rgb, 1.0);
+    }
+    prevBgZ = z;
+    prevBgS = bS;
+    prevBgUv = bUv;
+  }
+  return vec4<f32>(prevBgS.rgb, 1.0);
+}
 
 fn traceParallaxSample(
   rayUv: vec2<f32>,
@@ -609,49 +685,19 @@ fn traceParallaxSample(
     let cIdx = clamp(vec2<i32>(round(hitUv * dims - 0.5)), vec2<i32>(0), maxCoord);
     let snapFlag = textureLoad(uCrispDepth, cIdx, 0).g;
     let col = sampleSourceCrispSafe(uSource, uCrispDepth, hitUv, hitD, dims);
+    if (params.parallaxA.w > 1.5) {
+      let alphaDims = vec2<f32>(textureDimensions(uFgAlpha));
+      let fgAlpha = clamp(sampleRawDepthBilinear(uFgAlpha, hitUv, alphaDims), 0.0, 1.0);
+      if (fgAlpha < 0.995) {
+        let bgHit = traceBgLayer(rayUv, shiftUv, steps, dz, tol);
+        let blended = mix(bgHit.rgb, col, fgAlpha);
+        let edgeFlag = max(snapFlag, smoothstep(0.02, 0.98, fgAlpha) * 0.5);
+        return vec4<f32>(blended, edgeFlag);
+      }
+    }
     return vec4<f32>(col, snapFlag);
   }
-  // L1 双层高度场光线追踪（在已抹除前景的 uBgInpaint 上用最近整数纹素步进，平滑区直接子像素双线性返回 0.0 避免叠加 4x RGSS 灰带）：
-  let bgMaxC = vec2<i32>(max(i32(dims.x) - 1, 0), max(i32(dims.y) - 1, 0));
-  var prevBgUv = clamp(rayUv - shiftUv, vec2<f32>(0.0), vec2<f32>(1.0));
-  var prevBgS = textureLoad(uBgInpaint, clamp(vec2<i32>(round(prevBgUv * dims - 0.5)), vec2<i32>(0), bgMaxC), 0);
-  var prevBgZ: f32 = 0.0;
-  for (var j: i32 = 1; j <= steps; j = j + 1) {
-    let z = f32(j) * dz;
-    let bUv = clamp(rayUv + shiftUv * ((z - 0.5) * 2.0), vec2<f32>(0.0), vec2<f32>(1.0));
-    let bIdx = clamp(vec2<i32>(round(bUv * dims - 0.5)), vec2<i32>(0), bgMaxC);
-    let bS = textureLoad(uBgInpaint, bIdx, 0);
-    let bd = bS.a;
-    if (z >= bd - 0.002) {
-      if ((z - bd) > tol && (prevBgS.a - bd) > 0.08) {
-        return vec4<f32>(prevBgS.rgb, 1.0);
-      }
-      if (abs(prevBgS.a - bd) <= 0.03) {
-        let denom = (prevBgS.a - bd) + (z - prevBgZ);
-        let frac = clamp((prevBgS.a - prevBgZ) / max(denom, 1e-4), 0.0, 1.0);
-        let finalBgUv = mix(prevBgUv, bUv, frac);
-        let c = clamp(finalBgUv * dims - 0.5, vec2<f32>(0.0), vec2<f32>(bgMaxC));
-        let i0 = vec2<i32>(floor(c));
-        let f = fract(c);
-        let s00 = textureLoad(uBgInpaint, clamp(i0, vec2<i32>(0), bgMaxC), 0);
-        let s10 = textureLoad(uBgInpaint, clamp(i0 + vec2<i32>(1, 0), vec2<i32>(0), bgMaxC), 0);
-        let s01 = textureLoad(uBgInpaint, clamp(i0 + vec2<i32>(0, 1), vec2<i32>(0), bgMaxC), 0);
-        let s11 = textureLoad(uBgInpaint, clamp(i0 + vec2<i32>(1, 1), vec2<i32>(0), bgMaxC), 0);
-        let dMin4 = min(min(s00.a, s10.a), min(s01.a, s11.a));
-        let dMax4 = max(max(s00.a, s10.a), max(s01.a, s11.a));
-        if (dMax4 - dMin4 > 0.12) {
-          return vec4<f32>(textureLoad(uBgInpaint, clamp(vec2<i32>(round(c)), vec2<i32>(0), bgMaxC), 0).rgb, 1.0);
-        }
-        let bCol = mix(mix(s00.rgb, s10.rgb, f.x), mix(s01.rgb, s11.rgb, f.x), f.y);
-        return vec4<f32>(bCol, 0.0);
-      }
-      return vec4<f32>(bS.rgb, 1.0);
-    }
-    prevBgZ = z;
-    prevBgS = bS;
-    prevBgUv = bUv;
-  }
-  return vec4<f32>(prevBgS.rgb, 1.0);
+  return traceBgLayer(rayUv, shiftUv, steps, dz, tol);
 }
 
 @compute @workgroup_size(8, 8)
@@ -1087,6 +1133,10 @@ const gpu = createWebGpuContext({
       layout: 'auto',
       compute: { module: device.createShaderModule({ code: COMPUTE_BG_FALLBACK_WGSL }), entryPoint: 'main' },
     })
+    const packLdiPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_PACK_LDI_WGSL }), entryPoint: 'main' },
+    })
     const parallaxMpiPipeline = device.createComputePipeline({
       layout: 'auto',
       compute: { module: device.createShaderModule({ code: COMPUTE_PARALLAX_RAY_WGSL }), entryPoint: 'main' },
@@ -1140,6 +1190,7 @@ const gpu = createWebGpuContext({
       bgMaskPipeline,
       bgFloodPipeline,
       bgFallbackPipeline,
+      packLdiPipeline,
       parallaxMpiPipeline,
       fogAtmosPipeline,
       dofCocPipeline,
@@ -1157,6 +1208,8 @@ const gpu = createWebGpuContext({
       depthSig: '',
       normalSig: '',
       bgInpaintedSig: '',
+      extLdiSig: '',
+      fgAlphaSig: '',
     }
   },
 })
@@ -1208,6 +1261,9 @@ function ensureSurfaceResources(state, width, height, rawDepthW, rawDepthH) {
   const texCoc = device.createTexture({ size: [width, height, 1], format: 'rgba16float', usage: storageUsage })
   const texFarBokeh = device.createTexture({ size: [width, height, 1], format: 'rgba16float', usage: storageUsage })
   const texNearBokeh = device.createTexture({ size: [width, height, 1], format: 'rgba16float', usage: storageUsage })
+  const texExtBg = device.createTexture({ size: [width, height, 1], format: 'rgba8unorm', usage: sampleUsage })
+  const texExtBgDepth = device.createTexture({ size: [width, height, 1], format: 'r32float', usage: sampleUsage })
+  const texExtFgAlpha = device.createTexture({ size: [width, height, 1], format: 'r32float', usage: sampleUsage })
   const texOutput = device.createTexture({ size: [width, height, 1], format: 'rgba8unorm', usage: outputUsage })
 
   state.textures = {
@@ -1223,6 +1279,9 @@ function ensureSurfaceResources(state, width, height, rawDepthW, rawDepthH) {
     texCoc,
     texFarBokeh,
     texNearBokeh,
+    texExtBg,
+    texExtBgDepth,
+    texExtFgAlpha,
     texOutput,
   }
   state.halfDims = [bgW, bgH]
@@ -1287,6 +1346,16 @@ function ensureSurfaceResources(state, width, height, rawDepthW, rawDepthH) {
         { binding: 3, resource: texMetaA.createView() },
       ],
     }),
+    bgPackLdi: device.createBindGroup({
+      layout: state.packLdiPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: texExtBg.createView() },
+        { binding: 1, resource: texExtBgDepth.createView() },
+        { binding: 2, resource: state.sampler },
+        { binding: 3, resource: { buffer: state.uniformBuffer } },
+        { binding: 4, resource: texBgA.createView() },
+      ],
+    }),
     bgParallaxMpi: device.createBindGroup({
       layout: state.parallaxMpiPipeline.getBindGroupLayout(0),
       entries: [
@@ -1296,6 +1365,7 @@ function ensureSurfaceResources(state, width, height, rawDepthW, rawDepthH) {
         { binding: 3, resource: state.sampler },
         { binding: 4, resource: { buffer: state.uniformBuffer } },
         { binding: 5, resource: texOutput.createView() },
+        { binding: 6, resource: texExtFgAlpha.createView() },
       ],
     }),
     bgFogAtmos: device.createBindGroup({
@@ -1357,6 +1427,86 @@ function ensureSurfaceResources(state, width, height, rawDepthW, rawDepthH) {
   state.depthSig = ''
   state.normalSig = ''
   state.bgInpaintedSig = ''
+  state.extLdiSig = ''
+  state.fgAlphaSig = ''
+}
+
+function fitFloatField(field, targetW, targetH) {
+  if (!field?.data || !field.width || !field.height) return null
+  const srcW = Number(field.width)
+  const srcH = Number(field.height)
+  const src = field.data
+  const total = srcW * srcH
+  let scalar
+  if (src instanceof Float32Array && src.length >= total) {
+    scalar = src
+  } else if (src.length >= total * 4) {
+    scalar = new Float32Array(total)
+    for (let i = 0; i < total; i += 1) scalar[i] = Math.max(0, Math.min(1, src[i * 4] / 255))
+  } else if (src.length >= total) {
+    scalar = new Float32Array(total)
+    for (let i = 0; i < total; i += 1) scalar[i] = Math.max(0, Math.min(1, src[i] > 1 ? src[i] / 255 : src[i]))
+  } else {
+    return null
+  }
+  if (srcW === targetW && srcH === targetH) return scalar
+  const out = new Float32Array(targetW * targetH)
+  const wM1 = srcW - 1
+  const hM1 = srcH - 1
+  for (let y = 0; y < targetH; y += 1) {
+    const sy = Math.min(hM1, Math.max(0, ((y + 0.5) / targetH) * srcH - 0.5))
+    const y0 = Math.floor(sy)
+    const y1 = Math.min(hM1, y0 + 1)
+    const wy = sy - y0
+    for (let x = 0; x < targetW; x += 1) {
+      const sx = Math.min(wM1, Math.max(0, ((x + 0.5) / targetW) * srcW - 0.5))
+      const x0 = Math.floor(sx)
+      const x1 = Math.min(wM1, x0 + 1)
+      const wx = sx - x0
+      const r0 = y0 * srcW
+      const r1 = y1 * srcW
+      out[y * targetW + x] = (scalar[r0 + x0] * (1 - wx) + scalar[r0 + x1] * wx) * (1 - wy)
+        + (scalar[r1 + x0] * (1 - wx) + scalar[r1 + x1] * wx) * wy
+    }
+  }
+  return out
+}
+
+function fitRgbaBytes(img, targetW, targetH) {
+  if (!img?.data || !img.width || !img.height) return null
+  if (img.width === targetW && img.height === targetH) return img
+  const srcW = Number(img.width)
+  const srcH = Number(img.height)
+  const src = img.data
+  const out = new Uint8ClampedArray(targetW * targetH * 4)
+  const wM1 = srcW - 1
+  const hM1 = srcH - 1
+  for (let y = 0; y < targetH; y += 1) {
+    const sy = Math.min(hM1, Math.max(0, ((y + 0.5) / targetH) * srcH - 0.5))
+    const y0 = Math.floor(sy)
+    const y1 = Math.min(hM1, y0 + 1)
+    const wy = sy - y0
+    for (let x = 0; x < targetW; x += 1) {
+      const sx = Math.min(wM1, Math.max(0, ((x + 0.5) / targetW) * srcW - 0.5))
+      const x0 = Math.floor(sx)
+      const x1 = Math.min(wM1, x0 + 1)
+      const wx = sx - x0
+      const i00 = (y0 * srcW + x0) * 4
+      const i10 = (y0 * srcW + x1) * 4
+      const i01 = (y1 * srcW + x0) * 4
+      const i11 = (y1 * srcW + x1) * 4
+      const w00 = (1 - wx) * (1 - wy)
+      const w10 = wx * (1 - wy)
+      const w01 = (1 - wx) * wy
+      const w11 = wx * wy
+      const dst = (y * targetW + x) * 4
+      out[dst] = Math.round(src[i00] * w00 + src[i10] * w10 + src[i01] * w01 + src[i11] * w11)
+      out[dst + 1] = Math.round(src[i00 + 1] * w00 + src[i10 + 1] * w10 + src[i01 + 1] * w01 + src[i11 + 1] * w11)
+      out[dst + 2] = Math.round(src[i00 + 2] * w00 + src[i10 + 2] * w10 + src[i01 + 2] * w01 + src[i11 + 2] * w11)
+      out[dst + 3] = 255
+    }
+  }
+  return { width: targetW, height: targetH, data: out }
 }
 
 function constantNormalPixels(width, height) {
@@ -1470,6 +1620,42 @@ export async function renderDepthFxWebGPU(image, depth, options = {}) {
     const gridW = Math.min(width, 640)
     const gridH = Math.min(height, 640)
 
+    const hasExtBg = modeStr === 'parallax' && Boolean(options.bgInpaint?.data && options.bgDepth?.data)
+    const hasFgAlpha = hasExtBg && Boolean(options.fgAlpha?.data)
+    const ldiMode = hasExtBg ? (hasFgAlpha ? 2 : 1) : 0
+    if (hasExtBg) {
+      const extSig = `${width}x${height}:${renderBufferKey(options.bgInpaint.data, options.bgInpaint.revision)}|${renderBufferKey(options.bgDepth.data, options.bgDepth.revision)}`
+      if (state.extLdiSig !== extSig) {
+        const fittedBg = fitRgbaBytes(options.bgInpaint, width, height)
+        const fittedBgD = fitFloatField(options.bgDepth, width, height)
+        if (fittedBg?.data && fittedBgD) {
+          writeRgbaTexture(device, textures.texExtBg, fittedBg, width, height)
+          device.queue.writeTexture(
+            { texture: textures.texExtBgDepth },
+            fittedBgD,
+            { bytesPerRow: width * 4 },
+            [width, height, 1],
+          )
+          state.extLdiSig = extSig
+        }
+      }
+      if (hasFgAlpha) {
+        const alphaSig = `${width}x${height}:${renderBufferKey(options.fgAlpha.data, options.fgAlpha.revision)}`
+        if (state.fgAlphaSig !== alphaSig) {
+          const fittedAlpha = fitFloatField(options.fgAlpha, width, height)
+          if (fittedAlpha) {
+            device.queue.writeTexture(
+              { texture: textures.texExtFgAlpha },
+              fittedAlpha,
+              { bytesPerRow: width * 4 },
+              [width, height, 1],
+            )
+            state.fgAlphaSig = alphaSig
+          }
+        }
+      }
+    }
+
     const uData = new Float32Array([
       width, height, rawDepthW, rawDepthH,
       modeIndex, Math.min(MAX_SPATIAL_POINTS, points.length), scale, options.tiltShift === true ? 1 : 0,
@@ -1483,7 +1669,7 @@ export async function renderDepthFxWebGPU(image, depth, options = {}) {
       Math.max(0, Math.min(1, Number(options.focusY ?? 0.5))),
       Number(options.aperture ?? 0.18),
       blurMaxRadius,
-      vx, vy, shiftMag, 0,
+      vx, vy, shiftMag, ldiMode,
     ])
     device.queue.writeBuffer(uniformBuffer, 0, uData)
 
@@ -1503,7 +1689,9 @@ export async function renderDepthFxWebGPU(image, depth, options = {}) {
       if (shiftMag < 0.05) {
         encoder.copyTextureToTexture({ texture: textures.texSource }, { texture: textures.texOutput }, [width, height, 1])
       } else {
-        const pairSig = `${sourceSig}|${depthSig}`
+        const pairSig = hasExtBg
+          ? `ldi:${sourceSig}|${depthSig}|${state.extLdiSig}`
+          : `jfa:${sourceSig}|${depthSig}`
         if (state.bgInpaintedSig !== pairSig) {
           const pCrisp = encoder.beginComputePass()
           pCrisp.setPipeline(state.crispDepthPipeline)
@@ -1517,27 +1705,35 @@ export async function renderDepthFxWebGPU(image, depth, options = {}) {
           pCrisp2.dispatchWorkgroups(wgX, wgY)
           pCrisp2.end()
 
-          const [w0, h0] = state.halfDims
-          const hx = Math.ceil(w0 / 8)
-          const hy = Math.ceil(h0 / 8)
-          const pMask = encoder.beginComputePass()
-          pMask.setPipeline(state.bgMaskPipeline)
-          pMask.setBindGroup(0, bindGroups.bgMask)
-          pMask.dispatchWorkgroups(hx, hy)
-          pMask.end()
+          if (hasExtBg) {
+            const pPackLdi = encoder.beginComputePass()
+            pPackLdi.setPipeline(state.packLdiPipeline)
+            pPackLdi.setBindGroup(0, bindGroups.bgPackLdi)
+            pPackLdi.dispatchWorkgroups(wgX, wgY)
+            pPackLdi.end()
+          } else {
+            const [w0, h0] = state.halfDims
+            const hx = Math.ceil(w0 / 8)
+            const hy = Math.ceil(h0 / 8)
+            const pMask = encoder.beginComputePass()
+            pMask.setPipeline(state.bgMaskPipeline)
+            pMask.setBindGroup(0, bindGroups.bgMask)
+            pMask.dispatchWorkgroups(hx, hy)
+            pMask.end()
 
-          for (let pass = 0; pass < bindGroups.bgFloodPasses.length; pass += 1) {
-            const pFlood = encoder.beginComputePass()
-            pFlood.setPipeline(state.bgFloodPipeline)
-            pFlood.setBindGroup(0, bindGroups.bgFloodPasses[pass])
-            pFlood.dispatchWorkgroups(hx, hy)
-            pFlood.end()
+            for (let pass = 0; pass < bindGroups.bgFloodPasses.length; pass += 1) {
+              const pFlood = encoder.beginComputePass()
+              pFlood.setPipeline(state.bgFloodPipeline)
+              pFlood.setBindGroup(0, bindGroups.bgFloodPasses[pass])
+              pFlood.dispatchWorkgroups(hx, hy)
+              pFlood.end()
+            }
+            const pFallback = encoder.beginComputePass()
+            pFallback.setPipeline(state.bgFallbackPipeline)
+            pFallback.setBindGroup(0, bindGroups.bgFallbackBA)
+            pFallback.dispatchWorkgroups(hx, hy)
+            pFallback.end()
           }
-          const pFallback = encoder.beginComputePass()
-          pFallback.setPipeline(state.bgFallbackPipeline)
-          pFallback.setBindGroup(0, bindGroups.bgFallbackBA)
-          pFallback.dispatchWorkgroups(hx, hy)
-          pFallback.end()
           state.bgInpaintedSig = pairSig
         }
 

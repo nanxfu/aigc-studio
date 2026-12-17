@@ -576,6 +576,7 @@ const FRAG_GL_PARALLAX_RAY = GL_PACK_COMMON + `
 uniform sampler2D u_source;
 uniform sampler2D u_crisp;
 uniform sampler2D u_bgInpaint;
+uniform sampler2D u_fgAlpha;
 uniform vec4 u_dims;
 uniform vec4 u_parallax_a;
 float sampleCrispBilinear(vec2 uv) {
@@ -649,6 +650,46 @@ vec3 sampleSourceSafeGL(vec2 uv, float refD, vec2 texel) {
   }
   return srgbToLin(texture2D(u_source, uv).rgb);
 }
+vec4 traceBgGL(vec2 rayUv, vec2 shiftUv, float stepsF, float dz, float tol, vec2 texel) {
+  vec2 prevBgUv = clamp(rayUv - shiftUv, 0.0, 1.0);
+  vec4 prevBgS = texture2D(u_bgInpaint, prevBgUv);
+  float prevBgZ = 0.0;
+  vec2 dims = max(u_dims.xy, vec2(1.0));
+  for (int j = 1; j <= 192; j++) {
+    if (float(j) > stepsF) break;
+    float z = float(j) * dz;
+    vec2 bUv = clamp(rayUv + shiftUv * ((z - 0.5) * 2.0), 0.0, 1.0);
+    vec4 bS = texture2D(u_bgInpaint, bUv);
+    float bd = bS.a;
+    if (z >= bd - 0.002) {
+      if ((z - bd) > tol && (prevBgS.a - bd) > 0.08) {
+        return vec4(srgbToLin(prevBgS.rgb), 1.0);
+      }
+      if (abs(prevBgS.a - bd) <= 0.03) {
+        float denom = (prevBgS.a - bd) + (z - prevBgZ);
+        float frac = clamp((prevBgS.a - prevBgZ) / max(denom, 1e-4), 0.0, 1.0);
+        vec2 finalBgUv = mix(prevBgUv, bUv, frac);
+        vec2 bc = clamp(finalBgUv * dims - 0.5, vec2(0.0), max(dims - 1.0, vec2(0.0)));
+        vec2 bf = fract(bc);
+        vec2 bbase = (floor(bc) + 0.5) * texel;
+        vec4 s00 = texture2D(u_bgInpaint, clamp(bbase, 0.0, 1.0));
+        vec4 s10 = texture2D(u_bgInpaint, clamp(bbase + vec2(texel.x, 0.0), 0.0, 1.0));
+        vec4 s01 = texture2D(u_bgInpaint, clamp(bbase + vec2(0.0, texel.y), 0.0, 1.0));
+        vec4 s11 = texture2D(u_bgInpaint, clamp(bbase + texel, 0.0, 1.0));
+        if (max(max(s00.a, s10.a), max(s01.a, s11.a)) - min(min(s00.a, s10.a), min(s01.a, s11.a)) > 0.12) {
+          return vec4(srgbToLin(texture2D(u_bgInpaint, clamp(finalBgUv, 0.0, 1.0)).rgb), 1.0);
+        }
+        vec3 bLin = mix(mix(srgbToLin(s00.rgb), srgbToLin(s10.rgb), bf.x), mix(srgbToLin(s01.rgb), srgbToLin(s11.rgb), bf.x), bf.y);
+        return vec4(bLin, 0.0);
+      }
+      return vec4(srgbToLin(bS.rgb), 1.0);
+    }
+    prevBgZ = z;
+    prevBgS = bS;
+    prevBgUv = bUv;
+  }
+  return vec4(srgbToLin(prevBgS.rgb), 1.0);
+}
 vec4 traceRayGL(vec2 rayUv, vec2 shiftUv, float stepsF, float dz, float tol, vec2 texel) {
   vec2 prevUv = clamp(rayUv - shiftUv, 0.0, 1.0);
   float prevD = sampleCrispBilinear(prevUv);
@@ -688,46 +729,17 @@ vec4 traceRayGL(vec2 rayUv, vec2 shiftUv, float stepsF, float dz, float tol, vec
   }
   if (hitValid) {
     float snapFlag = texture2D(u_crisp, clamp(hitUv, 0.0, 1.0)).b;
-    return vec4(sampleSourceSafeGL(hitUv, hitD, texel), snapFlag);
-  }
-  vec2 prevBgUv = clamp(rayUv - shiftUv, 0.0, 1.0);
-  vec4 prevBgS = texture2D(u_bgInpaint, prevBgUv);
-  float prevBgZ = 0.0;
-  vec2 dims = max(u_dims.xy, vec2(1.0));
-  for (int j = 1; j <= 192; j++) {
-    if (float(j) > stepsF) break;
-    float z = float(j) * dz;
-    vec2 bUv = clamp(rayUv + shiftUv * ((z - 0.5) * 2.0), 0.0, 1.0);
-    vec4 bS = texture2D(u_bgInpaint, bUv);
-    float bd = bS.a;
-    if (z >= bd - 0.002) {
-      if ((z - bd) > tol && (prevBgS.a - bd) > 0.08) {
-        return vec4(srgbToLin(prevBgS.rgb), 1.0);
+    vec3 fgCol = sampleSourceSafeGL(hitUv, hitD, texel);
+    if (u_parallax_a.w > 1.5) {
+      float fgAlpha = clamp(texture2D(u_fgAlpha, clamp(hitUv, 0.0, 1.0)).r, 0.0, 1.0);
+      if (fgAlpha < 0.995) {
+        vec4 bgHit = traceBgGL(rayUv, shiftUv, stepsF, dz, tol, texel);
+        return vec4(mix(bgHit.rgb, fgCol, fgAlpha), max(snapFlag, smoothstep(0.02, 0.98, fgAlpha) * 0.5));
       }
-      if (abs(prevBgS.a - bd) <= 0.03) {
-        float denom = (prevBgS.a - bd) + (z - prevBgZ);
-        float frac = clamp((prevBgS.a - prevBgZ) / max(denom, 1e-4), 0.0, 1.0);
-        vec2 finalBgUv = mix(prevBgUv, bUv, frac);
-        vec2 bc = clamp(finalBgUv * dims - 0.5, vec2(0.0), max(dims - 1.0, vec2(0.0)));
-        vec2 bf = fract(bc);
-        vec2 bbase = (floor(bc) + 0.5) * texel;
-        vec4 s00 = texture2D(u_bgInpaint, clamp(bbase, 0.0, 1.0));
-        vec4 s10 = texture2D(u_bgInpaint, clamp(bbase + vec2(texel.x, 0.0), 0.0, 1.0));
-        vec4 s01 = texture2D(u_bgInpaint, clamp(bbase + vec2(0.0, texel.y), 0.0, 1.0));
-        vec4 s11 = texture2D(u_bgInpaint, clamp(bbase + texel, 0.0, 1.0));
-        if (max(max(s00.a, s10.a), max(s01.a, s11.a)) - min(min(s00.a, s10.a), min(s01.a, s11.a)) > 0.12) {
-          return vec4(srgbToLin(texture2D(u_bgInpaint, clamp(finalBgUv, 0.0, 1.0)).rgb), 1.0);
-        }
-        vec3 bLin = mix(mix(srgbToLin(s00.rgb), srgbToLin(s10.rgb), bf.x), mix(srgbToLin(s01.rgb), srgbToLin(s11.rgb), bf.x), bf.y);
-        return vec4(bLin, 0.0);
-      }
-      return vec4(srgbToLin(bS.rgb), 1.0);
     }
-    prevBgZ = z;
-    prevBgS = bS;
-    prevBgUv = bUv;
+    return vec4(fgCol, snapFlag);
   }
-  return vec4(srgbToLin(prevBgS.rgb), 1.0);
+  return traceBgGL(rayUv, shiftUv, stepsF, dz, tol, texel);
 }
 void main() {
   vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);
@@ -960,13 +972,14 @@ function getSurface(width, height, attempt = 0) {
       gl,
       program,
       buffer,
-      textures: [gl.createTexture(), gl.createTexture(), gl.createTexture()],
+      textures: [gl.createTexture(), gl.createTexture(), gl.createTexture(), gl.createTexture()],
       uniforms: null,
       parallaxProgs: null,
       parallaxFbos: null,
       parallaxFboW: 0,
       parallaxFboH: 0,
       parallaxSig: '',
+      fgAlphaSig: '',
       width: 0,
       height: 0,
       sourceSig: '',
@@ -989,8 +1002,61 @@ function getSurface(width, height, attempt = 0) {
     surface.sourceSig = ''
     surface.normalSig = ''
     surface.parallaxSig = ''
+    surface.fgAlphaSig = ''
   }
   return surface
+}
+
+function packExternalBgRgba(bgInpaint, bgDepth, width, height) {
+  const out = new Uint8Array(width * height * 4)
+  const srcW = Number(bgInpaint.width)
+  const srcH = Number(bgInpaint.height)
+  const dW = Number(bgDepth.width)
+  const dH = Number(bgDepth.height)
+  const src = bgInpaint.data
+  const dSrc = bgDepth.data
+  const dTotal = dW * dH
+  const dIsRgba = dSrc.length >= dTotal * 4
+  for (let y = 0; y < height; y += 1) {
+    const sy = Math.min(srcH - 1, Math.max(0, Math.floor(((y + 0.5) / height) * srcH)))
+    const dy = Math.min(dH - 1, Math.max(0, Math.floor(((y + 0.5) / height) * dH)))
+    for (let x = 0; x < width; x += 1) {
+      const sx = Math.min(srcW - 1, Math.max(0, Math.floor(((x + 0.5) / width) * srcW)))
+      const dx = Math.min(dW - 1, Math.max(0, Math.floor(((x + 0.5) / width) * dW)))
+      const sOff = (sy * srcW + sx) * 4
+      const dOff = dy * dW + dx
+      const dVal = dIsRgba ? dSrc[dOff * 4] / 255 : (dSrc[dOff] > 1 ? dSrc[dOff] / 255 : dSrc[dOff])
+      const dst = (y * width + x) * 4
+      out[dst] = src[sOff]
+      out[dst + 1] = src[sOff + 1]
+      out[dst + 2] = src[sOff + 2]
+      out[dst + 3] = Math.max(0, Math.min(255, Math.round(dVal * 255)))
+    }
+  }
+  return out
+}
+
+function packFgAlphaRgba(fgAlpha, width, height) {
+  const out = new Uint8Array(width * height * 4)
+  const srcW = Number(fgAlpha.width)
+  const srcH = Number(fgAlpha.height)
+  const src = fgAlpha.data
+  const total = srcW * srcH
+  const isRgba = src.length >= total * 4
+  for (let y = 0; y < height; y += 1) {
+    const sy = Math.min(srcH - 1, Math.max(0, Math.floor(((y + 0.5) / height) * srcH)))
+    for (let x = 0; x < width; x += 1) {
+      const sx = Math.min(srcW - 1, Math.max(0, Math.floor(((x + 0.5) / width) * srcW)))
+      const sOff = sy * srcW + sx
+      const val = isRgba ? src[sOff * 4] : Math.max(0, Math.min(255, Math.round((src[sOff] > 1 ? src[sOff] : src[sOff] * 255))))
+      const dst = (y * width + x) * 4
+      out[dst] = val
+      out[dst + 1] = val
+      out[dst + 2] = val
+      out[dst + 3] = 255
+    }
+  }
+  return out
 }
 
 /**
@@ -1051,7 +1117,23 @@ export function renderDepthFxWebGL(image, depth, options = {}) {
       const progs = ensureParallaxPipeline(state, width, height)
       if (!progs) return null
       const fbos = state.parallaxFbos
-      const pairSig = `${sourceSig}|${depthSig}`
+      const hasExtBg = Boolean(options.bgInpaint?.data && options.bgDepth?.data)
+      const hasFgAlpha = hasExtBg && Boolean(options.fgAlpha?.data)
+      const ldiMode = hasExtBg ? (hasFgAlpha ? 2 : 1) : 0
+      if (hasFgAlpha) {
+        const alphaSig = `${width}x${height}:${renderBufferKey(options.fgAlpha.data, options.fgAlpha.revision)}`
+        if (state.fgAlphaSig !== alphaSig) {
+          uploadRgba(gl, textures[3], packFgAlphaRgba(options.fgAlpha, width, height), width, height, false)
+          state.fgAlphaSig = alphaSig
+        }
+      } else if (state.fgAlphaSig !== 'white-1x1') {
+        uploadRgba(gl, textures[3], new Uint8Array([255, 255, 255, 255]), 1, 1, false)
+        state.fgAlphaSig = 'white-1x1'
+      }
+      const extSig = hasExtBg
+        ? `ldi:${renderBufferKey(options.bgInpaint.data, options.bgInpaint.revision)}|${renderBufferKey(options.bgDepth.data, options.bgDepth.revision)}`
+        : 'jfa'
+      const pairSig = `${sourceSig}|${depthSig}|${extSig}`
       if (state.parallaxSig !== pairSig) {
         drawQuadPass(gl, progs.refine, buffer, fbos.refined.fbo, width, height, [
           ['u_rawDepth', textures[1]],
@@ -1071,47 +1153,52 @@ export function renderDepthFxWebGL(image, depth, options = {}) {
         ], () => {
           gl.uniform4f(gl.getUniformLocation(progs.crisp, 'u_dims'), width, height, rawDepthW, rawDepthH)
         })
-        drawQuadPass(gl, progs.bgInit, buffer, fbos.bgSrc.fbo, width, height, [
-          ['u_source', textures[0]],
-          ['u_crisp', fbos.crispB.tex],
-        ], () => {
-          gl.uniform4f(gl.getUniformLocation(progs.bgInit, 'u_dims'), width, height, rawDepthW, rawDepthH)
-          gl.uniform1f(gl.getUniformLocation(progs.bgInit, 'u_outMode'), 0.0)
-        })
-        drawQuadPass(gl, progs.bgInit, buffer, fbos.metaA.fbo, width, height, [
-          ['u_source', textures[0]],
-          ['u_crisp', fbos.crispB.tex],
-        ], () => {
-          gl.uniform4f(gl.getUniformLocation(progs.bgInit, 'u_dims'), width, height, rawDepthW, rawDepthH)
-          gl.uniform1f(gl.getUniformLocation(progs.bgInit, 'u_outMode'), 1.0)
-        })
-        const strides = [128, 64, 32, 16, 8, 4, 2, 1]
-        for (let pass = 0; pass < strides.length; pass += 1) {
-          const inMeta = pass % 2 === 0 ? fbos.metaA.tex : fbos.metaB.tex
-          const outFbo = pass % 2 === 0 ? fbos.metaB.fbo : fbos.metaA.fbo
-          drawQuadPass(gl, progs.bgFlood, buffer, outFbo, width, height, [
-            ['u_bgSrc', fbos.bgSrc.tex],
-            ['u_inMeta', inMeta],
+        if (hasExtBg) {
+          uploadRgba(gl, fbos.bgOut.tex, packExternalBgRgba(options.bgInpaint, options.bgDepth, width, height), width, height, true)
+        } else {
+          drawQuadPass(gl, progs.bgInit, buffer, fbos.bgSrc.fbo, width, height, [
+            ['u_source', textures[0]],
+            ['u_crisp', fbos.crispB.tex],
           ], () => {
-            gl.uniform4f(gl.getUniformLocation(progs.bgFlood, 'u_dims'), width, height, rawDepthW, rawDepthH)
-            gl.uniform1f(gl.getUniformLocation(progs.bgFlood, 'u_stride'), strides[pass])
+            gl.uniform4f(gl.getUniformLocation(progs.bgInit, 'u_dims'), width, height, rawDepthW, rawDepthH)
+            gl.uniform1f(gl.getUniformLocation(progs.bgInit, 'u_outMode'), 0.0)
+          })
+          drawQuadPass(gl, progs.bgInit, buffer, fbos.metaA.fbo, width, height, [
+            ['u_source', textures[0]],
+            ['u_crisp', fbos.crispB.tex],
+          ], () => {
+            gl.uniform4f(gl.getUniformLocation(progs.bgInit, 'u_dims'), width, height, rawDepthW, rawDepthH)
+            gl.uniform1f(gl.getUniformLocation(progs.bgInit, 'u_outMode'), 1.0)
+          })
+          const strides = [128, 64, 32, 16, 8, 4, 2, 1]
+          for (let pass = 0; pass < strides.length; pass += 1) {
+            const inMeta = pass % 2 === 0 ? fbos.metaA.tex : fbos.metaB.tex
+            const outFbo = pass % 2 === 0 ? fbos.metaB.fbo : fbos.metaA.fbo
+            drawQuadPass(gl, progs.bgFlood, buffer, outFbo, width, height, [
+              ['u_bgSrc', fbos.bgSrc.tex],
+              ['u_inMeta', inMeta],
+            ], () => {
+              gl.uniform4f(gl.getUniformLocation(progs.bgFlood, 'u_dims'), width, height, rawDepthW, rawDepthH)
+              gl.uniform1f(gl.getUniformLocation(progs.bgFlood, 'u_stride'), strides[pass])
+            })
+          }
+          drawQuadPass(gl, progs.bgResolve, buffer, fbos.bgOut.fbo, width, height, [
+            ['u_bgSrc', fbos.bgSrc.tex],
+            ['u_inMeta', fbos.metaA.tex],
+          ], () => {
+            gl.uniform4f(gl.getUniformLocation(progs.bgResolve, 'u_dims'), width, height, rawDepthW, rawDepthH)
           })
         }
-        drawQuadPass(gl, progs.bgResolve, buffer, fbos.bgOut.fbo, width, height, [
-          ['u_bgSrc', fbos.bgSrc.tex],
-          ['u_inMeta', fbos.metaA.tex],
-        ], () => {
-          gl.uniform4f(gl.getUniformLocation(progs.bgResolve, 'u_dims'), width, height, rawDepthW, rawDepthH)
-        })
         state.parallaxSig = pairSig
       }
       drawQuadPass(gl, progs.ray, buffer, null, width, height, [
         ['u_source', textures[0]],
         ['u_crisp', fbos.crispB.tex],
         ['u_bgInpaint', fbos.bgOut.tex],
+        ['u_fgAlpha', textures[3]],
       ], () => {
         gl.uniform4f(gl.getUniformLocation(progs.ray, 'u_dims'), width, height, rawDepthW, rawDepthH)
-        gl.uniform4f(gl.getUniformLocation(progs.ray, 'u_parallax_a'), vx, vy, shiftMag, 0)
+        gl.uniform4f(gl.getUniformLocation(progs.ray, 'u_parallax_a'), vx, vy, shiftMag, ldiMode)
       })
       gl.finish()
       if (!options.readPixels) return { canvas, pixels: null }

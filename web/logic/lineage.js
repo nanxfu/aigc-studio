@@ -386,7 +386,8 @@ export function buildLineage(input) {
     // 工坊产物同样带 `sourceImage`（挂在来源作品的版本树下），必须排在 img2img 之前，
     // 否则抹除背景 / PBR / 像素对齐会被误标成「整图重绘」。
     const kind = item.mediaType === 'mesh3d'
-      ? 'mesh3d' : item.upscale === true
+      ? 'mesh3d' : item.mediaType === 'spatial3dgs'
+      ? 'spatial3dgs' : item.upscale === true
       ? KIND_UPSCALE
       : item.outpaint === true
         ? KIND_OUTPAINT
@@ -405,9 +406,10 @@ export function buildLineage(input) {
         url: textOf(image.url),
         file: textOf(image.file),
         // 媒体类型（M4.1）：胶片条缩略图据此决定用 <img> 还是 <video>。
-        mediaType: ['video', 'mesh3d'].includes(image.mediaType) ? image.mediaType : 'image',
+        mediaType: ['video', 'mesh3d', 'spatial3dgs'].includes(image.mediaType) ? image.mediaType : 'image',
         previewUrl: textOf(image.previewUrl),
         mesh: image.mesh || null,
+        spatial3dgs: image.spatial3dgs || null,
         duration: image.mediaType === 'video' && Number.isFinite(image.duration) ? image.duration : null,
         width: numberOrNull(image.width),
         height: numberOrNull(image.height),

@@ -12,6 +12,7 @@ import {
   OUTPAINT,
   OUTPAINT_ENGINE,
   PROVIDER_IDS,
+  SPATIAL3DGS,
   UPSCALE,
   VIDEO,
   WORKSHOP,
@@ -36,7 +37,7 @@ import { FULL_VARIANT_ID, resolveVariant, validateVariantSampling } from '../../
 import { normalizeSaladSelection } from '../../shared/salad-preflight.js'
 import { resolveV2aAudioConfig, V2A_AUDIO_PRESETS } from '../../shared/video-audio.js'
 import { normalizeVastOfferSelection } from '../../shared/vast-preflight.js'
-import { workshopCloudProvider, workshopComputeProfileOf } from '../../shared/workshop-compute.js'
+import { evaluateWorkshopCompute, workshopCloudProvider, workshopComputeProfileOf } from '../../shared/workshop-compute.js'
 import { normalizeSaveTo, workspaceRoot } from '../paths.js'
 import { presetById } from '../presets.js'
 import { isCloudApiProvider, } from '../providers/index.js'
@@ -59,6 +60,7 @@ import {
   normalizeMesh3dPaintRequest,
   normalizeReference,
   normalizeReferences,
+  normalizeSpatial3dgsRequest,
   normalizeTool,
   normalizeUpscaleRequest,
   normalizeWorkshopOp,
@@ -792,6 +794,7 @@ export function submitValidated(queue, request = {}, meta = {}) {
     !localWorkshopRequested &&
     !cloudWorkshopRequested &&
     tool !== MESH3D.op &&
+    tool !== SPATIAL3DGS.op &&
     !WORKSHOP_TOOLS.includes(tool)
   ) {
     if (hiresFix) {
@@ -1148,6 +1151,82 @@ export function submitValidated(queue, request = {}, meta = {}) {
     )
     void queue.runNext()
     return { ok: true, job: queue.publicView(meshJob) }
+  }
+
+  // ---- 单图 3DGS 视差（实验特性：tool = spatial3dgs）----
+  if (tool === SPATIAL3DGS.op) {
+    const spatial = normalizeSpatial3dgsRequest({ ...request, tool })
+    if (!spatial.ok) {
+      queue.log.info(
+        `enqueue_rejected code=${spatial.code} tool=spatial3dgs pending=${queue.pending.length}`,
+      )
+      return spatial
+    }
+    const localEngine = queue.options.localWorkshop ?? null
+    const localEngineAvailable = typeof localEngine?.run === 'function'
+    let useLocal = false
+    if (spatial.execution === 'local') {
+      if (!localEngineAvailable) {
+        return { ok: false, code: 'invalid_request', message: '本机 CUDA 执行器不可用，请切换云端。' }
+      }
+      useLocal = true
+    } else if (spatial.execution === 'auto' && localEngineAvailable) {
+      const hw = typeof queue.options.getHardwareSnapshot === 'function'
+        ? queue.options.getHardwareSnapshot()
+        : null
+      if (hw) {
+        const evaluated = evaluateWorkshopCompute(hw, { op: SPATIAL3DGS.op, model: spatial.model })
+        useLocal = evaluated.localEligible === true
+      } else if (hostProvider === 'local-gpu') {
+        useLocal = true
+      }
+    }
+    const spatialParams = {
+      prompt: '',
+      negativePrompt: '',
+      width: null,
+      height: null,
+      steps: 0,
+      cfg: 0,
+      seed: 0,
+      count: 1,
+      format: spatial.format,
+      precision: spatial.precision,
+      reference: { sourcePath: spatial.reference.path || spatial.reference.sourcePath },
+    }
+    let spatialSaveTo = saveTo
+    if (request.saveTo !== undefined && request.saveTo !== null && request.saveTo !== '') {
+      const normalizedSaveTo = normalizeSaveTo(request.saveTo, { defaultExtension: spatial.format })
+      if (!normalizedSaveTo.ok) return normalizedSaveTo
+      spatialSaveTo = normalizedSaveTo.relative
+    }
+    const spatialJob = buildBaseJob(queue, request, jobSource, {
+      creationProvider: hostProvider,
+      provider: useLocal ? 'local-gpu' : resolvedWorkshopProvider,
+      tool: SPATIAL3DGS.op,
+      mediaType: 'spatial3dgs',
+      presetId: spatial.model,
+      params: spatialParams,
+      reference: {
+        path: spatial.reference.path,
+        imageB64: spatial.reference.imageB64,
+        strength: 1,
+      },
+      references: null,
+      spatial3dgsModel: spatial.model,
+      spatial3dgsFormat: spatial.format,
+      spatial3dgsPrecision: spatial.precision,
+      execution: useLocal ? 'local' : 'cloud',
+      saveTo: spatialSaveTo,
+      modelId: spatial.modelRepo,
+    })
+    queue.acceptJob(spatialJob, meta.originalRequest ?? request)
+    queue.trim()
+    queue.log.info(
+      `enqueue jobId=${spatialJob.id} tool=spatial3dgs execution=${useLocal ? 'local' : 'cloud'} model=${spatial.model} format=${spatial.format} precision=${spatial.precision} pending=${queue.pending.length}`,
+    )
+    void queue.runNext()
+    return { ok: true, job: queue.publicView(spatialJob) }
   }
 
   // ---- 已有网格贴 PBR（Phase 2：tool = mesh3d-paint）----

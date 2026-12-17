@@ -160,7 +160,7 @@ function targetOf(entry) {
   const holder = entry && typeof entry === 'object' ? entry : null
   if (!holder) return null
   const image = holder.image && typeof holder.image === 'object' ? holder.image : holder
-  if (image.mediaType === 'mesh3d') return null
+  if (image.mediaType === 'mesh3d' || image.mediaType === 'spatial3dgs') return null
   const path = typeof image.path === 'string' ? image.path.trim() : ''
   if (!path) return null
   const item = holder.item && typeof holder.item === 'object' ? holder.item : null

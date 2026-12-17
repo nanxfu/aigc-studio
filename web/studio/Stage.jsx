@@ -44,6 +44,7 @@ import { MaskEditor } from './stage/MaskEditor.jsx'
 import { OutpaintEditor } from './stage/OutpaintEditor.jsx'
 import { Mesh3DStage } from './stage/Mesh3DStage.jsx'
 import { Mesh3DViewer } from './stage/Mesh3DViewer.jsx'
+import { Spatial3DGSViewer } from './stage/Spatial3DGSViewer.jsx'
 import { useEvaluatePromptAttributionMutation } from '../query/useStageQueries.ts'
 import { pickDefaultTokenIndex, useAttributionStore } from './editor/attributionStore.ts'
 import { AttributionOverlay, decodeAttributionTokens, topTokensAtPoint } from './stage/AttributionOverlay.jsx'
@@ -358,6 +359,8 @@ export function Stage(props) {
   // 视频产物（M4.1）：舞台换成原生 <video> 播放，不参与「相纸 / 显影 / 对比拉帘」那套图片语义。
   const isVideo = Boolean(image && image.mediaType === 'video')
   const isMesh3d = image?.mediaType === 'mesh3d'
+  const isSpatial3dgs = image?.mediaType === 'spatial3dgs'
+  const isSpatial3d = isMesh3d || isSpatial3dgs
   // 导入图焦点隔离（M2.6）：裸导入图与由其直接放大的产物同属「无生成参数」家族，
   // 舞台题注按导入图展示，且不提供「重新生成」（没有可用的原始提示词）。
   const importLocked = Boolean(library && library.importLocked)
@@ -929,7 +932,7 @@ export function Stage(props) {
   const showNewDraft = library.workspaceMode === 'new_draft'
     && (hasGallery || draftCard.pending === true || Boolean(stageJob) || draftCard.explicit === true)
   const showChoose = !editorOpen && !stageJob && !draftCard.pending && (showNewDraft || !image)
-  const showPrint = Boolean(image && !editorOpen && !showNewDraft && !isMesh3d && !isVideo && !(compareOpen && compareUrl))
+  const showPrint = Boolean(image && !editorOpen && !showNewDraft && !isSpatial3d && !isVideo && !(compareOpen && compareUrl))
   React.useLayoutEffect(() => {
     void imageKey
     const img = printImageRef.current
@@ -999,7 +1002,7 @@ export function Stage(props) {
   const draftView = form && form.draftView && typeof form.draftView === 'object' ? form.draftView : null
   const isDraftFork = Boolean(
     image
-    && !isMesh3d
+    && !isSpatial3d
     && !showNewDraft
     && !editorOpen
     && !compareOpen
@@ -1084,7 +1087,7 @@ export function Stage(props) {
   // 避免沿用上一张图的画布尺寸与「已加载」判断（阶段十五 Phase C0）。
   const editorKey = target && target.path ? target.path : 'none'
   useStageTransition(stageRef, editorOpen ? activeTool?.id : compareOpen ? 'compare' : 'view', imageKey,
-    Boolean(image && !isVideo && !isMesh3d && !showNewDraft))
+    Boolean(image && !isVideo && !isSpatial3d && !showNewDraft))
   const outpaintReferenceMaxEdge = imageTool?.preset?.cloud?.outpaint?.maxEdge
     || OUTPAINT_ENGINE.referenceMaxEdge
 
@@ -1237,7 +1240,7 @@ export function Stage(props) {
       onUseReference={() => actions.useAsReference(selected)}
       onRedrawInForm={() => actions?.redrawInForm?.(selected)}
       onAnimate={
-        image && !isVideo && !isMesh3d && actions && typeof actions.animateImage === 'function'
+        image && !isVideo && !isSpatial3d && actions && typeof actions.animateImage === 'function'
           ? () => actions.animateImage(selected)
           : undefined
       }
@@ -1249,6 +1252,16 @@ export function Stage(props) {
         if (actions && typeof actions.openWorkshop === 'function') actions.openWorkshop(selected)
       }}
       onMesh3d={() => actions?.openMesh3dCreation?.(selected)}
+      onSpatial3dgs={
+        ui?.experimental?.spatial3dgs === true &&
+        image &&
+        !isVideo &&
+        !isSpatial3d &&
+        actions &&
+        typeof actions.runSpatial3dgs === 'function'
+          ? () => actions.runSpatial3dgs({ sourcePath: currentImageRelPath || image.path })
+          : undefined
+      }
       />
     </>
   )
@@ -1280,7 +1293,7 @@ export function Stage(props) {
         ) : null}
       </section>
     )
-  } else if (ui.panelMode === 'mesh3d' && !isMesh3d) {
+  } else if (ui.panelMode === 'mesh3d' && !isSpatial3d) {
     content = (
       <section ref={stageRef} className="ofs-stage is-mesh3d is-mesh3d-staging" data-view-enter={viewEnter ? 'true' : undefined}>
         <div className="ofs-figure">
@@ -1298,7 +1311,7 @@ export function Stage(props) {
       </section>
     )
   } else if (stageJob && (showNewDraft || !image)
-    && stageJob.mediaType !== 'video' && stageJob.mediaType !== 'mesh3d'
+    && stageJob.mediaType !== 'video' && stageJob.mediaType !== 'mesh3d' && stageJob.mediaType !== 'spatial3dgs'
     && (!stageJob.tool || stageJob.tool === 'generate')) {
     const fields = stageJob.params || formFields
     const generationIndex = Math.min(stageJob.progress?.done || 0, Math.max(0, (stageJob.progress?.total || 1) - 1))
@@ -1704,7 +1717,7 @@ export function Stage(props) {
     const arrivedPreview = developing ? generationPreviewsRef.current.get(`${item?.jobId}:${resultIndex}`) : null
 
     content = (
-      <section ref={stageRef} className={isMesh3d ? 'ofs-stage is-mesh3d' : isDraftFork ? 'ofs-stage is-draft-fork' : 'ofs-stage'} data-view-enter={viewEnter ? 'true' : undefined}>
+      <section ref={stageRef} className={isSpatial3d ? 'ofs-stage is-mesh3d' : isDraftFork ? 'ofs-stage is-draft-fork' : 'ofs-stage'} data-view-enter={viewEnter ? 'true' : undefined}>
         <figure className={isDraftFork ? 'ofs-figure is-draft-fork' : 'ofs-figure'} style={isDraftFork ? { '--ofs-fork-preview-r': String(forkRatio) } : undefined}>
           <div className="ofs-print-slot" ref={stagePrintRef}>
             {isMesh3d ? (
@@ -1740,6 +1753,13 @@ export function Stage(props) {
                       '',
                   })
                 }
+              />
+            ) : isSpatial3dgs ? (
+              <Spatial3DGSViewer
+                key={imageKey}
+                image={image}
+                t={t}
+                onPreviewSaved={() => library.loadHistory?.()}
               />
             ) : compareOpen && compareUrl ? (
               <CompareSlider
@@ -2036,7 +2056,7 @@ export function Stage(props) {
             ) : null}
 
             <div className="ofs-figure-tools">
-              {!isMesh3d && !isVideo && currentImageRelPath ? (
+              {!isSpatial3d && !isVideo && currentImageRelPath ? (
                 <button
                   type="button"
                   className={`ofs-glass-btn${inspectAttribution ? ' is-on' : ''}${evaluatingAttribution ? ' is-busy' : ''}`}
@@ -2058,7 +2078,7 @@ export function Stage(props) {
                   <Icon name="scan" size={16} />
                 </button>
               ) : null}
-              {!isMesh3d && !isVideo && evaluatingAttribution ? (
+              {!isSpatial3d && !isVideo && evaluatingAttribution ? (
                 <button
                   type="button"
                   className="ofs-glass-btn is-cancel"
@@ -2069,7 +2089,7 @@ export function Stage(props) {
                   <Icon name="close" size={14} />
                 </button>
               ) : null}
-              {!isMesh3d && compareUrl && setCompareOpen ? (
+              {!isSpatial3d && compareUrl && setCompareOpen ? (
                 <button
                   type="button"
                   className={compareOpen ? 'ofs-glass-btn is-on' : 'ofs-glass-btn'}
@@ -2081,7 +2101,7 @@ export function Stage(props) {
                   <Icon name="images" size={16} />
                 </button>
               ) : null}
-              {!isMesh3d ? <button type="button" className="ofs-glass-btn" onClick={openZoom} title={t('studio.stage.zoom')} aria-label={t('studio.stage.zoom')}>
+              {!isSpatial3d ? <button type="button" className="ofs-glass-btn" onClick={openZoom} title={t('studio.stage.zoom')} aria-label={t('studio.stage.zoom')}>
                 <Icon name="expand" size={16} />
               </button> : null}
               <button
@@ -2184,7 +2204,7 @@ export function Stage(props) {
         </figure>
 
         <div className="ofs-stage-foot">
-          {bareImportFamily && !isMesh3d ? (
+          {bareImportFamily && !isSpatial3d ? (
             <p className="ofs-stage-prompt is-import" title={prompt || image.file || undefined}>
               <span className="ofs-stage-import-badge">
                 <Icon name="image" size={12} />
@@ -2197,7 +2217,11 @@ export function Stage(props) {
           )}
           <div className="ofs-stage-meta">
             <span>
-              {isMesh3d ? 'GLB · 3D' : `${image.width || '—'} × ${image.height || '—'}`}
+              {isMesh3d
+                ? 'GLB · 3D'
+                : isSpatial3dgs
+                  ? `${String(image.spatial3dgs?.format || 'spz').toUpperCase()} · 3DGS`
+                  : `${image.width || '—'} × ${image.height || '—'}`}
             </span>
             <span aria-hidden="true">·</span>
             {/* 视频产物（M4.1）：给出片长；生成耗时放到标题提示里，不占正行读数。 */}
@@ -2210,7 +2234,7 @@ export function Stage(props) {
             ) : (
               <span>{formatSeconds(t, image.seconds)}</span>
             )}
-            {!isMesh3d ? <><span aria-hidden="true">·</span><span>
+            {!isSpatial3d ? <><span aria-hidden="true">·</span><span>
               {t('studio.meta.seed')} {image.seed ?? '—'}
             </span></> : null}
             {item && item.provider ? (
@@ -2281,7 +2305,7 @@ export function Stage(props) {
             onConcat={handleConcatShots}
             onClose={exitShotStrip}
           />
-        ) : isMesh3d ? null : dock}
+        ) : isSpatial3d ? null : dock}
 
         {shotPickerOpen ? (
           <WorkPickerModal
@@ -2305,7 +2329,7 @@ export function Stage(props) {
           />
         ) : null}
 
-        {zoomPresence.mounted && !isMesh3d ? (
+        {zoomPresence.mounted && !isSpatial3d ? (
           <Lightbox
             t={t}
             image={image}

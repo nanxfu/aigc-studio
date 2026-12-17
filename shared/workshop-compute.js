@@ -156,6 +156,21 @@ export const WORKSHOP_COMPUTE_PROFILES = Object.freeze({
     tier: 'cloud-only',
     reason: 'RMBG-3.0 需 24 GB+ 显存与新版扩散管线，当前仅规划为高配云端路径',
   }),
+  'spatial3dgs:ml-sharp': profile({
+    id: 'spatial3dgs:ml-sharp',
+    op: 'spatial3dgs',
+    model: 'ml-sharp',
+    tier: 'hybrid-cuda',
+    // 通过 BF16/FP16 半精度推理与权重直接半精度加载，6 GB 级桌面独显即可流畅运行。
+    minTotalVramMb: 6 * MIB - 256,
+    minFreeVramMb: 4 * MIB,
+    minTotalRamMb: 16 * MIB - 512,
+    minFreeRamMb: 4 * MIB,
+    firstTimeDiskBytes: 8 * GIB,
+    cachedDiskBytes: 1 * GIB,
+    runtimeDownloadText: '约 3 GB',
+    modelDownloadText: '约 2.81 GB',
+  }),
 })
 
 /** PBR 旧接口的资源基线；新代码请优先读 `WORKSHOP_COMPUTE_PROFILES`。 */

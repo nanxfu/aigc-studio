@@ -31,7 +31,9 @@ def _pbr_channels():
     return ("albedo", "normal", "roughness", "metallic")
 
 
-def _depth_channels():
+def _depth_channels(ldi: bool = False):
+    if ldi:
+        return ("depth", "normal", "bg_inpaint", "bg_depth", "fg_alpha")
     return ("depth", "normal")
 
 
@@ -85,13 +87,19 @@ def run_pbr(rgb, spec):
 
 
 def run_depth(image, spec):
-    from inference.game_ops import estimate_depth
+    from inference.game_ops import estimate_depth, estimate_depth_ldi
 
+    options = spec.get("options") if isinstance(spec.get("options"), dict) else {}
+    ldi = options.get("ldi") is True
+    repo_id = str(spec.get("modelRepo") or "depth-anything/DA3MONO-LARGE")
+    device = f"cuda:{int(spec['gpuIndex'])}"
     emit("stage", stage="inferring")
+    if ldi:
+        return estimate_depth_ldi(image, depth_repo_id=repo_id, device=device)
     return estimate_depth(
         image,
-        repo_id=str(spec.get("modelRepo") or "depth-anything/DA3MONO-LARGE"),
-        device=f"cuda:{int(spec['gpuIndex'])}",
+        repo_id=repo_id,
+        device=device,
     )
 
 
@@ -128,6 +136,23 @@ def run_cutout(image, spec):
             device=f"cuda:{int(spec['gpuIndex'])}",
         )
     }
+
+
+def run_spatial3dgs_local(image, spec):
+    from inference.spatial3dgs import run_spatial3dgs
+
+    options = spec.get("options") if isinstance(spec.get("options"), dict) else {}
+    output_format = str(options.get("format") or "spz").lower()
+    precision = str(options.get("precision") or "auto").lower()
+    emit("stage", stage="loading")
+    return run_spatial3dgs(
+        image,
+        model_id=str(spec.get("model") or "ml-sharp"),
+        output_format=output_format,
+        device=f"cuda:{int(spec['gpuIndex'])}",
+        precision=precision,
+        report_step=lambda step, _steps: emit("stage", stage="inferring" if step >= 1 else "loading"),
+    )
 
 
 def main():
@@ -171,11 +196,31 @@ def main():
             produced = run_pbr(image, spec)
             channels = _pbr_channels()
         elif tool == "depth":
+            options = spec.get("options") if isinstance(spec.get("options"), dict) else {}
             produced = run_depth(image, spec)
-            channels = _depth_channels()
+            channels = _depth_channels(options.get("ldi") is True)
         elif tool == "relight":
             produced = run_relight(image, spec)
             channels = _relight_channels()
+        elif tool == "spatial3dgs":
+            produced = run_spatial3dgs_local(image, spec)
+            ext = str(produced.get("ext") or "spz")
+            path = output_dir / f"01.{ext}"
+            path.write_bytes(produced["data"])
+            emit(
+                "result",
+                results=[
+                    {
+                        "name": "01",
+                        "ext": ext,
+                        "mediaType": "spatial3dgs",
+                        "path": str(path),
+                        "splats": int(produced.get("splats") or 0),
+                        "precision": str(produced.get("precision") or "auto"),
+                    }
+                ],
+            )
+            return
         else:
             raise ValueError(f"不支持的工坊算子：{tool}")
 

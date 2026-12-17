@@ -1,7 +1,9 @@
 
-import { readFile, } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
-import { LIMITS, MESH3D, OUTPAINT_ENGINE, UPSCALE, VIDEO, WORKSHOP } from '../../shared/contract.js'
+import { LIMITS, MESH3D, OUTPAINT_ENGINE, SPATIAL3DGS, UPSCALE, VIDEO, WORKSHOP } from '../../shared/contract.js'
 import { hiresFixBaseSize } from '../../shared/hires-fix.js'
 import { applyLoraTriggerPrompt, } from '../../shared/game-styles.js'
 import { cloudPresetOfConfig, imageApiVendorOf, } from '../../shared/image-providers.js'
@@ -21,7 +23,7 @@ import {
   resolveReferenceImagesPayload as loadReferenceImagesPayload,
   resolveReferencePayload as loadReferencePayload,
 } from './reference-loader.js'
-import { WORKSHOP_TOOLS, loraWireSpec, normalizeMesh3dResults, normalizeVideoResults, normalizeWorkshopResults, providerGateOf, SESSION_STAGE, sessionStateOf, usesPresetTool } from './protocol.js'
+import { WORKSHOP_TOOLS, loraWireSpec, normalizeMesh3dResults, normalizeSpatial3dgsResults, normalizeVideoResults, normalizeWorkshopResults, providerGateOf, SESSION_STAGE, sessionStateOf, usesPresetTool } from './protocol.js'
 import { emitRunTrace, jobSignalOf, traceMetricsOf } from './progress.js'
 
 
@@ -280,7 +282,7 @@ export async function runJob(queue, job) {
     }
     if (job.cancelRequested) throw new JobCancelled()
 
-    if (WORKSHOP_TOOLS.includes(job.tool) && job.execution === 'local') {
+    if ((WORKSHOP_TOOLS.includes(job.tool) || job.tool === SPATIAL3DGS.op) && job.execution === 'local') {
       await queue.runLocalWorkshop(job)
       return
     }
@@ -371,7 +373,7 @@ export async function runJob(queue, job) {
           job.status = 'waiting-session'
           job.stage = '准备远端会话'
           await startTrackedSession(job.presetId, {
-            initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op ? 'workshop-job' : 'job',
+            initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op || job.tool === SPATIAL3DGS.op ? 'workshop-job' : 'job',
             provider: job.provider,
             variantId: job.variantId,
             runtimePlanBinding: job.runtimePlan,
@@ -404,7 +406,7 @@ export async function runJob(queue, job) {
           }
           if (job.autoStart) {
             await startTrackedSession(job.presetId, {
-              initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op ? 'workshop-job' : 'job',
+              initiator: WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op || job.tool === SPATIAL3DGS.op ? 'workshop-job' : 'job',
               provider: job.provider,
               variantId: job.variantId,
               runtimePlanBinding: job.runtimePlan,
@@ -452,7 +454,7 @@ export async function runJob(queue, job) {
       if (!endpoint || !token) {
         throw Object.assign(new Error('远端连接不可用'), { code: 'session_absent' })
       }
-      if (!cloud && (WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op)) {
+      if (!cloud && (WORKSHOP_TOOLS.includes(job.tool) || job.tool === MESH3D.op || job.tool === SPATIAL3DGS.op)) {
         await queue.session.markWorkshopUse?.()
       }
     }
@@ -539,27 +541,47 @@ export async function runLocalWorkshop(queue, job) {
   const signal = AbortSignal.any([controller.signal, queue.abortController.signal])
   job.status = 'running'
   job.localStage = 'loading'
-  const label = job.tool === WORKSHOP.cutout.op
-    ? '抠图'
-    : job.tool === WORKSHOP.depth.op
-      ? '深度'
-      : job.tool === WORKSHOP.relight.op
-        ? '重打光'
-        : '材质拆解'
+  const label = job.tool === SPATIAL3DGS.op
+    ? '3D 高斯视差'
+    : job.tool === WORKSHOP.cutout.op
+      ? '抠图'
+      : job.tool === WORKSHOP.depth.op
+        ? '深度'
+        : job.tool === WORKSHOP.relight.op
+          ? '重打光'
+          : '材质拆解'
   job.stage = `准备本机${label}`
   job.startedAt = isoNow()
   job.deviceCount = 1
   job.sessionState = 'ready'
   const startedAt = Date.now()
+  let tempSourceDir = null
   try {
-    const source = await resolveOutputPath(queue.ctx, job.reference.path)
-    if (!source) throw Object.assign(new Error('源图不存在'), { code: 'invalid_path' })
+    let sourceAbsolute = null
+    if (job.reference?.path) {
+      const source = await resolveOutputPath(queue.ctx, job.reference.path)
+      if (!source) throw Object.assign(new Error('源图不存在'), { code: 'invalid_path' })
+      sourceAbsolute = source.absolute
+    } else if (typeof job.reference?.imageB64 === 'string' && job.reference.imageB64) {
+      tempSourceDir = await mkdtemp(join(tmpdir(), 'aigc-local-src-'))
+      sourceAbsolute = join(tempSourceDir, 'input.png')
+      await writeFile(sourceAbsolute, Buffer.from(job.reference.imageB64, 'base64'))
+    } else {
+      throw Object.assign(new Error('源图不存在'), { code: 'invalid_path' })
+    }
     const generated = await localEngine.run({
       op: job.tool,
-      model: job.workshopModel ?? job.presetId,
-      sourcePath: source.absolute,
+      model: job.tool === SPATIAL3DGS.op
+        ? (job.spatial3dgsModel ?? job.presetId ?? SPATIAL3DGS.defaultModel)
+        : (job.workshopModel ?? job.presetId),
+      sourcePath: sourceAbsolute,
       steps: job.workshopSteps,
-      options: job.workshopOptions,
+      options: job.tool === SPATIAL3DGS.op
+        ? {
+            format: job.spatial3dgsFormat || SPATIAL3DGS.defaultFormat,
+            precision: job.spatial3dgsPrecision || SPATIAL3DGS.defaultPrecision,
+          }
+        : job.workshopOptions,
       signal,
       onEvent(event) {
         job.localStage = event.stage === 'inferring' ? 'running' : 'loading'
@@ -568,13 +590,18 @@ export async function runLocalWorkshop(queue, job) {
     })
     if (job.cancelRequested || queue.disposed) throw new JobCancelled()
     job.device = generated.device ?? null
-    const results = normalizeWorkshopResults(generated.results, job.tool)
+    const results = job.tool === SPATIAL3DGS.op
+      ? normalizeSpatial3dgsResults(generated.results)
+      : normalizeWorkshopResults(generated.results, job.tool, {
+          ldi: job.workshopOptions?.ldi === true,
+        })
     await queue.persistResult(job, results, { startedAt, modelId: generated.modelId })
   } catch (error) {
     if (signal.aborted || isCancellation(error)) {
       await queue.finalizeCancelled(job, { startedAt, results: [] })
     } else throw error
   } finally {
+    if (tempSourceDir) await rm(tempSourceDir, { recursive: true, force: true }).catch(() => {})
     delete job.localAbortController
   }
 }
@@ -983,7 +1010,7 @@ export async function generate(queue, job) {
   // 高清放大、图生 3D（含 PBR 烘焙）、开源视频与工坊 GPU 算子都固定只出一份
   // （远端是独立分支，不按 count 拆批）。
   const total = tool === 'upscale' || tool === MESH3D.op || tool === MESH3D.paint.op
-    || tool === 'video' || WORKSHOP_TOOLS.includes(tool)
+    || tool === SPATIAL3DGS.op || tool === 'video' || WORKSHOP_TOOLS.includes(tool)
     ? 1
     : params.count
   const results = await queue.retainedResults(job)
@@ -1099,6 +1126,60 @@ export async function generate(queue, job) {
       : response.results
     // 结果归一：数量必须为 1 并补齐 mediaType，落盘侧据此写 01.glb。
     results.push(...normalizeMesh3dResults(prepared))
+    modelId = response.model_id ?? job.modelId
+    job.progress = { done: results.length, total }
+    return { results, modelId, cancelled: job.cancelRequested === true || queue.disposed }
+  }
+
+  if (tool === SPATIAL3DGS.op) {
+    const caps = queue.remoteCapabilities()
+    const remoteTools = caps?.tools
+    if (!Array.isArray(remoteTools) || !remoteTools.includes(SPATIAL3DGS.op)) {
+      throw Object.assign(
+        new Error('当前 Worker 未提供 3DGS 单图视差生成，请更新 Worker 后重试'),
+        { code: 'load_failed' },
+      )
+    }
+    const modelIdSelected = job.spatial3dgsModel ?? job.presetId ?? SPATIAL3DGS.defaultModel
+    const offeredModels = caps?.spatial3dgs?.models
+    if (
+      Array.isArray(offeredModels) &&
+      offeredModels.length > 0 &&
+      !offeredModels.some((item) => item?.id === modelIdSelected)
+    ) {
+      throw Object.assign(
+        new Error(`当前 Worker 未提供 ${modelIdSelected} 3DGS 模型`),
+        { code: 'load_failed' },
+      )
+    }
+    if (!referencePayload?.image_b64) {
+      throw Object.assign(new Error('单图 3DGS 缺少源图'), { code: 'invalid_request' })
+    }
+    if (job.cancelRequested || queue.disposed) {
+      return { results, modelId: null, cancelled: true }
+    }
+    const remainingMs = deadline - Date.now()
+    if (remainingMs <= 0) throw queue.generateTimeoutError(job)
+
+    const format = job.spatial3dgsFormat || SPATIAL3DGS.defaultFormat
+    const precision = job.spatial3dgsPrecision || SPATIAL3DGS.defaultPrecision
+    const payload = {
+      tool: SPATIAL3DGS.op,
+      model: modelIdSelected,
+      jobId: `${job.id}${job.attempt > 1 ? `-a${job.attempt}` : ''}-01`,
+      reference: { image_b64: referencePayload.image_b64 },
+      spatial3dgs: {
+        model: modelIdSelected,
+        format,
+        precision,
+      },
+    }
+    if (binary) payload.result_mode = 'binary'
+    const response = await queue.runRemoteImage(job, payload, { endpoint, token, total, done: 0, remainingMs })
+    const prepared = binary
+      ? await queue.fetchArtifacts(job, job.remoteJobId, response.results, { endpoint, token, signal })
+      : response.results
+    results.push(...normalizeSpatial3dgsResults(prepared))
     modelId = response.model_id ?? job.modelId
     job.progress = { done: results.length, total }
     return { results, modelId, cancelled: job.cancelRequested === true || queue.disposed }
@@ -1352,7 +1433,9 @@ export async function generate(queue, job) {
       : response.results
     // 结果归一：把 channel 按契约顺序排好（inline / binary 两种 result_mode 都覆盖，
     // binary 时 daemon 元数据缺 channel 也能按 artifact 顺序映射回来），再交给 saveJobOutput。
-    results.push(...normalizeWorkshopResults(prepared, tool))
+    results.push(...normalizeWorkshopResults(prepared, tool, {
+      ldi: workshopOptions?.ldi === true,
+    }))
     modelId = response.model_id ?? job.modelId
     job.progress = { done: results.length, total }
     return { results, modelId, cancelled: job.cancelRequested === true || queue.disposed }

@@ -1397,3 +1397,244 @@ def make_ic_light_direction_condition(
     multiplier = 1.0 + influence * (light_rgb[None, None, :] - 1.0) * 0.12
     conditioned_rgb = source_rgb * multiplier
     return Image.fromarray(np.clip(conditioned_rgb * 255.0, 0, 255).astype(np.uint8), mode="RGB")
+
+
+BIG_LAMA_URL = (
+    "https://github.com/enesmsahin/simple-lama-inpainting/releases/download/v0.1.0/big-lama.pt"
+)
+BIG_LAMA_MIN_BYTES = 100 * 1024 * 1024
+
+
+def _ensure_lama_checkpoint() -> Path:
+    """定位或下载 Apache-2.0 ``big-lama.pt`` TorchScript 权重（支持环境变量覆写）。"""
+    import os
+    import urllib.request
+
+    override = (os.environ.get("AIGC_STUDIO_LAMA_MODEL") or "").strip()
+    if override:
+        path = Path(override)
+        if not path.is_file():
+            raise FileNotFoundError(f"LaMa 权重不存在：{path}")
+        return path
+
+    root = _runtime_cache_root("lama-inpaint")
+    root.mkdir(parents=True, exist_ok=True)
+    target = root / "big-lama.pt"
+    if target.is_file() and target.stat().st_size >= BIG_LAMA_MIN_BYTES:
+        return target
+
+    tmp = root / f"big-lama.pt.tmp-{os.getpid()}"
+    try:
+        req = urllib.request.Request(BIG_LAMA_URL, headers={"User-Agent": "aigc-studio"})
+        with urllib.request.urlopen(req, timeout=300) as resp, tmp.open("wb") as handle:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                handle.write(chunk)
+        if tmp.stat().st_size < BIG_LAMA_MIN_BYTES:
+            raise RuntimeError(f"下载的 LaMa 权重不完整（{tmp.stat().st_size} 字节）")
+        tmp.replace(target)
+        return target
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+
+
+def build_ldi_occlusion_mask(fg_alpha, depth_field, *, dilate_px: int | None = None):  # noqa: ANN001, ANN202
+    """联合前景软遮罩与深度断崖，生成用于背景纹理补全的扩边二值掩码（uint8 0/255）。"""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    alpha = np.asarray(fg_alpha, dtype=np.float32)
+    if alpha.ndim == 3:
+        alpha = alpha[..., 0]
+    if alpha.max() > 1.0:
+        alpha = alpha / 255.0
+    depth = np.asarray(depth_field, dtype=np.float32)
+    if depth.shape != alpha.shape:
+        raise ValueError(f"fg_alpha {alpha.shape} 与 depth_field {depth.shape} 尺寸不一致")
+
+    # 3x3 邻域最大远度：若邻域远度明显高于当前像素，说明位于前景遮挡断崖边缘。
+    padded = np.pad(depth, 1, mode="edge")
+    local_max = np.maximum.reduce(
+        [
+            padded[:-2, :-2], padded[:-2, 1:-1], padded[:-2, 2:],
+            padded[1:-1, :-2], padded[1:-1, 1:-1], padded[1:-1, 2:],
+            padded[2:, :-2], padded[2:, 1:-1], padded[2:, 2:],
+        ]
+    )
+    cliff_fg = (local_max - depth) > 0.08
+    fg_core = (alpha > 0.22) | (cliff_fg & (alpha > 0.05))
+    raw_mask = Image.fromarray(np.where(fg_core, 255, 0).astype(np.uint8), mode="L")
+    radius = (
+        max(1, int(dilate_px))
+        if dilate_px is not None
+        else max(8, min(20, int(round(max(alpha.shape) / 64.0))))
+    )
+    kernel = radius * 2 + 1
+    dilated = raw_mask.filter(ImageFilter.MaxFilter(kernel))
+    return np.asarray(dilated, dtype=np.uint8)
+
+
+def align_background_depth(fg_depth, raw_bg_depth, mask):  # noqa: ANN001, ANN202
+    """将补全背景的估深仿射对齐到原图深度坐标系（0=近，1=远），并平滑过渡掩码边界。"""
+    import numpy as np
+    from PIL import Image, ImageFilter
+
+    fg = np.asarray(fg_depth, dtype=np.float32)
+    bg = np.asarray(raw_bg_depth, dtype=np.float32)
+    mask_bool = np.asarray(mask, dtype=np.float32) > 0.5
+    if fg.shape != bg.shape or fg.shape != mask_bool.shape:
+        raise ValueError("fg_depth、raw_bg_depth 与 mask 尺寸必须一致")
+
+    valid = (~mask_bool) & np.isfinite(fg) & np.isfinite(bg)
+    if int(np.count_nonzero(valid)) >= 16:
+        x = bg[valid]
+        y = fg[valid]
+        var_x = float(np.var(x))
+        if var_x > 1e-6:
+            scale = float(np.cov(x, y, ddof=0)[0, 1] / var_x)
+            scale = max(0.25, min(4.0, scale))
+            shift = float(np.median(y - scale * x))
+        else:
+            scale = 1.0
+            shift = float(np.median(y - x))
+        aligned = np.clip(bg * scale + shift, 0.0, 1.0)
+    else:
+        aligned = np.clip(bg, 0.0, 1.0)
+
+    # 仅在掩码内使用重估深度，掩码外保持原图背景深度，并在边界做轻量羽化消除接缝。
+    mask_u8 = Image.fromarray(np.where(mask_bool, 255, 0).astype(np.uint8), mode="L")
+    blend = np.asarray(mask_u8.filter(ImageFilter.BoxBlur(2)), dtype=np.float32) / 255.0
+    blended = fg * (1.0 - blend) + aligned * blend
+    return np.clip(blended, 0.0, 1.0).astype(np.float32)
+
+
+def inpaint_lama(img, mask_img, *, device: str | None = None):  # noqa: ANN001, ANN202
+    """使用 ``big-lama.pt`` 补全被前景遮挡的背景区域，掩码外保留原图像素。"""
+    import numpy as np
+    import torch
+    from PIL import Image, ImageFilter
+
+    target_device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    rgb = img.convert("RGB")
+    src_w, src_h = rgb.size
+    max_edge = 1536
+    scale = min(1.0, float(max_edge) / float(max(src_w, src_h))) if max(src_w, src_h) > max_edge else 1.0
+    work_size = (max(8, int(round(src_w * scale))), max(8, int(round(src_h * scale)))) if scale < 1.0 else (src_w, src_h)
+    work_rgb = rgb.resize(work_size, Image.Resampling.LANCZOS) if scale < 1.0 else rgb
+    work_mask_l = mask_img.convert("L").resize(work_size, Image.Resampling.NEAREST)
+    arr = np.asarray(work_rgb, dtype=np.float32) / 255.0
+    mask_arr = (np.asarray(work_mask_l, dtype=np.float32) > 127.5).astype(np.float32)
+    if not np.any(mask_arr > 0):
+        return rgb.copy()
+
+    h, w = arr.shape[:2]
+    pad_h = (8 - (h % 8)) % 8
+    pad_w = (8 - (w % 8)) % 8
+    chw = np.transpose(arr, (2, 0, 1))
+    chw_pad = np.pad(chw, ((0, 0), (0, pad_h), (0, pad_w)), mode="symmetric")
+    m_pad = np.pad(mask_arr[None, :, :], ((0, 0), (0, pad_h), (0, pad_w)), mode="symmetric")
+
+    ckpt = _ensure_lama_checkpoint()
+    model = torch.jit.load(str(ckpt), map_location=target_device)
+    model.eval()
+    try:
+        img_t = torch.from_numpy(chw_pad).unsqueeze(0).to(device=target_device, dtype=torch.float32)
+        msk_t = torch.from_numpy(m_pad).unsqueeze(0).to(device=target_device, dtype=torch.float32)
+        with torch.inference_mode():
+            if target_device.startswith("cuda"):
+                try:
+                    amp_dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+                    with torch.amp.autocast("cuda", dtype=amp_dtype):
+                        out = model(img_t, msk_t)
+                except Exception:
+                    out = model(img_t, msk_t)
+            else:
+                out = model(img_t, msk_t)
+        pred = out[0, :, :h, :w].float().permute(1, 2, 0).detach().cpu().numpy()
+        pred_u8 = np.clip(pred * 255.0, 0.0, 255.0).astype(np.uint8)
+        pred_pil = Image.fromarray(pred_u8, mode="RGB")
+        if pred_pil.size != rgb.size:
+            pred_pil = pred_pil.resize(rgb.size, Image.Resampling.LANCZOS)
+        # 掩码外部保留原图像素，边界处 1px 羽化避免接缝。
+        full_mask = mask_img.convert("L").resize(rgb.size, Image.Resampling.NEAREST)
+        soft_mask = np.asarray(full_mask.filter(ImageFilter.BoxBlur(1)), dtype=np.float32) / 255.0
+        comp = np.asarray(rgb, dtype=np.float32) * (1.0 - soft_mask[:, :, None]) + np.asarray(pred_pil, dtype=np.float32) * soft_mask[:, :, None]
+        return Image.fromarray(np.clip(comp, 0.0, 255.0).astype(np.uint8), mode="RGB")
+    finally:
+        del model
+        if target_device.startswith("cuda") and torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+
+def estimate_depth_ldi(
+    img,
+    *,
+    depth_repo_id: str = "depth-anything/DA3MONO-LARGE",
+    cutout_repo_id: str = "ZhengPeng7/BiRefNet",
+    device: str | None = None,
+) -> dict[str, object]:
+    """LDI 双层深度管线：产出 ``depth`` / ``normal`` / ``bg_inpaint`` / ``bg_depth`` / ``fg_alpha``。"""
+    import gc
+
+    import numpy as np
+    import torch
+    from PIL import Image
+
+    from typing import Any, cast
+
+    target_device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    rgb = img.convert("RGB")
+
+    # 1) 原始前景+背景深度与法线
+    fg_est = estimate_depth(rgb, repo_id=depth_repo_id, device=target_device)
+    depth_pil = cast(Any, fg_est["depth"])
+    normal_pil = fg_est["normal"]
+    fg_field = 1.0 - np.asarray(depth_pil.convert("L"), dtype=np.float32) / 255.0
+    gc.collect()
+    if target_device.startswith("cuda") and torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    # 2) 前景软 Alpha 遮罩（BiRefNet）
+    rgba_cutout = run_birefnet_cutout(rgb, repo_id=cutout_repo_id, device=target_device)
+    fg_alpha_pil = rgba_cutout.getchannel("A")
+    rgba_cutout.close()
+    gc.collect()
+    if target_device.startswith("cuda") and torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    # 3) 联合掩码 + LaMa 补全背景纹理
+    occ_mask_arr = build_ldi_occlusion_mask(np.asarray(fg_alpha_pil, dtype=np.float32) / 255.0, fg_field)
+    occ_mask_pil = Image.fromarray(occ_mask_arr, mode="L")
+    bg_inpaint_pil = inpaint_lama(rgb, occ_mask_pil, device=target_device)
+    gc.collect()
+    if target_device.startswith("cuda") and torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+    # 4) 对补全背景重新估深并尺度对齐到原图深度坐标系
+    bg_est = estimate_depth(bg_inpaint_pil, repo_id=depth_repo_id, device=target_device)
+    raw_bg_pil = cast(Any, bg_est["depth"])
+    raw_bg_field = 1.0 - np.asarray(raw_bg_pil.convert("L"), dtype=np.float32) / 255.0
+    aligned_bg_field = align_background_depth(fg_field, raw_bg_field, occ_mask_arr)
+    bg_depth_pil = Image.fromarray(
+        np.clip((1.0 - aligned_bg_field) * 255.0, 0.0, 255.0).astype(np.uint8),
+        mode="L",
+    )
+    close_raw = getattr(raw_bg_pil, "close", None)
+    if callable(close_raw):
+        close_raw()
+    bg_normal = bg_est.get("normal")
+    close_norm = getattr(bg_normal, "close", None)
+    if callable(close_norm):
+        close_norm()
+    occ_mask_pil.close()
+
+    return {
+        "depth": depth_pil,
+        "normal": normal_pil,
+        "bg_inpaint": bg_inpaint_pil,
+        "bg_depth": bg_depth_pil,
+        "fg_alpha": fg_alpha_pil,
+    }

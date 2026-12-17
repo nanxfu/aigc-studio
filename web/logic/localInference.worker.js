@@ -150,18 +150,30 @@ function handleDispose(message) {
 function handleInference(msg) {
   const { reqId } = msg
   void enqueue(async () => {
-    let inputTensor = null
+    const inputTensors = []
     let outputs = null
     try {
       if (isCanceled(reqId)) throw canceledError()
-      const { ortUrl, wasmDir, modelId, ep, modelUrl, headers, inputName, outputName, dims, tensorBuffer } = msg
+      const { ortUrl, wasmDir, modelId, ep, modelUrl, headers, inputName, outputName, dims, tensorBuffer, inputs } = msg
       const { ort, session } = await getSession({ reqId, ortUrl, wasmDir, modelId, ep, modelUrl, headers })
       if (isCanceled(reqId)) throw canceledError()
       self.postMessage({ reqId, stage: 'inferring' })
       const resolvedInput = session.inputNames?.[0] || inputName
       const resolvedOutput = session.outputNames?.[0] || outputName
-      inputTensor = new ort.Tensor('float32', new Float32Array(tensorBuffer), dims)
-      outputs = await session.run({ [resolvedInput]: inputTensor })
+      const feeds = {}
+      if (Array.isArray(inputs) && inputs.length > 0) {
+        for (const item of inputs) {
+          if (!item?.tensorBuffer || !Array.isArray(item.dims) || !item.name) continue
+          const t = new ort.Tensor('float32', new Float32Array(item.tensorBuffer), item.dims)
+          inputTensors.push(t)
+          feeds[item.name] = t
+        }
+      } else {
+        const t = new ort.Tensor('float32', new Float32Array(tensorBuffer), dims)
+        inputTensors.push(t)
+        feeds[resolvedInput] = t
+      }
+      outputs = await session.run(feeds)
       if (isCanceled(reqId)) throw canceledError()
       const output = outputs[resolvedOutput] || Object.values(outputs)[0]
       if (!output || !output.data) {
@@ -182,9 +194,11 @@ function handleInference(msg) {
         error: canceled ? '已取消' : String(error?.message ?? error ?? 'worker inference failed'),
       })
     } finally {
-      try {
-        inputTensor?.dispose?.()
-      } catch {}
+      for (const tensor of inputTensors) {
+        try {
+          tensor?.dispose?.()
+        } catch {}
+      }
       if (outputs) {
         for (const tensor of Object.values(outputs)) {
           try {

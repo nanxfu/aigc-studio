@@ -88,7 +88,7 @@ export function WorkshopSpatialPreview({
       setLivePreview((previous) => ({ type: 'canvas', canvas, frame: (previous?.frame || 0) + 1 }))
     }
     if (tool === 'depth-fx') {
-      const { previewPixels, rawDepth, normalPixels } = inputs
+      const { previewPixels, rawDepth, normalPixels, bgInpaint, bgDepth, fgAlpha } = inputs
       const settings = depthSettings
       const pose = parallaxPose(settings, phase)
       const common = {
@@ -112,6 +112,9 @@ export function WorkshopSpatialPreview({
         blur: settings.blur,
         tiltShift: settings.tiltShift,
         amplitude: settings.amplitude,
+        bgInpaint,
+        bgDepth,
+        fgAlpha,
         ...pose,
       }
       const webgpuResult = await renderDepthFxWebGPU(previewPixels, rawDepth, common)

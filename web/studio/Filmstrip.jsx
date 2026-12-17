@@ -641,7 +641,11 @@ export function Filmstrip(props) {
                 ? (Number(thumbNode.duration) > 0
                     ? formatText(t('studio.video.seconds'), { seconds: Number(thumbNode.duration) })
                     : t('unit.video'))
-                : thumbNode.mediaType === 'mesh3d' ? 'GLB · 3D' : `${Math.max(1, Number(rootCard.count) || 1)} ${t('unit.image')}`
+                : thumbNode.mediaType === 'mesh3d'
+                  ? 'GLB · 3D'
+                  : thumbNode.mediaType === 'spatial3dgs'
+                    ? 'SPZ · 3DGS'
+                    : `${Math.max(1, Number(rootCard.count) || 1)} ${t('unit.image')}`
             return (
               <div
                 className="ofs-batch"
@@ -706,8 +710,8 @@ export function Filmstrip(props) {
                         modelMeta.full,
                       ].filter(Boolean).join(' · ')}
                     >
-                      {thumbNode.mediaType === 'mesh3d' ? (
-                        <span className="ofs-mesh3d-thumb">{thumbNode.previewUrl && mediaMounted ? <img src={thumbNode.previewUrl} alt={t('studio.mesh3d.convert')} loading={eagerThumb ? 'eager' : 'lazy'} decoding="async" /> : <Icon name="cube" size={25} />}<span className="ofs-mesh3d-thumb-badge">3D</span></span>
+                      {thumbNode.mediaType === 'mesh3d' || thumbNode.mediaType === 'spatial3dgs' ? (
+                        <span className="ofs-mesh3d-thumb">{thumbNode.previewUrl && mediaMounted ? <img src={thumbNode.previewUrl} alt={t(thumbNode.mediaType === 'spatial3dgs' ? 'studio.spatial3dgs.badge' : 'studio.mesh3d.convert')} loading={eagerThumb ? 'eager' : 'lazy'} decoding="async" /> : <Icon name="cube" size={25} />}<span className="ofs-mesh3d-thumb-badge">{thumbNode.mediaType === 'spatial3dgs' ? 'GS' : '3D'}</span></span>
                       ) : thumbNode.mediaType === 'video' ? (
                         mediaMounted ? (
                           <video

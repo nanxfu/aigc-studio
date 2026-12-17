@@ -40,7 +40,7 @@ from worker.inference.reference_codec import (
 
 # 远端实现的 tool 集合（与 shared/contract.js 的 PROTOCOL.daemon.requestTools 同口径）。
 # 不要照抄 REQUEST_TOOLS：outpaint 只在 Host 侧存在，远端收到它说明调用方越过了契约。
-REMOTE_TOOLS = ("generate", "upscale", "remove-bg", "pbr", "depth", "relight", "mesh3d", "mesh3d-paint", "video")
+REMOTE_TOOLS = ("generate", "upscale", "remove-bg", "pbr", "depth", "relight", "mesh3d", "mesh3d-paint", "spatial3dgs", "video")
 
 # 资产工坊 GPU 后处理算子：与 upscale 同构（1 张源图、不读扩散 pipeline、固定 1 个任务）。
 WORKSHOP_TOOLS = ("remove-bg", "pbr", "depth", "relight")
@@ -48,6 +48,8 @@ WORKSHOP_TOOLS = ("remove-bg", "pbr", "depth", "relight")
 # 图生 3D（M4.4a）：独立 tool，不进 WORKSHOP_TOOLS——3D 是任务不是通道，
 # 没有 ``channel`` 语义，也不写 ``meta.channels[]``。
 MESH3D_TOOL = "mesh3d"
+SPATIAL3DGS_TOOL = "spatial3dgs"
+SPATIAL3DGS_PIPELINE_LOADER = "spatial3dgs"
 
 # 开源自托管视频生成（WP2）：独立 tool，走 VideoBackendRegistry，不污染生图 LoaderRegistry。
 VIDEO_TOOL = "video"
@@ -421,6 +423,18 @@ def _parse_workshop_spec(
         if not isinstance(light_color, str):
             raise RequestError("relight.lightColor 必须是字符串")
         options["lightColor"] = light_color if re.fullmatch(r"#[0-9a-fA-F]{6}", light_color) else "#FFF4E0"
+    elif tool == "depth":
+        options_spec = workshop.get("options")
+        if options_spec is None:
+            options_spec = spec.get("options")
+        if options_spec is not None and not isinstance(options_spec, dict):
+            raise RequestError("workshop.options 必须是对象")
+        options_spec = options_spec or {}
+        if "ldi" in options_spec and options_spec["ldi"] is not None:
+            if not isinstance(options_spec["ldi"], bool):
+                raise RequestError("workshop.options.ldi 必须是布尔值")
+            if options_spec["ldi"]:
+                options["ldi"] = True
     return model_id, repo, steps, implemented, options
 
 
@@ -595,6 +609,100 @@ def _image_has_alpha(image) -> bool:  # noqa: ANN001
         return False
     info = getattr(image, "info", None)
     return isinstance(info, dict) and info.get("transparency") is not None
+
+
+def parse_spatial3dgs_reference(raw, *, limits_for) -> dict:  # noqa: ANN001
+    """``tool=spatial3dgs`` 的源图提交期校验：接受 PNG / JPEG，按 ``limits.spatial3dgs`` 校验字节与边长。"""
+    if raw is None:
+        raise RequestError("tool=spatial3dgs 需要 reference.image_b64")
+    if not isinstance(raw, dict):
+        raise RequestError("reference 必须是对象")
+    if raw.get("mask_b64") is not None:
+        raise RequestError("tool=spatial3dgs 不支持蒙版（reference.mask_b64 必须省略）")
+    limits = limits_for("spatial3dgs") if callable(limits_for) else {}
+    limits = limits if isinstance(limits, dict) else {}
+    max_bytes = int(limits.get("maxBytes") or 0)
+    max_input_edge = int(limits.get("maxInputEdge") or 0)
+    min_input_edge = int(limits.get("minInputEdge") or 0)
+    data = _decode_base64_field(
+        raw.get("image_b64"),
+        "reference.image_b64",
+        max_bytes,
+        label="源图",
+    )
+    image = _open_image_header(
+        bytes(data),
+        formats=("PNG", "JPEG"),
+        label="源图",
+        min_edge=min_input_edge,
+    )
+    try:
+        width, height = image.size
+    finally:
+        _close_quietly(image)
+    width, height = int(width), int(height)
+    long_edge = max(width, height)
+    if max_input_edge > 0 and long_edge > max_input_edge:
+        raise RequestError(
+            f"源图长边 {long_edge}px 超过 spatial3dgs 的输入上限 {max_input_edge}px"
+        )
+    return {"image_bytes": data, "width": width, "height": height}
+
+
+def validate_spatial3dgs_spec(spec: dict, *, limits_for) -> tuple[dict, str, list[dict]]:  # noqa: ANN001
+    """``tool=spatial3dgs`` 的请求校验：校验模型与输出格式（spz / ply），合成 1 个任务。"""
+    limits = limits_for("spatial3dgs") if callable(limits_for) else {}
+    limits = limits if isinstance(limits, dict) else {}
+    block = spec.get("spatial3dgs")
+    if block is not None and not isinstance(block, dict):
+        raise RequestError("spatial3dgs 必须是对象")
+    block = block or {}
+    top_model = spec.get("model")
+    nested_model = block.get("model")
+    if top_model is not None and nested_model is not None:
+        if str(top_model).strip() != str(nested_model).strip():
+            raise RequestError(f"model（{top_model}）与 spatial3dgs.model（{nested_model}）不一致")
+    requested_model = str(nested_model if nested_model is not None else (top_model or spec.get("modelId") or "ml-sharp")).strip()
+    allowed_models = {
+        str(m.get("id")): str(m.get("repo") or "apple/Sharp")
+        for m in (limits.get("models") or [{"id": "ml-sharp", "repo": "apple/Sharp"}])
+        if isinstance(m, dict) and m.get("id")
+    }
+    if requested_model not in allowed_models:
+        raise RequestError(f"spatial3dgs 不支持模型 {requested_model!r}")
+    raw_fmt = block.get("format", spec.get("format"))
+    allowed_formats = tuple(limits.get("formats") or ("spz", "ply"))
+    fmt = str(raw_fmt or limits.get("defaultFormat") or "spz").strip().lower()
+    if fmt not in allowed_formats:
+        raise RequestError(f"spatial3dgs 不支持格式 {fmt!r}（支持 {', '.join(allowed_formats)}）")
+    raw_precision = block.get("precision", spec.get("precision"))
+    allowed_precisions = tuple(limits.get("precisions") or ("auto", "bf16", "fp16", "fp32"))
+    precision = str(raw_precision or limits.get("defaultPrecision") or "auto").strip().lower()
+    if precision not in allowed_precisions:
+        raise RequestError(
+            f"spatial3dgs 不支持精度 {precision!r}（支持 {', '.join(allowed_precisions)}）"
+        )
+    pipeline = {
+        "loader": SPATIAL3DGS_PIPELINE_LOADER,
+        "base": requested_model,
+        "spatial3dgs": {
+            "model": requested_model,
+            "repo": allowed_models[requested_model],
+            "format": fmt,
+            "precision": precision,
+        },
+    }
+    task = {
+        "name": "01",
+        "prompt": "",
+        "negative_prompt": "",
+        "seed": 0,
+        "width": 512,
+        "height": 512,
+        "steps": 0,
+        "cfg": 0.0,
+    }
+    return pipeline, allowed_models[requested_model], [task]
 
 
 def parse_mesh3d_reference(raw, *, limits_for) -> dict:  # noqa: ANN001
@@ -1480,6 +1588,9 @@ def validate_generate_spec(  # noqa: ANN001
     if tool == MESH3D_TOOL:
         # 图生 3D（M4.4a）：同样不读扩散 pipeline，源图必须是带 Alpha 的 PNG。
         pipeline, model_id, tasks = validate_mesh3d_spec(spec, limits_for=limits_for)
+        return pipeline, model_id, tasks, tool
+    if tool == SPATIAL3DGS_TOOL:
+        pipeline, model_id, tasks = validate_spatial3dgs_spec(spec, limits_for=limits_for)
         return pipeline, model_id, tasks, tool
     if tool == MESH3D_PAINT_LOADER:
         # 已有网格的 PBR 烘焙（Phase 2）：只跑 Paint 段，网格随请求体上传。

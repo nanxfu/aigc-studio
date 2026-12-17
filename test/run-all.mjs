@@ -114,6 +114,7 @@ const hostGroup = [
   'workshop-pipeline.mjs',
   // 图生 3D（M4.4a-1）：契约 / 提交期校验 / GLB 校验与落盘 / 截断产物的拒绝分支。
   'host-mesh3d.mjs',
+  'host-spatial3dgs.mjs',
   'mesh3d-live-checks.mjs',
   // 3D 游戏级交付后处理（Phase 1.3）：参数校验 + 纯 CPU 减面派生作品落盘与版本树溯源。
   'mesh3d-optimize.mjs',

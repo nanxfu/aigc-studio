@@ -11,7 +11,7 @@ import { chmod, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { WORKSHOP } from '../shared/contract.js'
+import { SPATIAL3DGS, WORKSHOP } from '../shared/contract.js'
 import {
   LOCAL_PBR,
   WORKSHOP_COMPUTE_PROFILES,
@@ -55,6 +55,9 @@ function profileFileOf(profileId) {
 }
 
 function workshopModelOf(op, modelId) {
+  if (op === SPATIAL3DGS.op) {
+    return SPATIAL3DGS.models.find((model) => model?.id === modelId) ?? null
+  }
   const catalog = op === WORKSHOP.cutout.op
     ? WORKSHOP.cutout
     : op === WORKSHOP.pbr.op
@@ -455,7 +458,38 @@ export function createLocalWorkshop({
         onEvent,
         input,
       })
-      const expected = CHANNELS[op] ?? []
+      if (op === SPATIAL3DGS.op) {
+        const received = Array.isArray(result?.results) ? result.results : []
+        const item = received[0]
+        if (!item || typeof item.path !== 'string') {
+          throw Object.assign(new Error('本机 3DGS 没有返回有效产物。'), { code: 'empty_result' })
+        }
+        const absolute = resolve(item.path)
+        if (!absolute.startsWith(resolve(outputDir) + sep) || dirname(absolute) !== resolve(outputDir)) {
+          throw Object.assign(new Error('本机 CUDA 返回了无效产物路径。'), { code: 'invalid_path' })
+        }
+        const ext = String(item.ext || 'spz').toLowerCase() === 'ply' ? 'ply' : 'spz'
+        const payload = await readFile(absolute)
+        await markModelReady(op, model, modelInfo.repo)
+        return {
+          results: [
+            {
+              name: '01',
+              mediaType: 'spatial3dgs',
+              ext,
+              [ext === 'ply' ? 'ply_b64' : 'spz_b64']: payload.toString('base64'),
+              splats: Number.isFinite(Number(item.splats)) ? Math.round(Number(item.splats)) : null,
+              precision: typeof item.precision === 'string' ? item.precision : 'auto',
+            },
+          ],
+          modelId: modelInfo.repo,
+          device: evaluation.gpuName || null,
+          evaluation,
+        }
+      }
+      const expected = op === WORKSHOP.depth.op && options?.ldi === true
+        ? WORKSHOP.depth.ldiChannels
+        : (CHANNELS[op] ?? [])
       const received = Array.isArray(result?.results) ? result.results : []
       if (received.length !== expected.length) {
         throw Object.assign(

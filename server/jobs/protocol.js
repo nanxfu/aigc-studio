@@ -4,7 +4,7 @@
  * Extracted verbatim from queue.js so submit and execution share one contract.
  */
 
-import { MESH3D, WORKSHOP } from '../../shared/contract.js'
+import { MESH3D, SPATIAL3DGS, WORKSHOP } from '../../shared/contract.js'
 import { presetProvidersOf } from '../../shared/models-guide.js'
 import { WORKSHOP_TOOLS } from './validator.js'
 
@@ -71,7 +71,7 @@ export const STARTING_SESSION_STATES = new Set(['absent', 'stopping', 'provision
  * providers 去门控没有意义。
  */
 export function usesPresetTool(tool) {
-  return tool !== 'upscale' && tool !== MESH3D.op && !WORKSHOP_TOOLS.includes(tool)
+  return tool !== 'upscale' && tool !== MESH3D.op && tool !== SPATIAL3DGS.op && !WORKSHOP_TOOLS.includes(tool)
 }
 
 /**
@@ -82,7 +82,7 @@ export function usesPresetTool(tool) {
  * - depth：`WORKSHOP.depth.channels`（depth / normal）；
  * - relight：`relit` 单通道。
  */
-export function workshopChannelOrderOf(tool) {
+export function workshopChannelOrderOf(tool, options = null) {
   if (tool === WORKSHOP.cutout.op) return ['cutout']
   if (tool === WORKSHOP.pbr.op) {
     const channels = Array.isArray(WORKSHOP.pbr.channels) ? WORKSHOP.pbr.channels : []
@@ -90,6 +90,12 @@ export function workshopChannelOrderOf(tool) {
     return channels.length > 0 ? [...channels] : ['albedo', 'normal', 'roughness', 'metallic']
   }
   if (tool === WORKSHOP.depth.op) {
+    if (options?.ldi === true) {
+      const ldiChannels = Array.isArray(WORKSHOP.depth.ldiChannels) ? WORKSHOP.depth.ldiChannels : []
+      return ldiChannels.length > 0
+        ? [...ldiChannels]
+        : ['depth', 'normal', 'bg_inpaint', 'bg_depth', 'fg_alpha']
+    }
     const channels = Array.isArray(WORKSHOP.depth.channels) ? WORKSHOP.depth.channels : []
     return channels.length > 0 ? [...channels] : ['depth', 'normal']
   }
@@ -109,9 +115,9 @@ export function workshopChannelOrderOf(tool) {
  * @param {string} tool 'remove-bg' | 'pbr'
  * @returns {Array<object>} 按契约通道顺序排列、且每项带 `channel` 的结果数组
  */
-export function normalizeWorkshopResults(results, tool) {
+export function normalizeWorkshopResults(results, tool, options = null) {
   const list = Array.isArray(results) ? results.filter((item) => item && typeof item === 'object') : []
-  const expected = workshopChannelOrderOf(tool)
+  const expected = workshopChannelOrderOf(tool, options)
   if (expected.length === 0) {
     throw Object.assign(new Error(`不支持工坊结果归一的 tool：${tool}`), { code: 'invalid_request' })
   }
@@ -179,6 +185,33 @@ export function normalizeMesh3dResults(results) {
     throw Object.assign(new Error('远端返回的 3D 结果没有模型字节'), { code: 'empty_result' })
   }
   return [{ ...item, name: '01', mediaType: 'mesh3d' }]
+}
+
+export function normalizeSpatial3dgsResults(results) {
+  const list = Array.isArray(results) ? results.filter((item) => item && typeof item === 'object') : []
+  if (list.length === 0) {
+    throw Object.assign(new Error('远端没有返回 3DGS 视差产物'), { code: 'empty_result' })
+  }
+  if (list.length !== 1) {
+    throw Object.assign(
+      new Error(`单图 3DGS 应返回 1 个产物，远端返回了 ${list.length} 个`),
+      { code: 'generation_failed' },
+    )
+  }
+  const [item] = list
+  const hasPayload =
+    (typeof item.tempPath === 'string' && item.tempPath !== '')
+    || (typeof item.spz_b64 === 'string' && item.spz_b64 !== '')
+    || (typeof item.ply_b64 === 'string' && item.ply_b64 !== '')
+  if (!hasPayload) {
+    throw Object.assign(new Error('远端返回的 3DGS 结果没有模型字节'), { code: 'empty_result' })
+  }
+  const ext = typeof item.ext === 'string' && item.ext.toLowerCase() === 'ply'
+    ? 'ply'
+    : item.ply_b64
+      ? 'ply'
+      : 'spz'
+  return [{ ...item, name: '01', mediaType: 'spatial3dgs', ext }]
 }
 
 /**

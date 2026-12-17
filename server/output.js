@@ -12,12 +12,13 @@
 import { mkdir, readFile, readdir, rm, stat } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 
-import { LIMITS, MESH3D, PROVIDER_IDS, UPSCALE, WORKSHOP } from '../shared/contract.js'
+import { LIMITS, MESH3D, PROVIDER_IDS, SPATIAL3DGS, UPSCALE, WORKSHOP } from '../shared/contract.js'
 import { normalizeWorkshopPerceptionTag } from '../shared/workshop-scenes.js'
 import { writeFileAtomic } from './fs-atomic.js'
 import { parseImageHeader, writeGenerationMeta } from './image-meta.js'
 import { normalizeOutpaintContent } from './jobs/validator.js'
 import { inspectGlb } from './mesh3d.js'
+import { inspectSpzOrPly } from './spatial3dgs.js'
 import { isOutputDirName, isWithin, outputDirName, outputRoot, resolveOutputPath, resolveWorkspaceWritePath, toRelative } from './paths.js'
 import { sidecarPathFor } from './prompt-engine/post-eval.js'
 import { runtimePlanIdentity } from './runtime-plans.js'
@@ -320,6 +321,72 @@ async function preflightMeshResults(results) {
   return found
 }
 
+async function preflightSpatial3dgsResults(results) {
+  const found = new Map()
+  const list = Array.isArray(results) ? results : []
+  for (const [index, result] of list.entries()) {
+    if (result?.mediaType !== 'spatial3dgs') continue
+    const ext = typeof result.ext === 'string' && result.ext.toLowerCase() === 'ply'
+      ? 'ply'
+      : result.ply_b64
+        ? 'ply'
+        : 'spz'
+    let buffer = null
+    if (typeof result.tempPath === 'string' && result.tempPath) {
+      buffer = await readFile(result.tempPath).catch(() => null)
+    }
+    if (!buffer) {
+      const encoded = typeof result.spz_b64 === 'string'
+        ? result.spz_b64
+        : typeof result.ply_b64 === 'string'
+          ? result.ply_b64
+          : ''
+      if (encoded) buffer = Buffer.from(encoded, 'base64')
+    }
+    if (!buffer || buffer.length === 0) {
+      throw Object.assign(new Error('3DGS 产物为空：远端没有返回 .spz / .ply 字节'), {
+        code: 'spatial3dgs_invalid',
+      })
+    }
+    const inspected = inspectSpzOrPly(buffer, { ext, maxBytes: SPATIAL3DGS.maxOutputBytes })
+    if (!inspected.ok) {
+      throw Object.assign(new Error(`3DGS 产物校验失败：${inspected.message}`), {
+        code: 'spatial3dgs_invalid',
+      })
+    }
+    found.set(index, { buffer, stats: inspected.stats })
+  }
+  return found
+}
+
+function normalizeSpatial3dgsStats(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const bytes = Number(raw.bytes)
+  const splats = Number(raw.splats)
+  if (!Number.isFinite(bytes) || bytes < 0 || !Number.isFinite(splats) || splats < 0) return null
+  return {
+    bytes: Math.round(bytes),
+    uncompressedBytes: Number.isFinite(Number(raw.uncompressedBytes))
+      ? Math.round(Number(raw.uncompressedBytes))
+      : null,
+    splats: Math.round(splats),
+    format: raw.format === 'ply' ? 'ply' : 'spz',
+    version: Number.isFinite(Number(raw.version)) ? Math.round(Number(raw.version)) : null,
+    shDegree: Number.isFinite(Number(raw.shDegree)) ? Math.round(Number(raw.shDegree)) : 0,
+    sha256: typeof raw.sha256 === 'string' && /^[0-9a-f]{64}$/i.test(raw.sha256)
+      ? raw.sha256.toLowerCase()
+      : null,
+  }
+}
+
+function normalizeSpatial3dgsInfo(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  return {
+    model: typeof raw.model === 'string' && raw.model.trim() ? raw.model.trim() : null,
+    format: raw.format === 'ply' ? 'ply' : 'spz',
+  }
+}
+
 /**
  * 归一 3D 网格统计（`meta.images[].mesh`）：meta 可能被手改或来自更早版本，
  * 只透传形状合法的字段，任一必需计数缺失就整体返回 null（客户端按「未知」显示）。
@@ -444,6 +511,7 @@ export async function saveJobOutput(ctx, job, results) {
   // 3D 产物预校验（M4.4a）：GLB 截断 / 结构非法必须在创建目录之前失败。
   // 目录一旦建出来并写进 meta，历史扫描就会把它当成「已完成」的作品；宁可不留目录。
   const meshPayloads = await preflightMeshResults(results)
+  const spatialPayloads = await preflightSpatial3dgsResults(results)
   const deliveryTotal = Math.max(1, Math.round(Number(job.params?.count) || 1))
 
   const dirName = `${stamp()}-${job.id}`
@@ -510,19 +578,24 @@ export async function saveJobOutput(ctx, job, results) {
       ? 'video'
       : result?.mediaType === 'mesh3d'
         ? 'mesh3d'
-        : 'image'
+        : result?.mediaType === 'spatial3dgs'
+          ? 'spatial3dgs'
+          : 'image'
     const extension = mediaType === 'video'
       ? (result?.ext === 'webm' ? 'webm' : 'mp4')
       : mediaType === 'mesh3d'
         ? (['glb', 'obj', 'stl'].includes(String(result?.ext || '').toLowerCase())
             ? String(result.ext).toLowerCase()
             : 'glb')
-        : 'png'
+        : mediaType === 'spatial3dgs'
+          ? (String(result?.ext || '').toLowerCase() === 'ply' ? 'ply' : 'spz')
+          : 'png'
     // 协议 v2：binary 模式的产物已由 JobQueue 下载到临时文件（tempPath），
     // 这里优先读文件；读失败/旧远端仍走 image_b64 兼容分支。
     // 3D 的字节与统计已在 preflightMeshResults 里读过一次，直接复用，不重复读盘。
     const meshEntry = mediaType === 'mesh3d' ? meshPayloads.get(resultIndex) : null
-    let buffer = meshEntry ? meshEntry.buffer : null
+    const spatialEntry = mediaType === 'spatial3dgs' ? spatialPayloads.get(resultIndex) : null
+    let buffer = meshEntry ? meshEntry.buffer : spatialEntry ? spatialEntry.buffer : null
     if (!buffer && typeof result?.tempPath === 'string' && result.tempPath) {
       try {
         buffer = await readFile(result.tempPath)
@@ -537,9 +610,13 @@ export async function saveJobOutput(ctx, job, results) {
           ? result.video_b64
           : typeof result?.glb_b64 === 'string'
             ? result.glb_b64
-            : typeof result?.mesh_b64 === 'string'
-              ? result.mesh_b64
-              : ''
+            : typeof result?.spz_b64 === 'string'
+              ? result.spz_b64
+              : typeof result?.ply_b64 === 'string'
+                ? result.ply_b64
+                : typeof result?.mesh_b64 === 'string'
+                  ? result.mesh_b64
+                  : ''
       if (!b64) continue
       buffer = Buffer.from(b64, 'base64')
     }
@@ -690,6 +767,7 @@ export async function saveJobOutput(ctx, job, results) {
       duration: mediaType === 'video' ? (result.duration ?? null) : null,
       // 3D 产物的网格统计（M4.4a）：读取端不解析 GLB 即可显示顶点 / 三角面 / 材质数。
       ...(meshEntry ? { mesh: meshEntry.stats } : {}),
+      ...(spatialEntry ? { spatial3dgs: spatialEntry.stats } : {}),
       ...(extraFiles.length ? { files: extraFiles } : {}),
       ...(result?.hiresFix && typeof result.hiresFix === 'object'
         ? { hiresFix: structuredClone(result.hiresFix) }
@@ -704,6 +782,7 @@ export async function saveJobOutput(ctx, job, results) {
       height,
       ...(mediaType === 'video' ? { duration: result.duration ?? null } : {}),
       ...(meshEntry ? { mesh: meshEntry.stats } : {}),
+      ...(spatialEntry ? { spatial3dgs: spatialEntry.stats } : {}),
       ...(extraFiles.length ? { files: extraFiles } : {}),
       ...(result?.hiresFix && typeof result.hiresFix === 'object'
         ? { hiresFix: structuredClone(result.hiresFix) }
@@ -732,9 +811,11 @@ export async function saveJobOutput(ctx, job, results) {
   // 图片任务保持 image（旧数据零迁移）。
   const primaryMediaType = results.some((result) => result?.mediaType === 'mesh3d')
     ? 'mesh3d'
-    : results.some((result) => result?.mediaType === 'video')
-      ? 'video'
-      : 'image'
+    : results.some((result) => result?.mediaType === 'spatial3dgs')
+      ? 'spatial3dgs'
+      : results.some((result) => result?.mediaType === 'video')
+        ? 'video'
+        : 'image'
   const meta = {
     version: 1,
     mediaType: primaryMediaType,
@@ -819,6 +900,14 @@ export async function saveJobOutput(ctx, job, results) {
     // 「原 X 面 → 新 Y 面」，不必比对两个作品的网格统计。
     if (job.mesh3dOptimize && typeof job.mesh3dOptimize === 'object') {
       meta.mesh3dOptimize = structuredClone(job.mesh3dOptimize)
+    }
+  }
+  if (primaryMediaType === 'spatial3dgs') {
+    meta.spatial3dgs = {
+      model: typeof job.spatial3dgsModel === 'string' && job.spatial3dgsModel
+        ? job.spatial3dgsModel
+        : (typeof job.presetId === 'string' ? job.presetId : null),
+      format: job.spatial3dgsFormat === 'ply' ? 'ply' : 'spz',
     }
   }
   // 图生图（M3）：产物记录参考图出处与重绘强度，便于画廊回看「这张是从哪张图重绘的」。
@@ -986,7 +1075,9 @@ export async function readHistoryItem(ctx, root, name, memo = null, options = {}
             ? 'video'
             : image.mediaType === 'mesh3d'
               ? 'mesh3d'
-              : 'image'
+              : image.mediaType === 'spatial3dgs'
+                ? 'spatial3dgs'
+                : 'image'
           return {
             file: image.file,
             path: relative,
@@ -1001,7 +1092,9 @@ export async function readHistoryItem(ctx, root, name, memo = null, options = {}
             duration: image.mediaType === 'video' && Number.isFinite(image.duration) ? image.duration : null,
             // 3D 产物的网格统计（M4.4a）：来源是落盘时写入的 meta，脏数据按 null。
             mesh: imageMediaType === 'mesh3d' ? normalizeMeshStats(image.mesh) : null,
-            previewUrl: imageMediaType === 'mesh3d' && await stat(join(resolvedDir, 'preview.png')).then((info) => info.isFile(), () => false)
+            spatial3dgs: imageMediaType === 'spatial3dgs' ? normalizeSpatial3dgsStats(image.spatial3dgs) : null,
+            previewUrl: (imageMediaType === 'mesh3d' || imageMediaType === 'spatial3dgs')
+              && await stat(join(resolvedDir, 'preview.png')).then((info) => info.isFile(), () => false)
               ? fileUrl(ctx, toRelative(ctx, join(resolvedDir, 'preview.png'))) : null,
             workshopPerception: fileTag || (!isMultiImage ? directoryPerception : null),
           }
@@ -1093,9 +1186,13 @@ export async function readHistoryItem(ctx, root, name, memo = null, options = {}
     // 旧 meta 没有 source 字段时按 ai，客户端据此显示「导入」角标。
     source: meta.source === 'import' ? 'import' : 'ai',
     // 资产类型（Plan §五.1）：旧 meta / 图片产物缺省回落 image；视频与 3D 按 meta.mediaType。
-    mediaType: meta.mediaType === 'video' || meta.mediaType === 'mesh3d' ? meta.mediaType : 'image',
+    mediaType:
+      meta.mediaType === 'video' || meta.mediaType === 'mesh3d' || meta.mediaType === 'spatial3dgs'
+        ? meta.mediaType
+        : 'image',
     // 3D 模型信息（M4.4a）：字段恒存在语义——非 3D 产物与旧数据都是 null，客户端不必猜。
     mesh3d: meta.mediaType === 'mesh3d' ? normalizeMeshInfo(meta.mesh3d) : null,
+    spatial3dgs: meta.mediaType === 'spatial3dgs' ? normalizeSpatial3dgsInfo(meta.spatial3dgs) : null,
     // 游戏级交付后处理报告（Phase 1.3）：只有做过后处理的 3D 作品才非 null。
     mesh3dOptimize: meta.mediaType === 'mesh3d' ? normalizeMeshOptimizeInfo(meta.mesh3dOptimize) : null,
     // 客户端「带回参数」与舞台提示词需要完整参数；只回显 prompt 会让历史图无法复现。

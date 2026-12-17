@@ -11,6 +11,25 @@ export const en = {
   'studio.chat.intent.lora': 'LoRA {name}',
   'studio.chat.intent.refs': '{count} refs',
   'studio.chat.agent.toolInterrupted': 'Interrupted',
+  'studio.spatial3dgs.badge': '3DGS Parallax',
+  'studio.spatial3dgs.title': '3D Gaussian Parallax (Experimental)',
+  'studio.spatial3dgs.formHint': 'Experience real 3DGS parallax on stage or switch to free orbit, and export .spz.',
+  'studio.spatial3dgs.generateBtn': '3DGS Parallax (Exp)',
+  'studio.spatial3dgs.generateHint': 'Generate real single-image 3DGS parallax (.spz) via Apple SHARP (non-commercial research)',
+  'studio.spatial3dgs.loading': 'Loading 3D Gaussian field…',
+  'studio.spatial3dgs.previewFailed': 'Could not load 3DGS scene or initialize WebGL viewer',
+  'studio.spatial3dgs.navigation': 'Move pointer for 2.5D parallax or switch to free orbit mode',
+  'studio.spatial3dgs.navigationOrbit': 'Drag to orbit · Right-drag to pan · Scroll to zoom',
+  'studio.spatial3dgs.modeGroup': 'Interaction mode',
+  'studio.spatial3dgs.modeParallax': '2.5D Parallax',
+  'studio.spatial3dgs.modeOrbit': 'Free 6DoF Orbit',
+  'studio.spatial3dgs.splatCount': '{count} splats',
+  'studio.spatial3dgs.backendWebgpu': 'WebGPU',
+  'studio.spatial3dgs.backendWebgl': 'WebGL2 fallback',
+  'studio.spatial3dgs.download': 'Export .{format}',
+  'studio.spatial3dgs.selectImage': 'Select a source image first.',
+  'studio.spatial3dgs.unsupported': 'The current cloud worker does not support spatial3dgs yet.',
+  'studio.spatial3dgs.queued': 'Queued 3DGS parallax generation (.spz)…',
   'studio.mesh3d.convert': 'Convert to 3D',
   'studio.mesh3d.title': '3D model',
   'studio.mesh3d.formHint':
@@ -394,6 +413,8 @@ export const en = {
   'onboarding.connect.title': 'Connect the assistant\nwhen you need it.',
   'onboarding.connect.description':
     'You can skip this step. A text model adds translation, organization, and the creative assistant; the parameter panel works without one.',
+  'onboarding.connect.providerHint': 'Choose a provider first. We’ll show its connection details next.',
+  'onboarding.connect.changeProvider': 'Change',
   'onboarding.connect.asideTitle': 'Unlocked after connecting',
   'onboarding.connect.directTitle': 'Ready without an assistant',
   'onboarding.connect.directPanel': 'Parameter panel',
@@ -892,6 +913,9 @@ export const en = {
   // 3D game-asset post-processing (Phase 1.3): missing trimesh, decimation failure, or a timeout.
   'error.code.mesh3d_optimize_failed':
     '3D optimization failed. Make sure trimesh and numpy are installed (pymeshlab optional), or pick another target face count and retry',
+  // Single-image 3DGS (experimental): the artifact failed .spz / .ply container validation before saving.
+  'error.code.spatial3dgs_invalid':
+    'The 3D Gaussian Splat artifact failed validation (the transfer may have been interrupted). Retry',
   'error.code.vectorizer_unavailable':
     'The local SVG vectorizer is unavailable. Reinstall the app and retry',
   'error.code.vision_unavailable': 'Workshop vision is unavailable. Other tools are unaffected',
@@ -1955,6 +1979,7 @@ export const en = {
   'settings.localModels.task.vision': 'Visual recognition',
   'settings.localModels.task.cutout': 'Background removal',
   'settings.localModels.task.depth': 'Depth estimation',
+  'settings.localModels.task.inpaint': 'Background inpainting',
   'settings.localModels.task.upscale': 'Upscaling',
   'settings.localModels.effectiveDir': 'Current path: {dir}',
   'settings.localModels.diskUsage': '{size} used',
@@ -2714,6 +2739,9 @@ export const en = {
   'settings.experimental.sketchControl.label': 'Lineart / sketch reference',
   'settings.experimental.sketchControl.hint':
     'Shows the Lineart / Scribble / Canny ControlNet card in the left rail for compatible SDXL models and enables the "Colorize lineart" import quick action. Does not affect Pose Library (depth).',
+  'settings.experimental.spatial3dgs.label': 'Single-image 3D Gaussian parallax (3DGS)',
+  'settings.experimental.spatial3dgs.hint':
+    'Exposes the experimental "3D Gaussian Parallax (Apple SHARP)" action in Workshop and Stage, generating compact .spz splats from a single image (non-commercial research weights).',
   'settings.mcp.loading': 'Inspecting MCP environment and client configs…',
   'settings.mcp.loadFailed': 'Failed to load MCP status',
   'settings.mcp.refresh': 'Re-check',
@@ -3888,6 +3916,9 @@ export const en = {
   'studio.workshop.channel.pixel': 'Pixel-snapped',
   'studio.workshop.channel.tile': 'Seamless tile',
   'studio.workshop.channel.depth': 'Depth',
+  'studio.workshop.channel.bg_inpaint': 'Inpainted background',
+  'studio.workshop.channel.bg_depth': 'Background depth',
+  'studio.workshop.channel.fg_alpha': 'Foreground alpha',
   'studio.workshop.channel.depthfx': 'Spatial FX result',
   'studio.workshop.channel.relit': 'Relit result',
   'studio.workshop.channel.other': 'Other channel',
@@ -3927,6 +3958,10 @@ export const en = {
   'studio.workshop.depth.loadingCloud': 'Cloud depth task is running…',
   'studio.workshop.depth.downloading': 'Downloading the depth model… {pct}%',
   'studio.workshop.depth.inferring': 'Estimating depth and surface normals…',
+  'studio.workshop.depth.ldiInferring': 'Inpainting occluded background & foreground alpha (LDI)…',
+  'studio.workshop.depthFx.ldiReady': 'LDI two-layer parallax active (AI inpaint + soft alpha)',
+  'studio.workshop.depthFx.ldiFallback': 'Basic depth mode (JFA geometric fill)',
+  'studio.workshop.depthFx.runLdi': 'AI fill occluded background (LDI)',
   'studio.workshop.depth.run': 'Compute depth',
   'studio.workshop.depth.runLocal': 'Compute depth locally',
   'studio.workshop.depth.busy': 'Computing depth…',

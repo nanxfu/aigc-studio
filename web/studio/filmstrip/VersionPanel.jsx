@@ -56,6 +56,7 @@ const KIND_ICONS = Object.freeze({
   outpaint: 'frame',
   workshop: 'frame',
   mesh3d: 'cube',
+  spatial3dgs: 'cube',
 })
 
 /** 工坊产物的图标按具体工具取，缺省回落「画面」——与工坊工具条的图标口径一致。 */
@@ -167,7 +168,7 @@ function VersionRow(props) {
       <span className="ofs-version-thumb">
         {ghost
           ? <span className="ofs-version-thumb-ghost" aria-hidden="true" />
-          : row.mediaType === 'mesh3d'
+          : (row.mediaType === 'mesh3d' || row.mediaType === 'spatial3dgs')
             ? (row.previewUrl ? <img src={row.previewUrl} alt="3D" loading="lazy" /> : <Icon name="cube" size={18} />)
             : (row.url ? <img src={row.url} alt={rowSummary === '—' ? '' : rowSummary} loading="lazy" draggable={false} /> : null)}
       </span>

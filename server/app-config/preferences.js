@@ -123,14 +123,21 @@ export function applyPreferencesPatch(state, apiKey, patch) {
       return { ok: false, code: 'invalid_request', message: 'experimental 必须是 JSON 对象' }
     }
     const currentExp = { ...DEFAULT_EXPERIMENTAL, ...(isPlainObject(next.experimental) ? next.experimental : {}) }
-    if (hasOwn(patch.experimental, 'sketchControl')) {
-      if (typeof patch.experimental.sketchControl !== 'boolean') {
-        return { ok: false, code: 'invalid_request', message: 'experimental.sketchControl 必须是布尔值' }
+    const nextExp = { ...currentExp }
+    let expDirty = false
+    for (const key of ['sketchControl', 'spatial3dgs']) {
+      if (!hasOwn(patch.experimental, key)) continue
+      if (typeof patch.experimental[key] !== 'boolean') {
+        return { ok: false, code: 'invalid_request', message: `experimental.${key} 必须是布尔值` }
       }
-      if (patch.experimental.sketchControl !== currentExp.sketchControl) {
-        next.experimental = { ...currentExp, sketchControl: patch.experimental.sketchControl }
-        configDirty = true
+      if (patch.experimental[key] !== nextExp[key]) {
+        nextExp[key] = patch.experimental[key]
+        expDirty = true
       }
+    }
+    if (expDirty) {
+      next.experimental = nextExp
+      configDirty = true
     }
   }
 

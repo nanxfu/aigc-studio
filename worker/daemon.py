@@ -1450,6 +1450,7 @@ from worker.inference.reference_codec import (  # noqa: E402
 from worker.inference.game_ops import (  # noqa: E402
     MissingDependencyError,
     estimate_depth as estimate_depth_impl,
+    estimate_depth_ldi as estimate_depth_ldi_impl,
     run_birefnet_cutout as run_birefnet_cutout_impl,
     run_chord_pbr as run_chord_pbr_impl,
     run_ic_light as run_ic_light_impl,
@@ -1467,6 +1468,8 @@ from worker.transport.validator import (  # noqa: E402
     MESH3D_PIPELINE_LOADER,
     MESH3D_PAINT_LOADER,
     MESH3D_TOOL,
+    SPATIAL3DGS_PIPELINE_LOADER,
+    SPATIAL3DGS_TOOL,
     VIDEO_PIPELINE_LOADER,
     VIDEO_TOOL,
     WORKSHOP_PIPELINE_LOADER,
@@ -1474,6 +1477,7 @@ from worker.transport.validator import (  # noqa: E402
     build_upscale_task as build_upscale_task_impl,
     build_workshop_task as build_workshop_task_impl,
     parse_mesh3d_reference as parse_mesh3d_reference_impl,
+    parse_spatial3dgs_reference as parse_spatial3dgs_reference_impl,
     parse_video_reference as parse_video_reference_impl,
     parse_workshop_reference as parse_workshop_reference_impl,
     validate_generate_spec as validate_generate_spec_impl,
@@ -1484,7 +1488,7 @@ from worker.transport.validator import (  # noqa: E402
 # 3D 相关但不生成新几何的 tool（python 的 paint 烘焙）与生成 tool 走同一套
 # 失败归因 / 显存收尾口径，因此一起计入 GPU_OP_TOOLS。
 MESH3D_PAINT_TOOL = MESH3D_PAINT_LOADER
-GPU_OP_TOOLS = (*WORKSHOP_TOOLS, MESH3D_TOOL, MESH3D_PAINT_TOOL, VIDEO_TOOL)
+GPU_OP_TOOLS = (*WORKSHOP_TOOLS, MESH3D_TOOL, MESH3D_PAINT_TOOL, SPATIAL3DGS_TOOL, VIDEO_TOOL)
 
 
 def _coerce_strength(value, has_mask: bool = False) -> float:  # noqa: ANN001
@@ -1514,6 +1518,8 @@ def parse_reference_spec(raw, pipeline_spec: dict) -> dict | None:  # noqa: ANN0
         return parse_mesh3d_reference(raw, pipeline_spec)
     if loader == MESH3D_PAINT_LOADER:
         return parse_mesh3d_reference(raw, pipeline_spec)
+    if loader == SPATIAL3DGS_PIPELINE_LOADER:
+        return parse_spatial3dgs_reference_impl(raw, limits_for=_limit_spec)
     if loader == VIDEO_PIPELINE_LOADER:
         return parse_video_reference(raw, pipeline_spec)
     return parse_reference_spec_impl(
@@ -2810,6 +2816,7 @@ def run_upscale_job(job: Job) -> tuple[list[dict], float]:
 # ── 资产工坊 GPU 后处理（tool=remove-bg / pbr）：模型调用与结果组装 ──────────
 
 
+from worker.spatial3dgs_runner import run_spatial3dgs_job as _run_spatial3dgs_job_impl  # noqa: E402
 from worker.workshop_runner import (  # noqa: E402
     WORKSHOP_PBR_CHANNELS_DEFAULT,
     WorkshopUnavailableError,
@@ -2844,9 +2851,12 @@ def run_pbr_model(image, steps: int, *, model_id: str = "marigold", repo_id: str
     return run_marigold_pbr_impl(image, steps=int(steps), include_normals=True)
 
 
-def run_depth_model(image, *, model_id: str = "da3mono-large", repo_id: str = ""):  # noqa: ANN001, ANN201
-    """深度 / 法线底座：按仓库加载 DA3 或 MoGe，返回 ``{depth, normal}``。"""
-    return estimate_depth_impl(image, repo_id=repo_id or "depth-anything/DA3MONO-LARGE")
+def run_depth_model(image, *, model_id: str = "da3mono-large", repo_id: str = "", ldi: bool = False):  # noqa: ANN001, ANN201
+    """深度 / 法线底座：按仓库加载 DA3 或 MoGe，可选追加 LDI 背景补全通道。"""
+    target_repo = repo_id or "depth-anything/DA3MONO-LARGE"
+    if ldi:
+        return estimate_depth_ldi_impl(image, depth_repo_id=target_repo)
+    return estimate_depth_impl(image, repo_id=target_repo)
 
 
 def run_relight_model(
@@ -2924,6 +2934,16 @@ def run_mesh3d_job(job: Job) -> list[dict]:
 
 def run_mesh3d_paint_job(job: Job) -> list[dict]:
     return _run_mesh3d_paint_job_impl(
+        job,
+        job_store=JOB_STORE,
+        release_pipeline_fn=release_pipeline,
+        update_job_step_fn=_update_job_step,
+        release_memory_fn=release_workshop_memory,
+    )
+
+
+def run_spatial3dgs_job(job: Job) -> list[dict]:
+    return _run_spatial3dgs_job_impl(
         job,
         job_store=JOB_STORE,
         release_pipeline_fn=release_pipeline,
@@ -3069,6 +3089,21 @@ def execute_job(job: Job) -> None:
                 STATE.jobs_done += len(results)
             total = round(time.time() - started, 2)
             log(f"[job] {job.job_id} 完成：{len(results)} 个贴图网格，总耗时 {total}s（mesh3d-paint）")
+            _finish_job(job, JOB_STATUS_DONE)
+            return
+        if job.tool == SPATIAL3DGS_TOOL:
+            _release_video_backends_if_loaded()
+            results = run_spatial3dgs_job(job)
+            _raise_if_cancelled(job)
+            _record_job_download(job)
+            _record_job_resources(job)
+            results = _attach_execution_report(job, results, spec=job.pipeline)
+            results = _materialize(job, results)
+            JOB_STORE.set_results(job, results)
+            with STATE_LOCK:
+                STATE.jobs_done += len(results)
+            total = round(time.time() - started, 2)
+            log(f"[job] {job.job_id} 完成：{len(results)} 份 3DGS，总耗时 {total}s（spatial3dgs）")
             _finish_job(job, JOB_STATUS_DONE)
             return
         if job.tool == VIDEO_TOOL:
@@ -3346,6 +3381,7 @@ from worker.observability.capabilities import (  # noqa: E402
     has_mesh3d_pbr_ops,
     mesh3d_capabilities,
     quantization_payload,
+    spatial3dgs_capabilities,
     video_capabilities,
 )
 from worker.execution_report import execution_report_of_spec  # noqa: E402
@@ -3508,6 +3544,7 @@ def health_payload() -> dict:
         device = STATE.device
         cpu_offload_effective = STATE.cpu_offload_effective
     from worker.inference.quant_accel import probe_accel_capabilities
+    from worker.inference.spatial3dgs import runtime_available as spatial3dgs_runtime_available
     from worker.inference.trellis2 import runtime_available as trellis2_runtime_available
     from worker.inference.video_runner import VIDEO_BACKENDS
 
@@ -3526,7 +3563,7 @@ def health_payload() -> dict:
             control_loaders=LOADERS.control_names(),
             inpaint_loaders=SUPPORTED_INPAINT_LOADERS,
             quantization=quantization_payload(),
-            tools=("generate", "upscale", *WORKSHOP_TOOLS, MESH3D_TOOL, MESH3D_PAINT_TOOL, VIDEO_TOOL),
+            tools=("generate", "upscale", *WORKSHOP_TOOLS, MESH3D_TOOL, MESH3D_PAINT_TOOL, SPATIAL3DGS_TOOL, VIDEO_TOOL),
             worker_profile=CONFIG.worker_profile,
             # 只有 3d-devel 容器且预编译 custom_rasterizer 真实可探测时才声明 PBR，绝不虚标。
             mesh3d=mesh3d_capabilities(
@@ -3537,6 +3574,7 @@ def health_payload() -> dict:
                 # 只要 runtime 容器能跑 2mini，就能启用快抽。
                 flash_vdm=True,
             ),
+            spatial3dgs=spatial3dgs_capabilities(available=spatial3dgs_runtime_available()),
             video=video_capabilities(
                 models=VIDEO_BACKENDS.list_models(),
                 backends=VIDEO_BACKENDS.list_backends(),

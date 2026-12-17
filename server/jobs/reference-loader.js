@@ -24,7 +24,7 @@ import { LIMITS, MESH3D, TIMEOUTS } from '../../shared/contract.js'
 import { parseImageHeader } from '../image-meta.js'
 import { resolveOutputPath } from '../paths.js'
 import { logText } from '../redact.js'
-import { REFERENCE_MAGIC, hasMagic, validateMesh3dPngBuffer } from './validator.js'
+import { REFERENCE_MAGIC, hasMagic, validateMesh3dPngBuffer, validateSpatial3dgsImageBuffer } from './validator.js'
 
 /**
  * Host→daemon 单次请求体的总体积预算（契约唯一来源）：
@@ -129,6 +129,11 @@ export async function resolveReferencePayload(ctx, reference, { jobId = 'unknown
     }
     if (tool === MESH3D.op) {
       const checked = validateMesh3dPngBuffer(data)
+      if (!checked.ok) {
+        throw Object.assign(new Error(checked.message), { code: checked.code })
+      }
+    } else if (tool === 'spatial3dgs') {
+      const checked = validateSpatial3dgsImageBuffer(data)
       if (!checked.ok) {
         throw Object.assign(new Error(checked.message), { code: checked.code })
       }

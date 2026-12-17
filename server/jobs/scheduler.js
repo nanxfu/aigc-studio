@@ -1,3 +1,4 @@
+import { SPATIAL3DGS } from '../../shared/contract.js'
 import { WORKSHOP_TOOLS } from './validator.js'
 
 export const LANE_CONCURRENCY = Object.freeze({
@@ -6,7 +7,9 @@ export const LANE_CONCURRENCY = Object.freeze({
 export const TERMINAL_STATUS = new Set(['done', 'failed', 'cancelled'])
 
 export function laneOf(job) {
-  if (WORKSHOP_TOOLS.includes(job.tool) && job.execution === 'local') return 'local-workshop'
+  if ((WORKSHOP_TOOLS.includes(job.tool) || job.tool === SPATIAL3DGS.op) && job.execution === 'local') {
+    return 'local-workshop'
+  }
   if (job.provider === 'cloud-api') return 'cloud-api'
   return job.provider === 'local-gpu' ? 'local-gpu' : 'remote-gpu'
 }

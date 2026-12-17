@@ -138,7 +138,7 @@ export function Gallery(props) {
   }, [keyword, presetFilter, favoriteOnly, collectionFilter])
 
   function openPreview(entry, origin) {
-    if (entry.image.mediaType === 'mesh3d') return openStudio(entry)
+    if (entry.image.mediaType === 'mesh3d' || entry.image.mediaType === 'spatial3dgs') return openStudio(entry)
     previewOpenerRef.current = origin?.opener || (typeof document !== 'undefined' ? document.activeElement : null)
     const element = origin?.element || previewOpenerRef.current?.querySelector?.('img')
     previewOriginRef.current = { element, rect: imageRect(element) }
@@ -434,7 +434,7 @@ export function Gallery(props) {
               aria-label={formatText(t('studio.gallery.unpick'), { name: entry.image.file || entry.item.prompt || keyOf(entry) })}
               onClick={() => togglePick(keyOf(entry))}>
               {entry.image.mediaType === 'video' ? <video src={`${entry.image.url}#t=0.1`} muted preload="metadata" />
-                : entry.image.mediaType === 'mesh3d' ? (entry.image.previewUrl ? <img src={entry.image.previewUrl} alt="" /> : <Icon name="cube" size={24} />)
+                : (entry.image.mediaType === 'mesh3d' || entry.image.mediaType === 'spatial3dgs') ? (entry.image.previewUrl ? <img src={entry.image.previewUrl} alt="" /> : <Icon name="cube" size={24} />)
                   : <img src={entry.image.url} alt="" />}
               <span><Icon name="close" size={10} /></span>
             </button>)}

@@ -27,6 +27,7 @@ const TRANSPORT_ALLOWLIST: Record<string, string> = {
   'web/studio/workshop/workshopState.js': 'routePath：拼产物 <a href>（其余见待迁清单）',
   'web/studio/stage/OutpaintEditor.jsx': 'apiUrl / resourceFetch：画布底图 blob',
   'web/studio/stage/Mesh3DViewer.jsx': 'resourceFetch：GLB 二进制与 mesh3dPreview 流式预览',
+  'web/studio/stage/Spatial3DGSViewer.jsx': 'resourceFetch：SPZ/PLY 二进制与 3DGS 预览流',
   'web/studio/hooks/useChatThread.js': 'streamAgentChat：SSE 原生流（其余读写已经迁走）',
 }
 

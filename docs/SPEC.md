@@ -244,6 +244,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `video_worker_unsupported` | 400 | 远端 Worker 未声明支持当前开源视频模型或 `tool=video` |
 | `mesh3d_invalid` | — | 图生 3D 的 `.glb` 不是完整 glTF 2.0 容器（截断 / 长度不符 / JSON 块损坏 / 空网格）：落盘前拒绝，不留下打不开的产物 |
 | `mesh3d_optimize_failed` | 500 | 3D 游戏级后处理失败：本机缺 `trimesh`/`numpy`、网格无法加载、减面后端报错、写出失败或超出 120 s 超时 |
+| `spatial3dgs_invalid` | — | 实验性单图 3DGS（本机 `>= 6 GB` BF16/FP16 或云端 GPU，前端 WebGPU 主推 / WebGL2 降级）返回的 `.spz` / `.ply` 未通过魔数、头部或大小校验：落盘前拒绝，不留下损坏目录 |
 | `feedback_empty` | 400 | 用户反馈正文为空（strip 控制字符与空白后长度为 0） |
 | `feedback_too_long` | 400 | 用户反馈正文超过 2000 字上限 |
 | `feedback_rate_limited` | 429 | 反馈提交过于频繁（同一安装实例每小时最多 5 条） |

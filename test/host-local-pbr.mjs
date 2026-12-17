@@ -85,8 +85,16 @@ try {
       'remove-bg:birefnet',
       'remove-bg:rmbg-2.0',
       'remove-bg:rmbg-3.0',
+      'spatial3dgs:ml-sharp',
     ]
     assert.deepEqual(Object.keys(WORKSHOP_COMPUTE_PROFILES), expectedProfiles)
+    const local3dgs = evaluateWorkshopCompute({
+      ...capableHardware,
+      gpus: [{ ...capableHardware.gpus[0], vramMb: 6144, vramFreeMb: 4608 }],
+      localWorkshop: { envCached: true, cachedModels: { 'spatial3dgs:ml-sharp': true } },
+    }, { op: 'spatial3dgs', model: 'ml-sharp' })
+    assert.equal(local3dgs.tier, 'hybrid-cuda')
+    assert.equal(local3dgs.localEligible, true)
 
     const cold = {
       ...capableHardware,

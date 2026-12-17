@@ -4,7 +4,8 @@
 
 import React from 'react'
 
-import { MESH3D, WORKSHOP } from '../../../shared/contract.js'
+import { MESH3D, SPATIAL3DGS, WORKSHOP } from '../../../shared/contract.js'
+import { evaluateWorkshopCompute } from '../../../shared/workshop-compute.js'
 import { ApiError } from '../../api.ts'
 import {
   useSubmitGenerateMutation,
@@ -377,7 +378,11 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
     setMesh3dJobId('')
     if (job.status === 'done') {
       curLib.loadHistory?.()
-      if (curUi.panelMode === 'mesh3d' || (curUi.view === 'workshop' && workshopFocusRef.current === mesh3dSourceRef.current)) {
+      if (
+        job.mediaType === 'spatial3dgs' ||
+        curUi.panelMode === 'mesh3d' ||
+        (curUi.view === 'workshop' && workshopFocusRef.current === mesh3dSourceRef.current)
+      ) {
         curReviewJob(job)
       }
     } else if (job.status === 'failed') {
@@ -434,6 +439,64 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
       }
       trackQueueJob(data.id)
       setMesh3dJobId(data.id)
+      host.refresh()
+      return { ok: true, jobId: data.id }
+    } finally {
+      workshopLockRef.current = false
+      setWorkshopOpBusy(false)
+    }
+  }
+
+  /**
+   * 为当前图像生成单图前馈 3DGS 视差资产（实验特性：`tool=spatial3dgs`）。
+   */
+  async function runSpatial3dgs({
+    sourcePath,
+    model = SPATIAL3DGS.defaultModel,
+    format = SPATIAL3DGS.defaultFormat,
+  }: any = {}) {
+    if (workshopLockRef.current) return { ok: false, message: t('studio.mesh3d.submitting') }
+    const preparedPath = typeof sourcePath === 'string' ? sourcePath.trim() : ''
+    if (!preparedPath) {
+      return { ok: false, code: 'invalid_request', message: t('studio.spatial3dgs.selectImage') }
+    }
+    workshopLockRef.current = true
+    setMesh3dError('')
+    setWorkshopOpBusy(true)
+    try {
+      const hwEval = evaluateWorkshopCompute(getCompute()?.hardware, { op: SPATIAL3DGS.op, model })
+      const localReady = hwEval?.localEligible === true
+      const creationProvider = localReady ? (getCompute()?.provider || provider || 'local-gpu') : await waitForProvider()
+      if (!creationProvider) return { ok: false, code: 'provider_save_failed' }
+      if (!localReady) {
+        const caps = mesh3dRemoteCapabilities({ ...getCompute(), session: control.session })
+        const remoteTools = Array.isArray(caps?.tools) ? caps.tools : null
+        if (remoteTools && !remoteTools.includes(SPATIAL3DGS.op)) {
+          const msg = t('studio.spatial3dgs.unsupported')
+          setMesh3dError(msg)
+          ui.fail('load_failed', msg)
+          return { ok: false, code: 'load_failed', message: msg }
+        }
+      }
+      let data
+      try {
+        data = await submitGenerateMutation.mutateAsync({
+          tool: SPATIAL3DGS.op,
+          provider: creationProvider,
+          execution: localReady ? 'local' : 'auto',
+          reference: { path: preparedPath },
+          spatial3dgs: { model, format, precision: SPATIAL3DGS.defaultPrecision },
+        })
+      } catch (error) {
+        const failure = failureOf(error)
+        setMesh3dError(failure.message)
+        ui.fail(failure.code, failure.message)
+        return failure
+      }
+      trackQueueJob(data.id)
+      mesh3dSourceRef.current = preparedPath
+      setMesh3dJobId(data.id)
+      ui.showToast(t('studio.spatial3dgs.queued'))
       host.refresh()
       return { ok: true, jobId: data.id }
     } finally {
@@ -526,6 +589,7 @@ export function useStudioWorkshopActions(deps: UseStudioWorkshopDeps) {
     useMesh3dCaptureAsControl,
     runMesh3d,
     runMesh3dPaint,
+    runSpatial3dgs,
     runWorkshopOp,
     workshopSaved,
     resetWorkshopState,

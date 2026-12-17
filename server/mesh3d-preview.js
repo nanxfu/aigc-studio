@@ -1,11 +1,12 @@
 import { readFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import { inflateSync } from 'node:zlib'
 import { crc32 } from './bundle.js'
 import { parseImageHeader } from './image-meta.js'
 import { resolveOutputPath } from './paths.js'
 import { writeFileAtomic } from './fs-atomic.js'
 import { inspectGlb } from './mesh3d.js'
+import { inspectSpzOrPly } from './spatial3dgs.js'
 
 function validPreviewPng(bytes) {
   const header = parseImageHeader(bytes)
@@ -30,16 +31,23 @@ function validPreviewPng(bytes) {
   } catch { return false }
 }
 
-/** A preview belongs to an existing, valid mesh in the current workspace. */
+/** A preview belongs to an existing, valid 3D mesh or 3DGS work in the current workspace. */
 export async function saveMesh3dPreview(ctx, body) {
   const found = await resolveOutputPath(ctx, body?.path).catch(() => null)
-  if (!found || !found.absolute.endsWith('.glb')) return { ok: false, message: '3D 作品不存在' }
+  const ext = found ? extname(found.absolute).toLowerCase() : ''
+  const allowedExts = ['.glb', '.spz', '.ply']
+  if (!found || !allowedExts.includes(ext)) return { ok: false, message: '3D 作品不存在' }
   const meta = await readFile(join(dirname(found.absolute), 'meta.json'), 'utf8').then(JSON.parse).catch(() => null)
-  if (meta?.mediaType !== 'mesh3d' || !meta.images?.some((image) => image.file === found.absolute.split(/[\\/]/).pop())) {
+  const fileName = found.absolute.split(/[\\/]/).pop()
+  const isSpatial3d = meta?.mediaType === 'mesh3d' || meta?.mediaType === 'spatial3dgs'
+  if (!isSpatial3d || !meta.images?.some((image) => image.file === fileName)) {
     return { ok: false, message: '该文件不是已保存的 3D 作品' }
   }
-  const mesh = inspectGlb(await readFile(found.absolute))
-  if (!mesh.ok) return { ok: false, message: mesh.message }
+  const workBytes = await readFile(found.absolute)
+  const inspected = ext === '.glb'
+    ? inspectGlb(workBytes)
+    : inspectSpzOrPly(workBytes, { ext: ext.slice(1) })
+  if (!inspected.ok) return { ok: false, message: inspected.message }
   const data = typeof body?.data === 'string' ? body.data.replace(/^data:image\/png;base64,/, '') : ''
   if (!data || data.length > 1400000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(data)) {
     return { ok: false, message: '预览图必须是 PNG，且不超过 1 MB' }

@@ -240,7 +240,14 @@ export class JobQueue extends QueueControls {
       tool: job.tool ?? 'generate',
       ...(job.creationProvider ? { creationProvider: job.creationProvider } : {}),
       // 产物媒体类型（M4.1 视频 / M4.4a 3D）：排队卡与舞台按它选视图；旧任务缺省 image。
-      mediaType: job.mediaType === 'video' ? 'video' : job.mediaType === 'mesh3d' ? 'mesh3d' : 'image',
+      mediaType:
+        job.mediaType === 'video'
+          ? 'video'
+          : job.mediaType === 'mesh3d'
+            ? 'mesh3d'
+            : job.mediaType === 'spatial3dgs'
+              ? 'spatial3dgs'
+              : 'image',
       progress: this.progressOf(job),
       modelPreparation: job.modelPreparation ? { ...job.modelPreparation } : null,
       preview: job.status === 'running' ? job.preview ?? null : null,

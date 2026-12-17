@@ -31,7 +31,7 @@ export function CompletedWorksNotice({ t, compute, actions, library, view = 'stu
       <div className="ofs-completed-thumbs">
         {shownUnseen.slice(0, 3).map(({ job, image }, index) => <button key={`${job.id}:${image.path || image.url}`} type="button"
           aria-label={formatText(t('studio.queue.reviewWork'), { index: index + 1 })} onClick={() => actions.reviewJob({ ...job, output: { ...job.output, images: [image, ...(job.output?.images || []).filter(item => item !== image)] } })}>
-          {image.mediaType === 'mesh3d' ? (image.previewUrl ? <img src={image.previewUrl} alt="" /> : <Icon name="cube" size={18} />)
+          {image.mediaType === 'mesh3d' || image.mediaType === 'spatial3dgs' ? (image.previewUrl ? <img src={image.previewUrl} alt="" /> : <Icon name="cube" size={18} />)
             : image.mediaType === 'video' ? <Icon name="film" size={18} />
             : <img src={image.url || `${routePath('file')}?${new URLSearchParams({ path: image.path })}`} alt="" />}
         </button>)}

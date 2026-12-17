@@ -17,7 +17,7 @@
  * 由 `reference-loader.js` 完成。
  */
 
-import { LIMITS, MESH3D, OUTPAINT, REQUEST_TOOLS, UPSCALE, WORKSHOP } from '../../shared/contract.js'
+import { LIMITS, MESH3D, OUTPAINT, REQUEST_TOOLS, SPATIAL3DGS, UPSCALE, WORKSHOP } from '../../shared/contract.js'
 import { normalizeLoraSpec } from '../../shared/game-styles.js'
 import { clampInt, clampNumber } from '../../shared/validation.js'
 import { parseImageHeader } from '../image-meta.js'
@@ -1329,6 +1329,173 @@ export function normalizeMesh3dPaintRequest(request) {
     targetFaces,
     seed,
     meshB64: rawMesh,
+    reference,
+  }
+}
+
+/**
+ * 校验单图 3DGS（`tool=spatial3dgs`）源图字节：体积上限 + PNG/JPEG 魔数与头部 + 长边上下限。
+ *
+ * 与图生 3D 不同，3DGS 不要求源图带透明通道（场景图可以直接送入）。
+ */
+export function validateSpatial3dgsImageBuffer(
+  buffer,
+  { maxBytes = Number(SPATIAL3DGS.maxBytes) || 0 } = {},
+) {
+  if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+    return { ok: false, code: 'invalid_request', message: '源图为空' }
+  }
+  if (maxBytes > 0 && buffer.length > maxBytes) {
+    const limitMb = Math.round((maxBytes / 1024 / 1024) * 10) / 10
+    return { ok: false, code: 'invalid_request', message: `源图超过 ${limitMb} MB 上限` }
+  }
+  if (!hasMagic(buffer, REFERENCE_MAGIC.png) && !hasMagic(buffer, REFERENCE_MAGIC.jpeg)) {
+    return { ok: false, code: 'invalid_request', message: '3DGS 源图只支持 PNG / JPEG' }
+  }
+  const info = parseImageHeader(buffer)
+  if (!info || !info.width || !info.height) {
+    return { ok: false, code: 'invalid_request', message: '3DGS 源图文件头不完整或尺寸非法' }
+  }
+  const longEdge = Math.max(info.width, info.height)
+  const minEdge = Number(SPATIAL3DGS.minInputEdge) || 0
+  const maxEdge = Number(SPATIAL3DGS.maxInputEdge) || 0
+  if (minEdge > 0 && longEdge < minEdge) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `源图长边 ${longEdge}px 小于 3DGS 的最小输入要求 ${minEdge}px`,
+    }
+  }
+  if (maxEdge > 0 && longEdge > maxEdge) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `源图长边 ${longEdge}px 超过 3DGS 的输入上限 ${maxEdge}px，请先缩小源图再重试`,
+    }
+  }
+  return { ok: true, width: info.width, height: info.height }
+}
+
+/**
+ * 归一单图 3DGS 视差生成请求（`POST /api/generate` 的 `tool: 'spatial3dgs'`）。
+ */
+export function normalizeSpatial3dgsRequest(request) {
+  const body = request && typeof request === 'object' && !Array.isArray(request) ? request : {}
+  const block = body.spatial3dgs && typeof body.spatial3dgs === 'object' && !Array.isArray(body.spatial3dgs)
+    ? body.spatial3dgs
+    : {}
+  const topModel = body.model
+  const nestedModel = block.model
+  if (topModel !== undefined && topModel !== null && nestedModel !== undefined && nestedModel !== null) {
+    if (String(topModel).trim() !== String(nestedModel).trim()) {
+      return {
+        ok: false,
+        code: 'invalid_request',
+        message: `model（${topModel}）与 spatial3dgs.model（${nestedModel}）不一致`,
+      }
+    }
+  }
+  const requestedModel = String(
+    nestedModel ?? topModel ?? body.modelId ?? body.workshopModel ?? SPATIAL3DGS.defaultModel,
+  ).trim() || SPATIAL3DGS.defaultModel
+  const model = SPATIAL3DGS.models.find((item) => item.id === requestedModel)
+  if (!model) {
+    const allowed = SPATIAL3DGS.models.map((item) => item.id).join(' / ')
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `3DGS 不支持模型 ${requestedModel}（支持 ${allowed}）`,
+    }
+  }
+  const rawFormat = block.format ?? body.format ?? SPATIAL3DGS.defaultFormat
+  const format = typeof rawFormat === 'string' ? rawFormat.trim().toLowerCase() : ''
+  if (!SPATIAL3DGS.formats.includes(format)) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `3DGS 不支持输出格式 ${rawFormat}（支持 ${SPATIAL3DGS.formats.join(' / ')}）`,
+    }
+  }
+  const rawPrecision = block.precision ?? body.precision ?? SPATIAL3DGS.defaultPrecision
+  const precision = typeof rawPrecision === 'string' ? rawPrecision.trim().toLowerCase() : ''
+  if (!SPATIAL3DGS.precisions.includes(precision)) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: `3DGS 不支持推理精度 ${rawPrecision}（支持 ${SPATIAL3DGS.precisions.join(' / ')}）`,
+    }
+  }
+  const rawExecution = body.execution ?? block.execution
+  let execution = 'auto'
+  if (rawExecution !== undefined && rawExecution !== null && rawExecution !== '') {
+    const mode = String(rawExecution).trim().toLowerCase()
+    if (!['auto', 'local', 'cloud'].includes(mode)) {
+      return {
+        ok: false,
+        code: 'invalid_request',
+        message: 'spatial3dgs.execution 只支持 auto / local / cloud',
+      }
+    }
+    execution = mode
+  }
+
+  let raw = body.reference
+  if (raw === undefined || raw === null || raw === '') {
+    if (typeof body.path === 'string' && body.path.trim()) raw = { path: body.path }
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: 'spatial3dgs 需要源图：reference 的 path（作品路径）或 image_b64 二选一',
+    }
+  }
+  if (raw.mask_b64 !== undefined && raw.mask_b64 !== null) {
+    return { ok: false, code: 'invalid_request', message: 'spatial3dgs 不支持蒙版（reference.mask_b64 必须省略）' }
+  }
+  const rawPath = typeof raw.path === 'string' ? raw.path.trim() : ''
+  const rawImage = typeof raw.image_b64 === 'string'
+    ? raw.image_b64.trim()
+    : typeof raw.image === 'string'
+      ? raw.image.trim()
+      : ''
+  if (rawPath && rawImage) {
+    return { ok: false, code: 'invalid_request', message: 'spatial3dgs 源图的 path 与 image_b64 只能二选一' }
+  }
+  if (!rawPath && !rawImage) {
+    return {
+      ok: false,
+      code: 'invalid_request',
+      message: 'spatial3dgs 需要源图：reference 的 path（作品路径）或 image_b64 二选一',
+    }
+  }
+  let reference
+  if (rawPath) {
+    const checked = normalizeOutputImagePath(rawPath, '源图')
+    if (!checked.ok) return checked
+    reference = { path: checked.path, imageB64: null }
+  } else {
+    const base64 = referenceBase64Of(rawImage)
+    if (!base64) return { ok: false, code: 'invalid_request', message: '源图不是合法的 base64 图片' }
+    const checked = validateSpatial3dgsImageBuffer(Buffer.from(base64, 'base64'))
+    if (!checked.ok) return checked
+    let sourcePath = null
+    if (raw.sourcePath) {
+      const source = normalizeOutputImagePath(raw.sourcePath, '来源图')
+      if (!source.ok) return source
+      sourcePath = source.path
+    }
+    reference = { path: null, imageB64: base64, sourcePath }
+  }
+
+  return {
+    ok: true,
+    tool: SPATIAL3DGS.op,
+    model: model.id,
+    modelRepo: model.repo,
+    format,
+    precision,
+    execution,
     reference,
   }
 }

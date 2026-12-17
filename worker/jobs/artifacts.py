@@ -44,18 +44,25 @@ DEFAULT_ARTIFACT_MAX_MB = 1024
 MEDIA_TYPE_PNG = "image/png"
 # 图生 3D（M4.4a）的产物类型：二进制 glTF 容器，扩展名 .glb。
 MEDIA_TYPE_GLTF = "model/gltf-binary"
+# 单图 3DGS（实验特性）：Niantic SPZ 紧凑高斯容器（.spz）与标准 PLY（.ply）。
+MEDIA_TYPE_SPZ = "application/x-spz"
+MEDIA_TYPE_PLY = "application/x-ply"
 # 自托管开源视频（tool=video）的产物类型：标准 H.264/yuv420p MP4 容器。
 MEDIA_TYPE_MP4 = "video/mp4"
 # 结果字段 → (扩展名, 媒体类型)：新增二进制产物类型只需在这里登记一行。
 PAYLOAD_KINDS = {
     "image_b64": ("png", MEDIA_TYPE_PNG),
     "glb_b64": ("glb", MEDIA_TYPE_GLTF),
+    "spz_b64": ("spz", MEDIA_TYPE_SPZ),
+    "ply_b64": ("ply", MEDIA_TYPE_PLY),
     "video_b64": ("mp4", MEDIA_TYPE_MP4),
 }
 # 原始字节直写字段 → (扩展名, 媒体类型, inline 回退 base64 字段名)：
-# 3D (.glb) 与视频 (.mp4) 在 binary 模式下直接入池，零 base64 内存放大。
+# 3D (.glb/.spz/.ply) 与视频 (.mp4) 在 binary 模式下直接入池，零 base64 内存放大。
 RAW_BYTES_KINDS = {
     "glb_bytes": ("glb", MEDIA_TYPE_GLTF, "glb_b64"),
+    "spz_bytes": ("spz", MEDIA_TYPE_SPZ, "spz_b64"),
+    "ply_bytes": ("ply", MEDIA_TYPE_PLY, "ply_b64"),
     "video_bytes": ("mp4", MEDIA_TYPE_MP4, "video_b64"),
 }
 # 与 JobStore 的 TTL 一致：产物只在任务记录存活期间可下载。

@@ -47,6 +47,7 @@ export function ImageDock(props) {
     // M4.2a 资产工坊组：「进工坊」页内入口。
     onOpenWorkshop,
     onMesh3d,
+    onSpatial3dgs,
     targetAvailable = true,
   } = props
   const list = Array.isArray(tools) ? tools.filter((item) => item && item.id) : []
@@ -164,6 +165,11 @@ export function ImageDock(props) {
       {onMesh3d ? <button type="button" className="ofs-dock-button" disabled={!targetAvailable}
         onClick={() => { if (moreRef.current) moreRef.current.open = false; onMesh3d() }}>
         <Icon name="cube" size={15} />{t('studio.mesh3d.convert')}
+      </button> : null}
+      {onSpatial3dgs ? <button type="button" className="ofs-dock-button" disabled={!targetAvailable}
+        title={t('studio.spatial3dgs.generateHint')}
+        onClick={() => { if (moreRef.current) moreRef.current.open = false; onSpatial3dgs() }}>
+        <Icon name="sparkles" size={15} />{t('studio.spatial3dgs.generateBtn')}
       </button> : null}
     </div>
   </> : null

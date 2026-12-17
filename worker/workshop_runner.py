@@ -156,12 +156,23 @@ def run_workshop_job(
             channels = tuple(channel for channel in pbr_order if channel in produced)
         elif tool == "depth":
             started = time.time()
-            estimated = run_depth_fn(source_image, model_id=model_id, repo_id=repo_id)
+            raw_options = spec.get("options")
+            options: dict[str, Any] = raw_options if isinstance(raw_options, dict) else {}
+            ldi = options.get("ldi") is True
+            estimated = (
+                run_depth_fn(source_image, model_id=model_id, repo_id=repo_id, ldi=True)
+                if ldi
+                else run_depth_fn(source_image, model_id=model_id, repo_id=repo_id)
+            )
             log_fn(
-                f"[workshop] depth 推理完成：model={model_id} "
+                f"[workshop] depth 推理完成：model={model_id} ldi={ldi} "
                 f"耗时 {round(time.time() - started, 2)}s"
             )
-            depth_channels = ("depth", "normal")
+            depth_channels: tuple[str, ...] = (
+                ("depth", "normal", "bg_inpaint", "bg_depth", "fg_alpha")
+                if ldi
+                else ("depth", "normal")
+            )
             for channel in depth_channels:
                 value = estimated.get(channel) if isinstance(estimated, dict) else None
                 if value is None:
