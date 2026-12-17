@@ -4039,11 +4039,12 @@ export const zh = {
   'studio.rail.sizeTier.1k': '1K',
   'studio.rail.sizeTier.1.5k': '1.5K',
   'studio.rail.sizeTier.2k': '2K',
-  'studio.rail.sizeTierUnavailable': '当前模型或运行后端不支持该档位，尺寸会保持在其可执行范围内',
+  'studio.rail.sizeTierUnavailable': '当前模型或运行后端暂未开放 {tiers}，尺寸将保持在可执行范围内。',
   'studio.rail.sizeTier.hiresFixShort': '精修',
   'studio.rail.sizeTier.hiresFixHint':
     '高分辨率先在模型稳定尺寸构图，再以低强度扩散精修；超过约 2MP 自动分块。',
-  'studio.rail.sizeTier.hiresFixActive': '当前档位已启用两阶段高清精修；如后端不支持会自动停用。',
+  'studio.rail.sizeTier.hiresFixActive':
+    '已为当前高分尺寸启用两阶段高清精修：先在 1K 稳定构图，再低强度重绘升清（超过 2MP 自动分块）。',
   'studio.form.blockedHiresFixUnsupported':
     '当前模型不支持 Hires Fix：请切换支持低强度图生图精修的模型。',
   'studio.form.blockedHiresFixProvider':

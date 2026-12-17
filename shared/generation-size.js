@@ -106,10 +106,13 @@ export function generationSizePolicyOf(preset = {}, { hiresFix = false } = {}) {
     : positiveInteger(Number(preset?.sizeStep)) ? Number(preset.sizeStep) : LIMITS.width.step
   const minimum = positiveInteger(Number(range.min)) ? Number(range.min) : LIMITS.width.min
   if (hiresFix) {
+    const hiresMaxPixels = positiveInteger(Number(preset?.hiresFixMaxPixels))
+      ? Math.min(globalMaxPixels, Number(preset.hiresFixMaxPixels))
+      : globalMaxPixels
     return Object.freeze({
       min: Math.max(LIMITS.width.min, minimum),
       max: LIMITS.width.max,
-      maxPixels: globalMaxPixels,
+      maxPixels: hiresMaxPixels,
       step,
       recommendedMaxPixels: null,
     })
@@ -211,27 +214,23 @@ export function tierGenerationSizeForAspect(aspect, tierId, preset = {}, {
   const nativeAvailable = tier.id === '1k' || (withinBudget && offersMorePixels)
   let hiresSize = null
   let hiresFixRequired = false
-  if (allowHiresFix && tier.id !== '1k' && positiveInteger(Number(preset.hiresFixMaxPixels))) {
-    const globalHiresPolicy = generationSizePolicyOf(preset, { hiresFix: true })
-    const hiresPolicy = {
-      ...globalHiresPolicy,
-      maxPixels: Math.min(
-        globalHiresPolicy.maxPixels,
-        Number(preset.hiresFixMaxPixels),
-      ),
-    }
-    const hiresWidth = Math.max(
-      hiresPolicy.step,
-      Math.round(Math.sqrt(tier.targetPixels * targetAspect) / hiresPolicy.step) * hiresPolicy.step,
+  if (!nativeAvailable && allowHiresFix && tier.id !== '1k' && positiveInteger(Number(preset.hiresFixMaxPixels))) {
+    const hiresNormalized = normalizeGenerationSize(
+      Math.sqrt(tier.targetPixels * targetAspect),
+      Math.sqrt(tier.targetPixels / targetAspect),
+      preset,
+      { hiresFix: true },
     )
-    const hiresHeight = Math.max(
-      hiresPolicy.step,
-      Math.round(Math.sqrt(tier.targetPixels / targetAspect) / hiresPolicy.step) * hiresPolicy.step,
-    )
-    const withinHiresBudget = Math.max(hiresWidth, hiresHeight) <= hiresPolicy.max
-      && hiresWidth * hiresHeight <= hiresPolicy.maxPixels
-    if (withinHiresBudget && !nativeAvailable) {
-      hiresSize = { width: hiresWidth, height: hiresHeight }
+    const hiresArea = hiresNormalized.width * hiresNormalized.height
+    const previousResolved = tierIndex > 0
+      ? tierGenerationSizeForAspect(targetAspect, GENERATION_SIZE_TIERS[tierIndex - 1].id, preset, {
+          allowHiresFix,
+          hiresFix,
+        })
+      : null
+    const previousResolvedArea = previousResolved ? previousResolved.width * previousResolved.height : 0
+    if (hiresArea > previousResolvedArea * 1.05) {
+      hiresSize = { width: hiresNormalized.width, height: hiresNormalized.height }
       hiresFixRequired = true
     }
   }

@@ -1,5 +1,14 @@
 # 更新日志 (CHANGELOG)
 
+## Unreleased
+
+### 清晰度档位边界与精修提示语义收口（2026-12-17）
+
+- **修复 SDXL 家族非方形画幅 `2K · 精修` 取整溢出**：`shared/generation-size.js` 的 `generationSizePolicyOf(..., { hiresFix: true })` 纳入 `hiresFixMaxPixels` 约束，并在 `tierGenerationSizeForAspect` 的精修分支复用 `normalizeGenerationSize(..., { hiresFix: true })` 做步长与像素/长边钳制；`sdxl-lightning`、`realvisxl-lightning`、`biglust-v16`、`lustify-endgame-dmd2`、`wai-nsfw-illustrious` 现已在全部 8 种画幅下稳定开放 `1.5K · 精修` 与 `2K · 精修`。
+- **消除清晰度档位提示指代模糊与语义矛盾**：`web/studio/rail/FrameSection.jsx` 与 `web/dict/{zh,en}.js` 将不可用提示改为点名具体未开放档位（`{tiers}`）；精修启用提示改为仅在当前高分尺寸实际走精修时展示，并移除与后端拦截行为不符的“如后端不支持会自动停用”措辞。
+- **同步「灵感墙做同款」与「参数带回」的 `hiresFix` 状态**：`web/studio/hooks/useStudioForm.js` 统一收口 `applyRatio`、`applyResolutionTier`、`applyIntent` 与 `applyInspirationItem` 的 `hiresFix` 联动，避免做同款切换模型或回落 `1K` 后残留旧的精修状态。
+- 验证：新增 `web/__tests__/frame-section.test.tsx`，扩展 `test/generation-size.mjs` 与 `web/__tests__/inspiration-wall.test.tsx`；`npm run check`（16/16）与 `npm run typecheck` 全部通过。
+
 ## 0.24.1 (2026-12-15)
 
 ### 创作助手与 MCP 能力全面升级（Phase 1–3）

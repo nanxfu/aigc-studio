@@ -473,6 +473,113 @@ describe('InspirationWall interactions', () => {
     expect(useFormStore.getState().form.negativeLayers.user).toHaveLength(LIMITS.negativePrompt.maxChars)
   })
 
+  it('syncs hiresFix when applying inspiration items across hires-fix and native presets', async () => {
+    const fluxPreset = {
+      id: 'flux2-klein-4b',
+      label: 'FLUX.2 Klein 4B',
+      family: 'FLUX',
+      tier: 'fast',
+      size: 1024,
+      sizeStep: 16,
+      sizeRange: { min: 256, max: 2048, maxPixels: 2048 * 2048, step: 16 },
+      recommendedMaxPixels: 2048 * 1024,
+      supportsHiresFix: false,
+      steps: 4,
+      cfg: 1,
+      negativeHint: '',
+      supportsNegative: false,
+      providers: ['kaggle', 'colab', 'salad', 'vast'],
+    }
+    const sdxlLightning = {
+      id: 'sdxl-lightning',
+      label: 'SDXL Lightning',
+      family: 'SDXL',
+      tier: 'fast',
+      size: 1024,
+      sizeStep: 8,
+      sizeRange: { min: 256, max: 1536, maxPixels: 2097152, step: 8 },
+      recommendedMaxPixels: 1048576,
+      hiresFixMaxPixels: 4194304,
+      supportsHiresFix: true,
+      steps: 4,
+      cfg: 0,
+      negativeHint: 'blurry, low quality',
+      supportsNegative: true,
+      providers: ['kaggle', 'colab', 'salad', 'vast'],
+    }
+    const sdxlItem = makeItem('sdxl-1', {
+      prompt: 'misty ink mountain portrait',
+      baseModel: 'SDXL 1.0',
+      modelName: 'SDXL Lightning',
+      width: 768,
+      height: 1024,
+    })
+    const fluxItem = makeItem('flux-1', {
+      prompt: 'neon rainy alley',
+      baseModel: 'Flux.2',
+      width: 1024,
+      height: 1536,
+    })
+    api.fetchInspirations
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { items: [sdxlItem], nextCursor: null, stale: false },
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        data: { items: [fluxItem], nextCursor: null, stale: false },
+      })
+
+    const stableAlive = <T,>(promise: Promise<T>) => promise
+    const stableUi = { fail: vi.fn(), warn: vi.fn(), toast: vi.fn(), showToast: vi.fn() }
+    const stablePreset = { presets: [fluxPreset, sdxlLightning], defaultPreset: sdxlLightning.id }
+
+    let latestForm: ReturnType<typeof useStudioForm> | null = null
+    function Harness() {
+      const studioForm = useStudioForm({
+        t,
+        isEn: false,
+        alive: stableAlive,
+        ui: stableUi,
+        preset: stablePreset,
+        provider: 'kaggle',
+        initialPrompt: '',
+        initialSession: null,
+      })
+      latestForm = studioForm
+      return <InspirationWall t={t} onApplyItem={studioForm.applyInspirationItem} />
+    }
+
+    renderWithQuery(<Harness />)
+    await screen.findByText(sdxlItem.prompt)
+
+    // 先在 SDXL Lightning 上开启 1.5K 精修，再点击做同款（3:4）：保留 1.5K 精修与 hiresFix。
+    latestForm?.applyResolutionTier('1.5k')
+    await waitFor(() => {
+      expect(useFormStore.getState().form.hiresFix?.enabled).toBe(true)
+    })
+    fireEvent.click(screen.getByRole('button', { name: '做同款' }))
+    await waitFor(() => {
+      const current = useFormStore.getState().form
+      expect(current.presetId).toBe('sdxl-lightning')
+      expect(current.width).toBe(1256)
+      expect(current.height).toBe(1672)
+      expect(current.hiresFix?.enabled).toBe(true)
+    })
+
+    // 再切到支持原生 1.5K 的 FLUX 做同款时，hiresFix 必须清零。
+    fireEvent.click(screen.getByRole('button', { name: '刷新灵感流' }))
+    await screen.findByText(fluxItem.prompt)
+    fireEvent.click(screen.getByRole('button', { name: '做同款' }))
+    await waitFor(() => {
+      const current = useFormStore.getState().form
+      expect(current.presetId).toBe('flux2-klein-4b')
+      expect(current.hiresFix).toBeNull()
+    })
+  })
+
   it('supports bookmarking cards, switching to saved bookmarks view, and toggling via modal shortcut', async () => {
     const item1 = makeItem('101')
     const item2 = makeItem('102', { prompt: 'alpine mountain cabin in mist', tags: ['landscape', 'mist'] })

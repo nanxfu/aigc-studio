@@ -185,8 +185,16 @@ export function FrameSection({
           { allowHiresFix: supportsHiresFix },
         ),
   }))
-  const hasUnavailableTier = tierSamples.some((tier) => !tier.size?.available)
+  const unavailableTiers = tierSamples.filter((tier) => !tier.size?.available)
+  const hasUnavailableTier = unavailableTiers.length > 0
+  const unavailableTierLabels = unavailableTiers.map((tier) => t(`studio.rail.sizeTier.${tier.id}`))
   const hasHiresTier = tierSamples.some((tier) => tier.size?.hiresFixRequired)
+  const activeTierSample = tierSamples.find((tier) => tier.id === activeTierId) || null
+  const recommendedMaxPixels = Number(preset?.recommendedMaxPixels)
+  const activeNeedsHiresFix = Boolean(hiresFix) && (
+    activeTierSample?.size?.hiresFixRequired === true
+    || (recommendedMaxPixels > 0 && Number(width) * Number(height) > recommendedMaxPixels)
+  )
   const sizeFields = [
     {
       key: 'width',
@@ -273,12 +281,12 @@ export function FrameSection({
           </div>
           {hasUnavailableTier ? (
             <p id={tierHelpId} className="ofs-hint is-left ofs-size-tier-help" role="status">
-              {t('studio.rail.sizeTierUnavailable')}
+              {formatText(t('studio.rail.sizeTierUnavailable'), { tiers: unavailableTierLabels.join(' / ') })}
             </p>
           ) : null}
           {hasHiresTier ? (
             <p className="ofs-hint is-left ofs-size-tier-help" role="status">
-              {hiresFix
+              {activeNeedsHiresFix
                 ? t('studio.rail.sizeTier.hiresFixActive')
                 : t('studio.rail.sizeTier.hiresFixHint')}
             </p>

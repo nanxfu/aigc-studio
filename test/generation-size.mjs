@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 
 import { LIMITS } from '../shared/contract.js'
 import {
+  GENERATION_RATIOS,
   applyRuntimeSizePolicy,
   generationRatioIdOf,
   generationSizeForRatio,
@@ -194,6 +195,29 @@ await check('档位尺寸按比例换算并遵守模型安全边界', () => {
   })
   assert.ok(limited.width <= 1024 && limited.height <= 1024)
   assert.ok(limited.width * limited.height <= 1_048_576)
+})
+
+await check('SDXL Lightning 开启 Hires Fix 后全部 8 种画幅均开放 1.5K 与 2K 精修', () => {
+  const sdxl = PRESETS.find((item) => item.id === 'sdxl-lightning')
+  assert.ok(sdxl)
+  for (const ratioId of Object.keys(GENERATION_RATIOS)) {
+    const t1k = tierGenerationSize(ratioId, '1k', sdxl, { allowHiresFix: true })
+    const t15k = tierGenerationSize(ratioId, '1.5k', sdxl, { allowHiresFix: true })
+    const t2k = tierGenerationSize(ratioId, '2k', sdxl, { allowHiresFix: true })
+    assert.equal(t1k.available, true, `${ratioId} 1K 应可用`)
+    assert.equal(t1k.hiresFixRequired, false, `${ratioId} 1K 不应启用精修`)
+    assert.equal(t15k.available, true, `${ratioId} 1.5K 应可用`)
+    assert.equal(t15k.hiresFixRequired, true, `${ratioId} 1.5K 应走精修`)
+    assert.equal(t2k.available, true, `${ratioId} 2K 应可用`)
+    assert.equal(t2k.hiresFixRequired, true, `${ratioId} 2K 应走精修`)
+    assert.ok(Math.max(t2k.width, t2k.height) <= LIMITS.width.max, `${ratioId} 2K 不得超过全局长边上限`)
+    assert.ok(t2k.width * t2k.height <= sdxl.hiresFixMaxPixels, `${ratioId} 2K 不得超过 hiresFixMaxPixels`)
+    assert.ok(t2k.width * t2k.height > t15k.width * t15k.height * 1.05, `${ratioId} 2K 应明显大于 1.5K`)
+    assert.equal(generationRatioIdOf(t2k.width, t2k.height), ratioId, `${ratioId} 2K 应保持目标画幅`)
+  }
+  const cappedHires = { ...sdxl, hiresFixMaxPixels: 2_097_152 }
+  assert.equal(tierGenerationSize('3:4', '1.5k', cappedHires, { allowHiresFix: true }).available, true)
+  assert.equal(tierGenerationSize('3:4', '2k', cappedHires, { allowHiresFix: true }).available, false)
 })
 
 summary()

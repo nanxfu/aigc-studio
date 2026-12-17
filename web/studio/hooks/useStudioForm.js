@@ -1183,12 +1183,26 @@ export function useStudioForm({
     return body
   }
 
+  function hiresFixContextFor(targetPreset, references) {
+    const referenceAttached = referenceListOf(references).length > 0
+    return {
+      referenceAttached,
+      allowHiresFix: targetPreset?.supportsHiresFix === true
+        && !(img2imgModeOf(targetPreset) && referenceAttached)
+        && !['local-gpu', 'cloud-api'].includes(provider),
+    }
+  }
+
+  function hiresFixPatchForSize(size, referenceAttached) {
+    return !referenceAttached && size?.hiresFixRequired
+      ? normalizeHiresFix({ enabled: true, scale: 2, strength: 0.35, tiled: 'auto' })
+      : null
+  }
+
   function applyRatio(id) {
     const currentForm = formRef.current
     const current = presets.find((item) => item.id === currentForm.presetId) || null
-    const referenceAttached = referenceListOf(currentForm.references).length > 0
-    const allowHiresFix = current?.supportsHiresFix === true
-      && !(img2imgModeOf(current) && referenceAttached)
+    const { referenceAttached, allowHiresFix } = hiresFixContextFor(current, currentForm.references)
     if (current && current.mediaType === 'video') {
       const ratios = Array.isArray(current.video?.ratios) ? current.video.ratios : []
       if (ratios.length > 0 && !ratios.includes(id)) return
@@ -1213,9 +1227,7 @@ export function useStudioForm({
       ratio: '',
       width: size.width,
       height: size.height,
-      hiresFix: !referenceAttached && size.hiresFixRequired
-        ? normalizeHiresFix({ enabled: true, scale: 2, strength: 0.35, tiled: 'auto' })
-        : null,
+      hiresFix: hiresFixPatchForSize(size, referenceAttached),
     })
   }
 
@@ -1223,9 +1235,7 @@ export function useStudioForm({
   function applyResolutionTier(tierId) {
     const currentPreset = sizePresetFor(presets.find((item) => item.id === formRef.current.presetId) || null)
     if (!currentPreset || Array.isArray(currentPreset.sizeVariants)) return
-    const referenceAttached = referenceListOf(formRef.current.references).length > 0
-    const allowHiresFix = currentPreset.supportsHiresFix === true
-      && !(img2imgModeOf(currentPreset) && referenceAttached)
+    const { referenceAttached, allowHiresFix } = hiresFixContextFor(currentPreset, formRef.current.references)
     const ratioId = ratioIdOf(formRef.current.width, formRef.current.height)
     const size = ratioId
       ? tierGenerationSize(ratioId, tierId, currentPreset, {
@@ -1242,9 +1252,7 @@ export function useStudioForm({
       ratio: '',
       width: size.width,
       height: size.height,
-      hiresFix: !referenceAttached && size.hiresFixRequired
-        ? normalizeHiresFix({ enabled: true, scale: 2, strength: 0.35, tiled: 'auto' })
-        : null,
+      hiresFix: hiresFixPatchForSize(size, referenceAttached),
     })
   }
 
@@ -1300,16 +1308,24 @@ export function useStudioForm({
     }
     if (Array.isArray(intent.references) && intent.references.length > 0) {
       const refItems = intent.references.map(referenceItemOf).filter(Boolean)
-      if (refItems.length > 0) patch.references = refItems
+      if (refItems.length > 0) {
+        patch.references = refItems
+        patch.hiresFix = null
+      }
     }
     const ratio = DEFAULT_RATIOS.find((item) => item.id === intent.ratioId)
     if (ratio) {
       const currentPreset = sizePresetFor(presets.find((item) => item.id === formRef.current.presetId) || null)
+      const { referenceAttached, allowHiresFix } = hiresFixContextFor(
+        currentPreset,
+        patch.references ?? formRef.current.references,
+      )
       const size = currentPreset
-        ? generationSizeForRatio(ratio.id, currentPreset, formRef.current.width, formRef.current.height)
+        ? generationSizeForRatio(ratio.id, currentPreset, formRef.current.width, formRef.current.height, { allowHiresFix })
         : ratioToSize(ratio)
       patch.width = size.width
       patch.height = size.height
+      patch.hiresFix = hiresFixPatchForSize(size, referenceAttached)
     }
     if (negativeActive && typeof intent.negative === 'string') {
       patch.negative = intent.negative.trim().slice(0, LIMITS.negativePrompt.maxChars)
@@ -1324,7 +1340,9 @@ export function useStudioForm({
     const current = formRef.current
     const input = partial && typeof partial === 'object' ? partial : {}
     const hasImg2imgBase = img2imgModeOf(currentPreset) && referenceListOf(current.references).length > 0
-    const supportsHiresFix = currentPreset?.supportsHiresFix === true && !hasImg2imgBase
+    const supportsHiresFix = currentPreset?.supportsHiresFix === true
+      && !hasImg2imgBase
+      && !['local-gpu', 'cloud-api'].includes(provider)
     const size = normalizeGenerationSize(
       Object.hasOwn(input, 'width') ? input.width : current.width,
       Object.hasOwn(input, 'height') ? input.height : current.height,
@@ -1404,6 +1422,17 @@ export function useStudioForm({
       }))
     }
 
+    let attachedFirstFrame = false
+    if (options.firstFrameEntry) {
+      const slot = referenceItemOf(options.firstFrameEntry)
+      if (slot) {
+        const existing = referenceListOf(formRef.current.references).filter((entry) => entry.path !== slot.path)
+        patch.references = [slot, ...existing].slice(0, referenceMaxCount())
+        patch.hiresFix = null
+        attachedFirstFrame = true
+      }
+    }
+
     let appliedRatioId = ''
     if (shouldApplyFrame) {
       if (isVideo) {
@@ -1426,29 +1455,25 @@ export function useStudioForm({
         const ratioObj = DEFAULT_RATIOS.find((entry) => entry.id === matchedRatio)
         if (ratioObj) {
           const sizedTargetPreset = sizePresetFor(targetPreset)
+          const { referenceAttached, allowHiresFix } = hiresFixContextFor(
+            sizedTargetPreset,
+            patch.references ?? formRef.current.references,
+          )
           const size = sizedTargetPreset
             ? generationSizeForRatio(
                 ratioObj.id,
                 sizedTargetPreset,
                 formRef.current.width,
                 formRef.current.height,
+                { allowHiresFix },
               )
             : ratioToSize(ratioObj)
           patch.ratio = ''
           patch.width = size.width
           patch.height = size.height
+          patch.hiresFix = hiresFixPatchForSize(size, referenceAttached)
           appliedRatioId = ratioObj.id
         }
-      }
-    }
-
-    let attachedFirstFrame = false
-    if (options.firstFrameEntry) {
-      const slot = referenceItemOf(options.firstFrameEntry)
-      if (slot) {
-        const existing = referenceListOf(formRef.current.references).filter((entry) => entry.path !== slot.path)
-        patch.references = [slot, ...existing].slice(0, referenceMaxCount())
-        attachedFirstFrame = true
       }
     }
 

@@ -4351,12 +4351,12 @@ export const en = {
   'studio.rail.sizeTier.1.5k': '1.5K',
   'studio.rail.sizeTier.2k': '2K',
   'studio.rail.sizeTierUnavailable':
-    'The current model or runtime does not support this tier, so its size stays within the executable range.',
+    'The current model or runtime does not support {tiers} yet; size stays within the executable range.',
   'studio.rail.sizeTier.hiresFixShort': 'Refine',
   'studio.rail.sizeTier.hiresFixHint':
     'Compose at a stable model size, then refine with a low-strength diffusion pass; targets above about 2MP use tiles automatically.',
   'studio.rail.sizeTier.hiresFixActive':
-    'This tier uses two-stage Hires Fix; it is disabled automatically when the runtime cannot refine.',
+    'Two-stage Hires Fix is active for this size: composes at 1K first, then refines at low strength (tiled automatically above ~2MP).',
   'studio.form.blockedHiresFixUnsupported':
     'The current model does not support Hires Fix. Choose a model with low-strength img2img refinement.',
   'studio.form.blockedHiresFixProvider':
