@@ -229,25 +229,36 @@ export function createLocalModelManager(options = {}) {
           const partial = `${targetPath}.part`
           const partsMeta = `${partial}.parts.json`
           const { primaryUrl, fallbackUrls } = resolveAssetDownloadUrls(spec.url, resolveModelSource())
-          const receipt = await httpStream(null, primaryUrl, {
-            destPath: partial,
-            resume: true,
-            headers: { 'user-agent': 'AIGC-Studio/local-models' },
-            ...(fallbackUrls.length > 0 ? { fallbackUrls } : {}),
-            concurrency: Number(spec.bytes) >= 16 * 1024 * 1024 ? 6 : 1,
-            maxBytes: Number.isFinite(spec.bytes) && spec.bytes > 0 ? spec.bytes : 2 * 1024 * 1024 * 1024,
-            timeoutMs: downloadTimeoutMs,
-            signal: controller.signal,
-            onProgress: (received) => {
-              state.downloadedBytes = received
-            },
-          })
-          if (Number.isFinite(spec.bytes) && spec.bytes > 0 && receipt.bytes !== spec.bytes) {
-            throw new Error(`${spec.label} 大小不符：expected ${spec.bytes}, got ${receipt.bytes}`)
-          }
-          if (spec.sha256 && receipt.sha256 !== spec.sha256) {
+          let receipt = null
+          // 分片下载可能在网络抖动后留下“完整大小但内容损坏”的文件；校验失败时
+          // 清掉 .part 与分片收据并从头重试一次，避免用户被一次瞬时污染永久挡在冷却期。
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            receipt = await httpStream(null, primaryUrl, {
+              destPath: partial,
+              resume: attempt === 0,
+              headers: { 'user-agent': 'AIGC-Studio/local-models' },
+              ...(fallbackUrls.length > 0 ? { fallbackUrls } : {}),
+              concurrency: Number(spec.bytes) >= 16 * 1024 * 1024 ? 6 : 1,
+              maxBytes: Number.isFinite(spec.bytes) && spec.bytes > 0 ? spec.bytes : 2 * 1024 * 1024 * 1024,
+              timeoutMs: downloadTimeoutMs,
+              signal: controller.signal,
+              onProgress: (received) => {
+                state.downloadedBytes = received
+              },
+            })
+            const sizeMismatch = Number.isFinite(spec.bytes) && spec.bytes > 0 && receipt.bytes !== spec.bytes
+            const hashMismatch = Boolean(spec.sha256 && receipt.sha256 !== spec.sha256)
+            if (!sizeMismatch && !hashMismatch) break
+
             await rm(partial, { force: true }).catch(() => {})
             await rm(partsMeta, { force: true }).catch(() => {})
+            if (attempt === 0 && hashMismatch) {
+              log?.warn?.(`local_model_download_retry id=${spec.id} reason=sha256_mismatch actual=${receipt.sha256}`)
+              continue
+            }
+            if (sizeMismatch) {
+              throw new Error(`${spec.label} 大小不符：expected ${spec.bytes}, got ${receipt.bytes}`)
+            }
             throw new Error(`${spec.label} SHA-256 校验失败：${receipt.sha256}`)
           }
           await rename(partial, targetPath)

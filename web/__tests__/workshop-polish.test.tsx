@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WORKSHOP } from '../../shared/contract.js'
 import { renderWithQuery } from '../../test/render-with-query.tsx'
 import { fallbackTranslate } from '../i18n.js'
-import { resetSpatialModeParams, spatialPreviewIsActive } from '../studio/workshop/spatialPreview.js'
+import { normalizeParallaxShift, parallaxPose, resetSpatialModeParams, spatialPreviewIsActive } from '../studio/workshop/spatialPreview.js'
 import { Workshop } from '../studio/workshop/Workshop.jsx'
 import { WorkshopNumberInput } from '../studio/workshop/WorkshopParams.jsx'
 import { WorkshopStage } from '../studio/workshop/WorkshopStage.jsx'
@@ -239,6 +239,16 @@ describe('Workshop polish — Stage 1', () => {
         primaryFixedPose: false,
       }),
     ).toBe(true)
+  })
+
+  it('keeps diagonal parallax motion coupled to the same amplitude budget', () => {
+    const diagonal = normalizeParallaxShift(1, 1)
+    expect(Math.hypot(diagonal.shiftX, diagonal.shiftY)).toBeCloseTo(1)
+    expect(diagonal.shiftX).toBeCloseTo(1 / Math.sqrt(2))
+    expect(diagonal.shiftY).toBeCloseTo(1 / Math.sqrt(2))
+
+    const pose = parallaxPose({ mode: 'parallax', cameraState: 'orbit', shiftX: 0.9, shiftY: 0.9 }, Math.PI / 2)
+    expect(Math.hypot(pose.shiftX, pose.shiftY)).toBeLessThanOrEqual(1.000001)
   })
 
   it('clears fog anchors/strokes and resets focus when switching works', () => {

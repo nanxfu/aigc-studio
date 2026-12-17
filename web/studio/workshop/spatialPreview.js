@@ -30,12 +30,26 @@ export function clampParallaxShift(value) {
   return Math.max(-1, Math.min(1, finite))
 }
 
+/** Keep the camera offset inside a unit disk so diagonal motion never gets a
+ * larger effective amplitude than horizontal/vertical motion. */
+export function normalizeParallaxShift(shiftX, shiftY) {
+  const x = clampParallaxShift(shiftX)
+  const y = clampParallaxShift(shiftY)
+  const length = Math.hypot(x, y)
+  if (length <= 1) return { shiftX: x, shiftY: y }
+  const scale = 1 / length
+  return { shiftX: x * scale, shiftY: y * scale }
+}
+
 export function parallaxPose(settings, phase) {
   const animated = settings?.mode === 'parallax' && settings?.cameraState !== 'fixed'
-  const shiftY = clampParallaxShift((Number(settings?.shiftY) || 0) + (animated ? Math.cos(phase) * 0.12 : 0))
+  const pose = normalizeParallaxShift(
+    (Number(settings?.shiftX) || 0) + (animated ? Math.sin(phase) * 0.22 : 0),
+    (Number(settings?.shiftY) || 0) + (animated ? Math.cos(phase) * 0.12 : 0),
+  )
   return {
-    shiftX: clampParallaxShift((Number(settings?.shiftX) || 0) + (animated ? Math.sin(phase) * 0.22 : 0)),
-    shiftY: Math.abs(shiftY) < 1e-12 ? 0 : shiftY,
+    shiftX: Math.abs(pose.shiftX) < 1e-12 ? 0 : pose.shiftX,
+    shiftY: Math.abs(pose.shiftY) < 1e-12 ? 0 : pose.shiftY,
   }
 }
 

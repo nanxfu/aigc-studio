@@ -47,7 +47,7 @@ import {
 } from '../../logic/workshopPerception.js'
 import { Icon } from '../icons.jsx'
 import { useSlidingThumb } from '../hooks/useSlidingThumb.js'
-import { parallaxPose, resetSpatialModeParams, spatialPreviewIsActive } from './spatialPreview.js'
+import { normalizeParallaxShift, parallaxPose, resetSpatialModeParams, spatialPreviewIsActive } from './spatialPreview.js'
 import { WorkshopParams, readGuideOpen, writeGuideOpen } from './WorkshopParams.jsx'
 import { WorkshopSpatialPreview } from './WorkshopSpatialPreview.jsx'
 import { WorkshopWorksCard } from './WorkshopWorksCard.jsx'
@@ -1009,7 +1009,20 @@ export function Workshop(props) {
       setCompareSpatial(false)
       setShowDepthPreview(false)
     }
-    setParams((previous) => ({ ...previous, [section]: { ...previous[section], ...patch } }))
+    setParams((previous) => {
+      if (section !== 'depthFx' || (!Object.hasOwn(patch, 'shiftX') && !Object.hasOwn(patch, 'shiftY'))) {
+        return { ...previous, [section]: { ...previous[section], ...patch } }
+      }
+      const current = previous.depthFx || {}
+      const pose = normalizeParallaxShift(
+        Object.hasOwn(patch, 'shiftX') ? patch.shiftX : current.shiftX,
+        Object.hasOwn(patch, 'shiftY') ? patch.shiftY : current.shiftY,
+      )
+      return {
+        ...previous,
+        depthFx: { ...current, ...patch, ...pose },
+      }
+    })
   }
 
   function handleDetect() {
@@ -1144,23 +1157,33 @@ export function Workshop(props) {
       }
 
       let ldiResult = null
+      let ldiFallbackMessage = ''
       if (ldi) {
         dispatch({ type: 'SET_STATUS', status: t('studio.workshop.depth.ldiInferring') })
-        ldiResult = await runLocalLdiEdge({
-          sourcePixels,
-          fgDepth: nextDepth,
-          edgeDepthModel,
-          signal: controller?.signal,
-          onStage(info) {
-            if (!info || depthCanceledRef.current) return
-            if (info.stage === 'downloading') {
-              const total = Number(info.totalBytes) || 0
-              const done = Number(info.downloadedBytes) || 0
-              const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0
-              dispatch({ type: 'SET_STATUS', status: formatText(t('studio.workshop.depth.downloading'), { pct }) })
-            }
-          },
-        })
+        try {
+          ldiResult = await runLocalLdiEdge({
+            sourcePixels,
+            fgDepth: nextDepth,
+            edgeDepthModel,
+            signal: controller?.signal,
+            onStage(info) {
+              if (!info || depthCanceledRef.current) return
+              if (info.stage === 'downloading') {
+                const total = Number(info.totalBytes) || 0
+                const done = Number(info.downloadedBytes) || 0
+                const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0
+                dispatch({ type: 'SET_STATUS', status: formatText(t('studio.workshop.depth.downloading'), { pct }) })
+              }
+            },
+          })
+        } catch (error) {
+          // LDI 是基础深度之上的增强层。模型损坏、下载失败或算子不可用时，
+          // 保留已完成的 depth/normal，让 2.5D 继续使用 JFA 几何补洞。
+          if (depthCanceledRef.current || controller?.signal?.aborted || error?.name === 'AbortError') throw error
+          const detail = error && error.message ? String(error.message).slice(0, 120) : ''
+          ldiFallbackMessage = `${t('studio.workshop.depthFx.ldiFallback')}${detail ? `：${detail}` : ''}`
+          ldiResult = null
+        }
         if (depthCanceledRef.current || controller?.signal?.aborted) return
       }
 
@@ -1179,7 +1202,7 @@ export function Workshop(props) {
         elapsedMs: nextElapsed,
         error: '',
       })
-      dispatch({ type: 'SET_STATUS', status: '' })
+      dispatch({ type: 'SET_STATUS', status: ldiFallbackMessage })
       if (ui && typeof ui.showToast === 'function') ui.showToast(t('studio.workshop.depth.done'), 'success')
     } catch (error) {
       if (depthCanceledRef.current || controller?.signal?.aborted) {
@@ -1398,9 +1421,13 @@ export function Workshop(props) {
         }
       } else if (phase === 'move' && spatialDragRef.current) {
         const start = spatialDragRef.current
+        const pose = normalizeParallaxShift(
+          start.baseX + (x - start.x) * 2.2,
+          start.baseY + (y - start.y) * 2.2,
+        )
         patchParams('depthFx', {
-          shiftX: Math.max(-1, Math.min(1, start.baseX + (x - start.x) * 2.2)),
-          shiftY: Math.max(-1, Math.min(1, start.baseY + (y - start.y) * 2.2)),
+          shiftX: pose.shiftX,
+          shiftY: pose.shiftY,
         })
       } else if (phase === 'up') {
         spatialDragRef.current = null
