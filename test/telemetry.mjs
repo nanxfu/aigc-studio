@@ -15,7 +15,8 @@ import { createAppConfig } from '../server/app-config.js'
 import { createAppSettingsRoutes } from '../server/routes/app-settings.js'
 import { startStandalone } from '../server/standalone.js'
 import { createTelemetry } from '../server/telemetry.js'
-import { handleTelemetryPost } from '../site/functions/api/telemetry.js'
+import { handleTelemetryPost, LEGACY_CUTOFF_ISO } from '../site/functions/api/telemetry.js'
+import { isBlockedProdTelemetryRequest } from './helpers/telemetry-guard.mjs'
 import { createCheckRunner } from './helpers/check.mjs'
 import { closeServer, json, startHost } from './helpers/fake-context.mjs'
 
@@ -273,12 +274,12 @@ try {
     )
     assert.equal(badEvent.status, 400)
 
-    // 绑定 mock D1 后写入成功
+    // 绑定 mock D1 后写入成功（legacy v1 截止前分流到旧表 events）
     const boundArgs = []
     const mockEnv = {
       TELEMETRY_DB: {
         prepare(sql) {
-          assert.match(sql, /^INSERT INTO events/)
+          assert.match(sql, /^INSERT INTO events /)
           return {
             bind(...args) {
               boundArgs.push(args)
@@ -288,23 +289,103 @@ try {
         },
       },
     }
-    const ok = await handleTelemetryPost(
+    if (Date.now() <= Date.parse(LEGACY_CUTOFF_ISO)) {
+      const ok = await handleTelemetryPost(
+        reqInit({
+          installId: 'install-12345678',
+          event: 'generate_fail',
+          version: '0.16.0',
+          os: 'win32',
+          lang: 'en',
+          props: { provider: 'colab', errorCode: 'session_timeout', nested: { bad: 1 } },
+        }),
+        mockEnv,
+      )
+      assert.equal(ok.status, 200)
+      assert.equal(boundArgs.length, 1)
+      assert.equal(boundArgs[0][1], 'install-12345678')
+      assert.equal(boundArgs[0][2], 'generate_fail')
+      assert.equal(boundArgs[0][3], '0.16.0')
+      assert.equal(boundArgs[0][7], JSON.stringify({ provider: 'colab', errorCode: 'session_timeout' }))
+    }
+
+    // v2 事件写入纯净 events_v2、幂等去重、隔离非生产与 mock 设备
+    const sqlLog = []
+    const v2Env = {
+      TELEMETRY_DB: {
+        prepare(sql) {
+          return {
+            bind(...args) {
+              return { run: async () => { sqlLog.push({ sql, args }); return { success: true } } }
+            },
+          }
+        },
+      },
+    }
+    const v2Res = await handleTelemetryPost(
       reqInit({
+        schemaVer: 2,
+        eventId: 'evt-v2-12345678',
+        env: 'prod',
+        channel: 'stable',
         installId: 'install-12345678',
-        event: 'generate_fail',
-        version: '0.16.0',
+        sessionId: 'sess-12345678',
+        attemptId: 'att-12345678-a2',
+        updateOwner: 'electron',
+        event: 'session_fail',
+        version: '0.24.1',
         os: 'win32',
-        lang: 'en',
-        props: { provider: 'colab', errorCode: 'session_timeout', nested: { bad: 1 } },
+        lang: 'zh',
+        props: { provider: 'kaggle', errorCode: 'remote_start_timeout', lastStage: 'installing', attempts: 2 },
       }),
-      mockEnv,
+      v2Env,
     )
-    assert.equal(ok.status, 200)
-    assert.equal(boundArgs.length, 1)
-    assert.equal(boundArgs[0][1], 'install-12345678')
-    assert.equal(boundArgs[0][2], 'generate_fail')
-    assert.equal(boundArgs[0][3], '0.16.0')
-    assert.equal(boundArgs[0][7], JSON.stringify({ provider: 'colab', errorCode: 'session_timeout' }))
+    assert.equal(v2Res.status, 200)
+    assert.match(sqlLog[0].sql, /INSERT OR IGNORE INTO events_v2/)
+    assert.equal(sqlLog[0].args[0], 'evt-v2-12345678')
+    assert.equal(sqlLog[0].args[11], 'session_fail')
+    assert.equal(sqlLog[0].args[12], 'kaggle')
+    assert.equal(sqlLog[0].args[14], 'installing')
+    assert.equal(sqlLog[0].args[15], 'remote_start_timeout')
+
+    const mockRes = await handleTelemetryPost(
+      reqInit({
+        schemaVer: 2,
+        eventId: 'evt-mock-12345678',
+        env: 'prod',
+        installId: 'install-12345678',
+        event: 'generate_done',
+        props: { provider: 'private-worker', device: 'Mock RTX 3090' },
+      }),
+      v2Env,
+    )
+    assert.equal(mockRes.status, 200)
+    assert.match(sqlLog[1].sql, /INSERT OR IGNORE INTO events_nonprod/)
+    assert.equal(sqlLog[1].args[2], 'mock_device')
+
+    const ciHeaderRes = await handleTelemetryPost(
+      new Request('https://aigc-studio-8rj.pages.dev/api/telemetry', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-telemetry-env': 'ci' },
+        body: JSON.stringify({
+          schemaVer: 2,
+          eventId: 'evt-ci-12345678',
+          env: 'prod',
+          installId: 'install-12345678',
+          event: 'app_launch',
+          props: { provider: 'local-gpu' },
+        }),
+      }),
+      v2Env,
+    )
+    assert.equal(ciHeaderRes.status, 200)
+    assert.match(sqlLog[2].sql, /INSERT OR IGNORE INTO events_nonprod/)
+    assert.equal(sqlLog[2].args[2], 'ci_header')
+
+    // 测试态网络守卫必须拦截生产遥测端点请求
+    assert.equal(isBlockedProdTelemetryRequest('https://aigc-studio-8rj.pages.dev/api/telemetry'), true)
+    assert.equal(isBlockedProdTelemetryRequest('http://127.0.0.1:4321/api/telemetry'), false)
+    assert.throws(() => globalThis.fetch('https://aigc-studio-8rj.pages.dev/api/telemetry', { method: 'POST' }))
   })
 } finally {
   await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }).catch(() => {})))

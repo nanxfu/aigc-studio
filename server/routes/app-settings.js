@@ -177,22 +177,25 @@ export function createAppSettingsRoutes({
         log?.warn?.('应用更新配置后刷新检查器失败（忽略）', error?.message ?? error)
       }
     }
-    if (Object.hasOwn(body, 'worker')) {
+    const savedView = view()
+    if (Object.hasOwn(body, 'worker') && savedView.worker?.endpointUrl) {
       onTelemetry?.('provider_configured', { provider: 'private-worker' })
     }
     if (Object.hasOwn(body, 'imageApi')) {
-      const vendor = typeof body.imageApi?.vendor === 'string' ? body.imageApi.vendor : ''
+      const vendor = typeof body.imageApi?.vendor === 'string' ? body.imageApi.vendor : savedView.imageApi?.vendor || ''
       onImageApiChanged?.()
-      onTelemetry?.('provider_configured', { provider: 'cloud-api', ...(vendor ? { vendor } : {}) })
+      if (savedView.imageApi?.hasApiKey === true) {
+        onTelemetry?.('provider_configured', { provider: 'cloud-api', ...(vendor ? { vendor } : {}) })
+      }
     }
-    if (Object.hasOwn(body, 'salad')) {
+    if (Object.hasOwn(body, 'salad') && savedView.salad?.org && savedView.salad?.hasApiKey === true) {
       onTelemetry?.('provider_configured', { provider: 'salad' })
     }
-    if (Object.hasOwn(body, 'vast')) {
+    if (Object.hasOwn(body, 'vast') && savedView.vast?.hasApiKey === true) {
       onTelemetry?.('provider_configured', { provider: 'vast' })
     }
     log?.info?.(`app_settings_saved fields=${fieldNamesOf(body) || 'none'}`)
-    sendJson(res, 200, { ok: true, settings: view() })
+    sendJson(res, 200, { ok: true, settings: savedView })
   }
 
   return [

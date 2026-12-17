@@ -35,6 +35,7 @@ import { startHttpServer } from './http-server.js'
 import { createLlmService } from './llm/service.js'
 import { createLogger, flushHostLog } from './log.js'
 import { removeRuntimeFile, writeRuntimeFile } from './runtime-file.js'
+import { isProductionTelemetryUrl, resolveTelemetryEnv } from './telemetry.js'
 import { createWorkspaceManager } from './workspace.js'
 
 /** 仓库根目录（server/ 的上一级）。 */
@@ -129,13 +130,20 @@ export async function startStandalone(env = process.env) {
   const credentialKey = typeof env.AIGC_STUDIO_CREDENTIAL_KEY === 'string' ? env.AIGC_STUDIO_CREDENTIAL_KEY : ''
   const defaultLang = detectPreferredLang({ locale: env.AIGC_STUDIO_LOCALE, env })
   // 开发态 / 显式禁用时，设置页把「匿名统计」标为非生效（偏好本身保留）。
+  const telemetryEnv = resolveTelemetryEnv(env)
+  const customTelemetryEndpoint = String(
+    env.AIGC_STUDIO_TELEMETRY_ENDPOINT || process.env.AIGC_STUDIO_TELEMETRY_ENDPOINT || '',
+  ).trim()
+  const localStagingTelemetry = Boolean(customTelemetryEndpoint && !isProductionTelemetryUrl(customTelemetryEndpoint))
   const appConfig = createAppConfig({
     dataDir,
     credentialKey,
     defaultLang,
     log,
     telemetryUploadSuppressed:
-      devMode || env.AIGC_STUDIO_TELEMETRY_DISABLED === '1' || env.NODE_ENV === 'test',
+      devMode
+      || telemetryEnv === 'disabled'
+      || (telemetryEnv !== 'prod' && !localStagingTelemetry),
   })
   await appConfig.whenReady()
 

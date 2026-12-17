@@ -48,14 +48,27 @@ export function createSettingsRoutes({ settings, session, log, onTelemetry = nul
     }
 
     await settings.whenReady()
+    const previousProvider = settings.current().provider
     const result = await settings.save(body)
     if (!result.ok) {
       const code = result.code === 'invalid_request' ? 'invalid_request' : 'internal_error'
       log.info(`settings_rejected code=${code} fields=${fieldNamesOf(body) || 'none'}`)
       return sendError(res, code === 'invalid_request' ? 400 : 500, code, result.message)
     }
-    if (typeof body.provider === 'string' && body.provider) {
-      onTelemetry?.('provider_configured', { provider: body.provider })
+    const nextProvider = settings.current().provider
+    if (typeof body.provider === 'string' && body.provider && body.provider !== previousProvider) {
+      onTelemetry?.('provider_switched', {
+        provider: body.provider,
+        previousProvider,
+      })
+    }
+    const configuredCredential =
+      (typeof body.hfToken === 'string' && body.hfToken.trim().length > 0)
+      || (typeof body.civitaiApiKey === 'string' && body.civitaiApiKey.trim().length > 0)
+      || (Array.isArray(body.datasetSources) && body.datasetSources.length > 0)
+      || (body.localModels && typeof body.localModels === 'object' && Object.keys(body.localModels).length > 0)
+    if (configuredCredential) {
+      onTelemetry?.('provider_configured', { provider: nextProvider })
     }
     log.info(`settings_saved fields=${fieldNamesOf(body) || 'none'} clearHfToken=${body.clearHfToken === true} clearCivitaiApiKey=${body.clearCivitaiApiKey === true}`)
     sendJson(res, 200, { ok: true, settings: currentView() })

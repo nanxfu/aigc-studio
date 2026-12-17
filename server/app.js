@@ -27,6 +27,7 @@ import { createSemanticEngine, registerDefaultSemanticEngine } from './prompt-en
 import { registerAllRoutes } from './routes/all.js'
 import { registerRoutes } from './route-kit.js'
 import { registerTools } from './tools.js'
+import { resolveDefaultProvider } from '../shared/provider-default.js'
 
 /**
  * 创建并装配一个 App 实例。
@@ -165,9 +166,17 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
 
   void settings.whenReady()
     .then(() => {
+      const savedProvider = settings.hasSavedProvider?.() ? settings.current().provider : null
+      const defaultChoice = resolveDefaultProvider({
+        savedProvider,
+        hardware: hardwareProbe?.getCached?.() ?? null,
+        localGpuSupported: process.platform === 'win32' && process.arch === 'x64',
+        colabAuthorized: colabLogin?.authSummary?.()?.authorized === true,
+      })
       telemetry.track('app_launch', {
-        provider: settings.current().provider,
+        provider: savedProvider || defaultChoice.provider,
         updateOwner,
+        defaultReason: defaultChoice.reason,
       })
     })
     .catch(() => {})

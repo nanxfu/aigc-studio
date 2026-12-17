@@ -1,6 +1,8 @@
 -- AIGC Studio 桌面端匿名遥测表结构（Cloudflare D1）
 -- 初始化方式（Cloudflare Dashboard → D1 → Console，或本地 wrangler d1 execute）：
 --   npx wrangler d1 execute aigc-studio-telemetry --remote --file=site/functions/schema.sql
+-- v2 纯净迁移见：site/functions/migrations/0001_telemetry_v2.sql（新增 internal_installs / events_v2 / events_nonprod / v_events_prod_clean）。
+-- 去噪分析 SQL 见：site/functions/analysis_queries.sql。
 
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

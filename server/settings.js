@@ -553,6 +553,10 @@ export function createSettingsStore({ ctx, config } = {}) {
       syncPath()
       return mergeSettings(staticConfig, overrides)
     },
+    hasSavedProvider() {
+      syncPath()
+      return hasOwn(overrides, 'provider') && PROVIDER_IDS.includes(overrides.provider)
+    },
     publicView({ sessionActive = false } = {}) {
       syncPath()
       return publicSettingsView(store.current(), {

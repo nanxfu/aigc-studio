@@ -13,8 +13,9 @@ import { buildSessionRecord, readSessionRecord, writeSessionRecord } from '../se
 import { applyRemoteMetrics, traceMetricsOf } from '../server/jobs/progress.js'
 import { classifyLocalGpuFailure, mapSdJobToRemote } from '../server/local-gpu/bridge.js'
 import { waitForJob } from '../server/remote.js'
-import { createTelemetry, TELEMETRY_EVENTS } from '../server/telemetry.js'
-import { ALLOWED_EVENTS, handleTelemetryPost } from '../site/functions/api/telemetry.js'
+import { createTelemetry, resolveTelemetryEnv, TELEMETRY_EVENTS } from '../server/telemetry.js'
+import { resolveDefaultProvider } from '../shared/provider-default.js'
+import { ALLOWED_EVENTS, handleTelemetryPost, sanitizePropsWithTruncation } from '../site/functions/api/telemetry.js'
 import { DICT } from '../web/dict/index.js'
 import { guidanceKindOf } from '../web/logic/guidance.js'
 import { errorKeyOf } from '../web/logic/stats.js'
@@ -52,22 +53,29 @@ try {
       assert.ok(DICT.en[`error.code.${code}`], code)
     }
     for (const expected of ['script_build_failed', 'script_push_failed', 'quota_exceeded', 'api_rate_limited']) {
-      let removed = 0, logs = 0
+      let removed = 0, logs = 0, pushes = 0
       const provider = new KaggleProvider({ ctx, log, deps: {
         kaggleUsername: async () => 'tester',
         buildKernelFolder: async () => {
           if (expected === 'script_build_failed') throw new Error('bad archive')
           return { dir: 'fake-folder', kernelId: 'tester/fake' }
         },
-        pushKernel: async () => ({ ok: false, code: expected === 'api_rate_limited' ? 429 : 1,
-          output: expected === 'quota_exceeded' ? 'quota exceeded' : 'invalid script' }),
+        pushKernel: async () => {
+          pushes++
+          return { ok: false, code: expected === 'api_rate_limited' ? 429 : 1,
+            output: expected === 'quota_exceeded' ? 'quota exceeded' : 'invalid script' }
+        },
         kernelLogs: async () => { logs++; return { tail: '' } },
         removeKernelFolder: async () => { removed++ },
       } })
-      await assert.rejects(provider.provision({ isCurrent: () => true }, { daemonConfig: {} }),
-        error => error instanceof ProviderError && error.code === expected)
+      await assert.rejects(
+        provider.provision({ isCurrent: () => true }, { daemonConfig: {}, pushRetryDelaysMs: [0, 0] }),
+        error => error instanceof ProviderError && error.code === expected,
+      )
       assert.equal(logs, 0, 'rejected push must not fetch nonexistent remote logs')
       assert.equal(removed, expected === 'script_build_failed' ? 0 : 1)
+      if (expected === 'api_rate_limited') assert.equal(pushes, 3, '429 retries up to maxPushRetries')
+      if (expected === 'quota_exceeded' || expected === 'script_push_failed') assert.equal(pushes, 1, 'non-transient push errors fail fast')
     }
   })
 
@@ -227,8 +235,30 @@ try {
       errorCode: 'model_load_failed', prompt: 'secret', path: 'secret', ip: 'secret', filename: 'secret' }), true)
     await new Promise(resolve => setTimeout(resolve, 0))
     assert.deepEqual(sent[0].props, { provider: 'local-gpu', status: 'failed', errorCode: 'model_load_failed' })
-    assert.equal(telemetry.track('local_model_download', Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`p${i}`, '中'.repeat(120)]))), false)
+    assert.equal(telemetry.track('local_model_download', {
+      provider: 'local-gpu',
+      errorCode: 'disk_probe_failed',
+      ...Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`p${i}`, '中'.repeat(120)])),
+    }), true)
+    await new Promise(resolve => setTimeout(resolve, 0))
+    assert.equal(sent[1].propsTruncated, true)
+    assert.equal(sent[1].props.provider, 'local-gpu')
+    assert.equal(sent[1].props.errorCode, 'disk_probe_failed')
+    assert.equal(telemetry.track('app_launch', { provider: 'local-gpu' }), true)
+    assert.equal(telemetry.track('app_launch', { provider: 'local-gpu' }), false, 'dedup app_launch in same session')
     telemetry.dispose()
+
+    const trimmed = sanitizePropsWithTruncation({
+      provider: 'kaggle',
+      errorCode: 'remote_start_timeout',
+      lastStage: 'installing',
+      extra0: 'x'.repeat(120), extra1: 'x'.repeat(120), extra2: 'x'.repeat(120), extra3: 'x'.repeat(120),
+    }, 200)
+    assert.equal(trimmed.truncated, true)
+    assert.equal(trimmed.obj.provider, 'kaggle')
+    assert.equal(trimmed.obj.errorCode, 'remote_start_timeout')
+    assert.equal(trimmed.obj.lastStage, 'installing')
+
     const writes = []
     const env = { TELEMETRY_DB: { prepare: () => ({ bind: (...args) => ({ run: async () => writes.push(args) }) }) } }
     const request = props => new Request('https://example.invalid/telemetry', { method: 'POST', body: JSON.stringify({
@@ -237,6 +267,23 @@ try {
     assert.equal((await handleTelemetryPost(request({ status: 'cancelled', path: 'secret', prompt: 'secret', token: 'secret', ip: 'secret', filename: 'secret' }), env)).status, 200)
     assert.deepEqual(JSON.parse(writes[0][7]), { status: 'cancelled' })
     assert.equal((await handleTelemetryPost(request({ value: '中'.repeat(1500) }), env)).status, 413)
+  })
+
+  await check('resolveTelemetryEnv isolation matrix & resolveDefaultProvider priority SSOT', () => {
+    assert.equal(resolveTelemetryEnv({ AIGC_DISABLE_TELEMETRY: '1' }, { isPackaged: true, argv: ['node', 'app.js'] }), 'disabled')
+    assert.equal(resolveTelemetryEnv({ AIGC_TELEMETRY_ENV: 'staging' }, { isPackaged: false, argv: ['node', 'app.js'] }), 'staging')
+    assert.equal(resolveTelemetryEnv({ NODE_ENV: 'test' }, { isPackaged: true, argv: ['node', 'app.js'] }), 'test')
+    assert.equal(resolveTelemetryEnv({ CI: 'true' }, { isPackaged: true, argv: ['node', 'app.js'] }), 'ci')
+    assert.equal(resolveTelemetryEnv({ AIGC_STUDIO_DEV: '1' }, { isPackaged: true, argv: ['node', 'app.js'] }), 'dev')
+    assert.equal(resolveTelemetryEnv({}, { isPackaged: false, argv: ['node', 'electron'] }), 'dev')
+    assert.equal(resolveTelemetryEnv({}, { isPackaged: true, argv: ['node', 'electron'] }), 'prod')
+
+    assert.deepEqual(resolveDefaultProvider({ savedProvider: 'kaggle', hardware: { primaryGpu: { vendor: 'nvidia', name: 'RTX 4070', vramMb: 12288 } } }), { provider: 'kaggle', reason: 'user_saved' })
+    assert.deepEqual(resolveDefaultProvider({ localGpuReady: true }), { provider: 'local-gpu', reason: 'local_default' })
+    assert.deepEqual(resolveDefaultProvider({ localGpuSupported: false }), { provider: 'colab', reason: 'no_dgpu_colab' })
+    assert.deepEqual(resolveDefaultProvider({ localGpuSupported: true, hardware: null }), { provider: 'local-gpu', reason: 'probe_pending' })
+    assert.deepEqual(resolveDefaultProvider({ localGpuSupported: true, hardware: { primaryGpu: { vendor: 'nvidia', name: 'RTX 4060', vramMb: 8192, isIntegrated: false } } }), { provider: 'local-gpu', reason: 'detected_dgpu' })
+    assert.deepEqual(resolveDefaultProvider({ localGpuSupported: true, hardware: { primaryGpu: { vendor: 'amd', name: 'Radeon 880M', isIntegrated: true } } }), { provider: 'colab', reason: 'no_dgpu_colab' })
   })
 } finally {
   await rm(root, { recursive: true, force: true })

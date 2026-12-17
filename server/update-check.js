@@ -159,6 +159,7 @@ export function createUpdateChecker({
   getOptions = null,
   fetchText,
   now = () => Date.now(),
+  onTelemetry = null,
 } = {}) {
   const current = normalizeVersion(currentVersion)
   const baseDir = dir ?? (ctx ? workspaceRoot(ctx) : null)
@@ -332,6 +333,13 @@ export function createUpdateChecker({
         if (!fetched.ok) {
           lastError = fetched.code
           log.debug(`update_check_failed source=${opts.source} current=${current} error=${lastError}`)
+          onTelemetry?.('update_check_result', {
+            source: opts.source,
+            status: 'error',
+            hasUpdate: false,
+            errorCode: lastError || 'offline',
+            updateOwner: 'local',
+          })
           return snapshot()
         }
         state = {
@@ -343,15 +351,30 @@ export function createUpdateChecker({
         }
         lastError = null
         log.info(`update_check_ok source=${opts.source} latest=${state.latest} current=${current}`)
+        const snap = snapshot()
+        onTelemetry?.('update_check_result', {
+          source: opts.source,
+          status: 'ok',
+          hasUpdate: snap.hasUpdate === true,
+          latestVersion: state.latest || '',
+          updateOwner: 'local',
+        })
         if (recordPath) {
           await writeRecord(recordPath, state, identity).catch((error) => {
             log.warn('写入版本检查缓存失败（忽略）', String(error?.message ?? error).slice(0, 200))
           })
         }
-        return snapshot()
+        return snap
       } catch (error) {
         lastError = classifyUpdateError(error, 'offline')
         log.debug(`update_check_failed source=${opts.source} current=${current} error=${lastError}`, String(error?.message ?? error).slice(0, 200))
+        onTelemetry?.('update_check_result', {
+          source: opts.source,
+          status: 'error',
+          hasUpdate: false,
+          errorCode: lastError || 'offline',
+          updateOwner: 'local',
+        })
         return snapshot()
       }
     })().finally(() => {

@@ -463,6 +463,7 @@ function buildServerEnv({ port, token }) {
     // 未打包运行（npm run dev / npx electron .）一律不上报匿名遥测：本机重复启动与
     // 半成品任务会污染生产 D1 的真实用户分布；打包安装版才计入统计。本地账本不受影响。
     AIGC_STUDIO_TELEMETRY_DISABLED: process.env.AIGC_STUDIO_TELEMETRY_DISABLED ?? (app.isPackaged ? '0' : '1'),
+    AIGC_STUDIO_TELEMETRY_ENV: process.env.AIGC_STUDIO_TELEMETRY_ENV ?? (app.isPackaged ? 'prod' : 'dev'),
     // 打包态：更新由主进程（electron-updater + 热更新通道）独占，服务端只读检查器不再发重复请求。
     ...((updatePolicy?.canAutoUpdate || updatePolicy?.canHotUpdate) ? { AIGC_STUDIO_UPDATE_OWNER: 'electron' } : {}),
     ...(credentialKey ? { AIGC_STUDIO_CREDENTIAL_KEY: credentialKey } : {}),
