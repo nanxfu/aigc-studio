@@ -39,6 +39,7 @@ export const PROVIDER_ERROR_CODES = [
   'instance_allocation_failed',
   'script_build_failed',
   'script_push_failed',
+  'slug_conflict',
   'remote_start_failed',
   'remote_start_timeout',
   'dependency_install_failed',
@@ -48,6 +49,12 @@ export const PROVIDER_ERROR_CODES = [
   'missing_runtime',
   'model_load_failed',
   'sd_server_crash',
+  'model_unregistered',
+  'insufficient_disk',
+  'disk_probe_failed',
+  'gpu_not_detected',
+  'device_probe_failed',
+  'path_permission_denied',
   'push_failed',
   'gpu_unavailable',
   'queue_timeout',
@@ -63,11 +70,33 @@ export const PROVIDER_ERROR_CODES = [
   'artifact_failed',
 ]
 
+/** 瞬态推送/建机错误：允许短退避重试；鉴权、配额、脚本构建、确定性参数错误绝不重试。 */
+const RETRYABLE_PUSH_CODES = new Set([
+  'api_rate_limited',
+  'provider_network_error',
+  'instance_allocation_failed',
+])
+
+export function isRetryablePushError(code, context = null) {
+  if (typeof code !== 'string') return false
+  if (RETRYABLE_PUSH_CODES.has(code)) return true
+  if (code === 'script_push_failed' && context) {
+    const status = Number(context.status ?? context.code)
+    if (Number.isFinite(status) && status >= 500 && status <= 599) return true
+    const text = [context.output, context.body, context.message].filter(Boolean).join(' ')
+    if (/(\b5\d\d\b|temporar(?:y|ily)|unavailable|bad gateway|gateway timeout|socket hang up|econnreset|try again)/i.test(text)) {
+      return true
+    }
+  }
+  return false
+}
+
 /** Classify control-plane failures without sending their text to telemetry. */
 export function providerFailureCode(error, fallback = 'remote_start_failed') {
-  if (['auth_required', 'credentials_invalid', 'provider_network_error'].includes(error?.code)) return error.code
+  if (['auth_required', 'credentials_invalid', 'provider_network_error', 'slug_conflict'].includes(error?.code)) return error.code
   const text = [error?.body, error?.output, error?.message].filter(Boolean).join(' ') || String(error ?? '')
   const status = Number(error?.status ?? error?.code)
+  if (status === 409 || /slug.*(?:conflict|already|exist)|kernel.*already exists|duplicate.*slug/i.test(text)) return 'slug_conflict'
   if (status === 429 || /rate.?limit|too many requests/i.test(text)) return 'api_rate_limited'
   if (status === 412) return 'instance_allocation_failed'
   if (/quota|resource.?exhausted|insufficient.*(?:credit|balance)|配额|权益/i.test(text)) return 'quota_exceeded'
@@ -139,7 +168,9 @@ export const DEFAULT_SESSION_POLICY = Object.freeze({
   handlesShutdownInTeardown: false,
   startsBootImmediately: false,
   ownsProvisionTimeout: false,
+  autoRequeueOnQueueTimeout: false,
   provisionTimeoutCode: 'queue_timeout',
+  unknownHealthErrorCode: 'remote_error',
   enforceRemoteStartTimeout: false,
   warmingLossRecoverable: false,
   maxHealthMissesBeforeReconnect: 5,
@@ -163,7 +194,7 @@ export function sessionPolicyOf(provider) {
     ? {
         enforceRemoteStartTimeout: true,
         restorePolicy: id === 'colab' ? 'attach' : 'rendezvous',
-        ...(id === 'kaggle' ? { handlesShutdownInTeardown: true, ownsProvisionTimeout: true } : {}),
+        ...(id === 'kaggle' ? { handlesShutdownInTeardown: true, ownsProvisionTimeout: true, autoRequeueOnQueueTimeout: true } : {}),
         ...(id === 'colab' ? { startsBootImmediately: true, provisionTimeoutCode: 'remote_start_timeout' } : {}),
       }
     : kind === 'cloud-api'
@@ -187,7 +218,7 @@ export function sessionPolicyOf(provider) {
               }
             : {}),
           ...(id === 'vast' ? { maxHealthMissesBeforeReconnect: 10, recoveryMode: 'window', workerLabel: 'Vast' } : {}),
-          ...(id === 'local-gpu' ? { handlesShutdownInTeardown: true, workerLabel: '本机 GPU' } : {}),
+          ...(id === 'local-gpu' ? { handlesShutdownInTeardown: true, workerLabel: '本机 GPU', unknownHealthErrorCode: 'sd_server_crash' } : {}),
         }
   const declared = provider?.sessionPolicy && typeof provider.sessionPolicy === 'object' ? provider.sessionPolicy : null
   return {

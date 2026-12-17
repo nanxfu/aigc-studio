@@ -55,6 +55,7 @@ const SESSION_CODES = new Set([
   'instance_allocation_failed',
   'script_build_failed',
   'script_push_failed',
+  'slug_conflict',
   'remote_start_failed',
   'remote_start_timeout',
   'dependency_install_failed',
@@ -63,6 +64,7 @@ const SESSION_CODES = new Set([
   'tunnel_unreachable',
   'missing_runtime',
   'sd_server_crash',
+  'device_probe_failed',
 ])
 
 /** 生成级错误：可以沿用原参数「重试一次」。 */
@@ -112,7 +114,7 @@ export function guidanceKindOf(code) {
   // 受限模型（gated repo）：不是网络或参数问题，重试不会变好；
   // 先同意 Hugging Face 许可并配置有访问权限的 Token。
   if (code === 'model_gated') return 'gated'
-  if (code === 'local_model_missing' || code === 'model_load_failed') return 'local-model'
+  if (['local_model_missing', 'model_load_failed', 'model_unregistered', 'insufficient_disk', 'disk_probe_failed', 'gpu_not_detected', 'path_permission_denied'].includes(code)) return 'local-model'
   if (CONNECTION_CODES.has(code)) return 'network'
   if (SESSION_CODES.has(code)) return 'session'
   if (GENERATION_CODES.has(code)) return 'generate'

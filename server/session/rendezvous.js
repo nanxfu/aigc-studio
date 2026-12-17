@@ -58,16 +58,18 @@ export function mapRendezvousError(payload) {
  */
 const QUEUED_STATUSES = new Set(['PENDING', 'QUEUED', 'NEW_SCRIPT'])
 
-export function describeProvisionTimeout({ kernelStatus, provisionTimeoutMs, logTail = '' }) {
+export function describeProvisionTimeout({ kernelStatus, provisionTimeoutMs, logTail = '', attempts = 1, maxAttempts = 1, lastStage = null }) {
   const containerUp = Boolean(kernelStatus) && !QUEUED_STATUSES.has(kernelStatus)
+  const stageSuffix = lastStage ? `，最后阶段：${lastStage}` : ''
+  const attemptSuffix = maxAttempts > 1 ? `（已尝试 ${attempts}/${maxAttempts} 轮）` : ''
   if (containerUp) {
     return {
       code: 'tunnel_timeout',
-      message: `等待会合超时（${formatDuration(provisionTimeoutMs)}）：Kernel 已处于 ${kernelStatus}，但没有收到隧道地址（ntfy / cloudflared 可能失败）${logTail}`,
+      message: `等待会合超时（${formatDuration(provisionTimeoutMs)}）${attemptSuffix}：Kernel 已处于 ${kernelStatus}${stageSuffix}，但没有收到隧道地址（ntfy / cloudflared 可能失败）${logTail}`,
     }
   }
   return {
     code: 'queue_timeout',
-    message: `等待 GPU 超时（${formatDuration(provisionTimeoutMs)}）：Kernel 状态 ${kernelStatus ?? '未知'}，已放弃这次排队并清理旧 Kernel；可以换新实例重排${logTail}`,
+    message: `等待 GPU 超时（${formatDuration(provisionTimeoutMs)}）${attemptSuffix}：Kernel 状态 ${kernelStatus ?? '未知'}${stageSuffix}，已放弃这次排队并清理旧 Kernel；可以换新实例重排${logTail}`,
   }
 }

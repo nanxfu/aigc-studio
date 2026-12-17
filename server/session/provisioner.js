@@ -51,6 +51,7 @@ export function buildKernelConfig({
   fallbackTunnelUrlRegex = null,
   localModels = null,
   preload = undefined,
+  attemptId = null,
 }) {
   const knownPreset = PRESETS.find((item) => item.id === presetId) ?? null
   const config = {
@@ -69,6 +70,9 @@ export function buildKernelConfig({
     // `version` 从 M3.0 起表示**协议版本**（不再是产品版本）；私有 Worker 可以独立升级。
     version: PROTOCOL_VERSION,
     contract: daemonContract(),
+  }
+  if (typeof attemptId === 'string' && attemptId.trim()) {
+    config.attempt_id = attemptId.trim()
   }
 
   // 可选注入：空值/默认值不输出，保持与旧 Host 相同的配置键集合。

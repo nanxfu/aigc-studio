@@ -809,6 +809,75 @@ async function scenario(title, fn) {
   }
 }
 
+/**
+ * J. Kaggle GPU 饥饿自动重排与 attempt_id 回调 fencing：
+ *  - 第 1 轮排队超时 → 自动删除旧 Kernel、生成新 attemptId/topic 并重推第 2 轮；
+ *  - 过期 attempt_id 的迟到 ready 消息必须被忽略，不能串台；
+ *  - stage 心跳写入 lastRemoteStage / lastRemoteHeartbeatAt；
+ *  - 新 attempt_id 的 ready 消息正常进入 ready 并保留 provisionAttempt === 2。
+ */
+async function scenarioAutoRequeueAndFencing() {
+  const ntfy = await startFakeNtfy()
+  const health = await startFakeDaemonHealth()
+  let slugCounter = 0
+  const { deps, calls } = fakeDeps({
+    buildKernelFolder: async () => {
+      slugCounter += 1
+      return {
+        dir: null,
+        kernelId: `tester/imagen-arq-${slugCounter}`,
+        kernelUrl: `https://www.kaggle.com/code/tester/imagen-arq-${slugCounter}`,
+      }
+    },
+    kernelStatus: async () => ({ ok: true, status: 'QUEUED' }),
+  })
+  const session = makeSession({
+    ntfyPort: ntfy.port,
+    deps,
+    options: {
+      provisionTimeoutMs: 5000,
+      kaggleQueueAttemptMs: 120,
+      kaggleQueueMaxAttempts: 2,
+      kernelPollMs: 40,
+      tickMs: 25,
+    },
+  })
+  try {
+    await session.start(PRESET)
+    const firstSnap = session.snapshot()
+    const firstAttemptId = firstSnap.attemptId
+    const firstKernelId = firstSnap.kernelId
+    const firstTopic = session.secret.topic
+
+    await waitFor('自动重排进入第 2 轮', () => session.snapshot().provisionAttempt === 2, { timeoutMs: 3000 })
+    // 放宽第 2 轮排队预算，避免测试自身等待过期回调期间误触发最终 queue_timeout。
+    session.options.kaggleQueueAttemptMs = 5000
+    const secondSnap = session.snapshot()
+    check('重排前已删除第 1 轮旧 Kernel', calls.deleted.includes(firstKernelId), JSON.stringify(calls.deleted))
+    check('第 2 轮生成全新 attemptId 与 topic', Boolean(secondSnap.attemptId && secondSnap.attemptId !== firstAttemptId && session.secret.topic !== firstTopic))
+    check('第 2 轮推送次数为 2', calls.pushed === 2, `pushed=${calls.pushed}`)
+
+    // 迟到的第 1 轮 ready 消息必须被 fencing 丢弃。
+    ntfy.state.line = ntfyMessage({ type: 'ready', attempt_id: firstAttemptId, endpoint: `http://127.0.0.1:${health.port}` })
+    await sleep(100)
+    check('过期 attempt_id 回调被忽略', session.snapshot().state === 'provisioning', session.snapshot().state)
+
+    // 发送第 2 轮 stage 心跳 + ready。
+    ntfy.state.line = [
+      ntfyMessage({ type: 'stage', attempt_id: secondSnap.attemptId, stage: 'installing' }),
+      ntfyMessage({ type: 'ready', attempt_id: secondSnap.attemptId, endpoint: `http://127.0.0.1:${health.port}` }),
+    ].join('\n')
+    await waitFor('第 2 轮匹配 attempt_id 进入 ready', () => session.snapshot().state === 'ready', { timeoutMs: 3000 })
+    const readySnap = session.snapshot()
+    check('stage 心跳记录 lastRemoteStage', readySnap.lastRemoteStage === 'installing', String(readySnap.lastRemoteStage))
+    check('ready 后保留 provisionAttempt=2', readySnap.provisionAttempt === 2)
+  } finally {
+    session.dispose()
+    await ntfy.close()
+    await health.close()
+  }
+}
+
 async function main() {
   const watchdog = setTimeout(() => {
     console.error('\n测试超时（60s），强制退出')
@@ -831,6 +900,7 @@ async function main() {
   await scenario('G queue_timeout 后唤醒前检查与接管/强制新建', scenarioReattachAfterQueueTimeout)
   await scenario('H 换新实例重排与排队清理', scenarioRequeueAndDelete)
   await scenario('I 会合点取最新地址且失效隧道进入冷却', scenarioLatestTunnelSelectedAndFailedCooledDown)
+  await scenario('J Kaggle 自动重排与 attempt_id 回调 fencing', scenarioAutoRequeueAndFencing)
 
   console.log('')
   if (failures.length) {

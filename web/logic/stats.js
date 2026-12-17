@@ -133,10 +133,12 @@ export function errorKeyOf(code) {
   const text = ERROR_CODE_ALIASES[raw] ?? raw
   const stageCodes = new Set([
     'credentials_invalid', 'api_rate_limited', 'quota_exceeded', 'provider_network_error',
-    'instance_allocation_failed', 'script_build_failed', 'script_push_failed',
+    'instance_allocation_failed', 'script_build_failed', 'script_push_failed', 'slug_conflict',
     'remote_start_failed', 'remote_start_timeout', 'dependency_install_failed',
     'dependency_install_timeout', 'cleanup_failed', 'tunnel_unreachable',
     'missing_runtime', 'model_load_failed', 'sd_server_crash', 'local_model_missing',
+    'model_unregistered', 'insufficient_disk', 'disk_probe_failed', 'gpu_not_detected',
+    'device_probe_failed', 'path_permission_denied',
   ])
   if (stageCodes.has(text)) return `error.code.${text}`
   const known = new Set([

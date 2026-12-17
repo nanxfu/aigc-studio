@@ -53,6 +53,11 @@ export function emptySession(options = {}) {
     // 每轮 start 都会整体替换 session，因此天然随轮次重置（见 session.js 的 emitSessionTrace）。
     provisionStartedAt: 0,
     remoteStartedAt: 0,
+    attemptId: null,
+    provisionAttempt: 1,
+    maxProvisionAttempts: 1,
+    lastRemoteStage: null,
+    lastRemoteHeartbeatAt: 0,
     sessionTraceEmitted: false,
     modelId: null,
     tunnelProvider: null,
@@ -110,6 +115,7 @@ export function createSessionFields(options) {
     // renewRecoveryWindow）；recoveryBeganAt 记录整段恢复的起点，用于失败文案。
     recoveryRenewals: 0,
     recoveryBeganAt: 0,
+    requeueing: false,
     disposed: false,
   }
 }

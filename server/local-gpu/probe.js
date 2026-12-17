@@ -264,27 +264,41 @@ export async function probeLocalGpu(config, { env = process.env, timeoutMs = 150
     warnings.push('模型小于 512 MB，可能不是完整的扩散权重')
   }
 
+  const t0 = Date.now()
+  let tServer = t0
   let devicesResult = safeConfig.serverPath
     ? await listDevicesWithServer(safeConfig.serverPath, { timeoutMs, env })
     : { ok: false, devices: [], source: 'sd-server', error: 'sd-server 未配置' }
-  const infoDevices = await listDevicesWithVulkanInfo({ timeoutMs: Math.min(timeoutMs, 4000), env })
-  if (devicesResult.devices?.length) {
-    devicesResult = {
-      ...devicesResult,
-      devices: enrichDevices(devicesResult.devices, infoDevices.devices),
+  const serverListMs = Date.now() - tServer
+  let gpu = pickPreferredDevice(devicesResult.devices)
+  let vulkanInfoMs = 0
+  // CUDA 后端优先从 nvidia-smi 获取精确显存与驱动，跳过冗余 vulkaninfo（避免双显卡笔记本额外等待）。
+  const needVulkanInfo = !devicesResult.ok || !gpu || gpu.backend !== 'cuda'
+  if (needVulkanInfo) {
+    const tVulkan = Date.now()
+    const infoDevices = await listDevicesWithVulkanInfo({ timeoutMs: Math.min(timeoutMs, 4000), env })
+    vulkanInfoMs = Date.now() - tVulkan
+    if (devicesResult.devices?.length) {
+      devicesResult = {
+        ...devicesResult,
+        devices: enrichDevices(devicesResult.devices, infoDevices.devices),
+      }
     }
-  }
-  if (!devicesResult.ok) {
-    if (infoDevices.ok) devicesResult = infoDevices
-    else errors.push(`无法列出 GPU 设备：${devicesResult.error ?? infoDevices.error ?? '未知错误'}`)
+    if (!devicesResult.ok) {
+      if (infoDevices.ok) devicesResult = infoDevices
+      else errors.push(`无法列出 GPU 设备：${devicesResult.error ?? infoDevices.error ?? '未知错误'}`)
+    }
+    gpu = pickPreferredDevice(devicesResult.devices)
   }
 
-  let gpu = pickPreferredDevice(devicesResult.devices)
+  let nvidiaSmiMs = 0
   if (['vulkan', 'cuda'].includes(gpu?.backend) && gpu.isIntegrated !== true && !Number.isFinite(gpu.vramFreeMb)) {
+    const tSmi = Date.now()
     const smi = await execText('nvidia-smi', [
       '--query-gpu=name,memory.total,memory.free,driver_version',
       '--format=csv,noheader,nounits',
-    ], { timeoutMs, env })
+    ], { timeoutMs: Math.min(timeoutMs, 6000), env })
+    nvidiaSmiMs = Date.now() - tSmi
     const nvidia = parseNvidiaSmiCsv(smi.stdout)
     const match = nvidia.find((item) => String(item.name).toLowerCase() === String(gpu.name).toLowerCase())
     if (match) {
@@ -305,12 +319,14 @@ export async function probeLocalGpu(config, { env = process.env, timeoutMs = 150
     if (!headroom.ok) errors.push(headroom.message)
     else if (headroom.warning) warnings.push(headroom.warning)
   }
+  const timings = { serverListMs, vulkanInfoMs, nvidiaSmiMs, totalMs: Date.now() - t0 }
 
   return {
     ok: errors.length === 0,
     errors,
     warnings,
     source: devicesResult.source,
+    timings,
     server,
     model,
     vae,

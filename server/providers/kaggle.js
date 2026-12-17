@@ -25,7 +25,25 @@ import {
 } from '../session/pending-cleanup.js'
 import { pollTunnel } from '../session/tunnel-watcher.js'
 import { buildPendingCleanupRecord } from '../session/pending-cleanup.js'
-import { ProviderError, providerFailureCode } from './provider.js'
+import { ProviderError, isRetryablePushError, providerFailureCode } from './provider.js'
+
+const DEFAULT_PUSH_RETRY_DELAYS_MS = Object.freeze([2000, 6000])
+
+function sleepWithAbort(ms, signal) {
+  if (!ms || ms <= 0) return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new ProviderError('stale', '启动流程已作废'))
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    function onAbort() {
+      clearTimeout(timer)
+      reject(new ProviderError('stale', '启动流程已作废'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
 
 export class KaggleProvider {
   /**
@@ -44,6 +62,7 @@ export class KaggleProvider {
     this.sessionPolicy = Object.freeze({
       handlesShutdownInTeardown: true,
       ownsProvisionTimeout: true,
+      autoRequeueOnQueueTimeout: true,
       enforceRemoteStartTimeout: true,
       restorePolicy: 'rendezvous',
     })
@@ -152,22 +171,88 @@ export class KaggleProvider {
         persist: true,
       })
 
-      let pushed
-      try {
-        pushed = await this.push(folder.dir, { accelerator, timeoutSec })
-      } catch (error) {
-        throw new ProviderError(providerFailureCode(error, 'script_push_failed'), `Kernel 推送异常：${error?.message ?? error}`, {
-          kernelId: folder?.kernelId ?? null,
-        })
-      }
-      if (!run.isCurrent()) throw new ProviderError('stale', '启动流程已作废', { kernelId: folder?.kernelId ?? null })
-
-      if (!pushed?.ok) {
+      const maxPushRetries = Number.isInteger(options.pushMaxRetries)
+        ? Math.max(0, options.pushMaxRetries)
+        : TIMEOUTS.kagglePushMaxRetries
+      const retryDelays = Array.isArray(options.pushRetryDelaysMs)
+        ? options.pushRetryDelaysMs
+        : DEFAULT_PUSH_RETRY_DELAYS_MS
+      let pushed = null
+      let slugRebuilt = false
+      for (let pushAttempt = 0; pushAttempt <= maxPushRetries; pushAttempt += 1) {
+        try {
+          pushed = await this.push(folder.dir, { accelerator, timeoutSec })
+        } catch (error) {
+          const code = providerFailureCode(error, 'script_push_failed')
+          if (!run.isCurrent()) throw new ProviderError('stale', '启动流程已作废', { kernelId: folder?.kernelId ?? null })
+          if (code === 'slug_conflict' && !slugRebuilt) {
+            slugRebuilt = true
+            await this.removeFolder(folder.dir).catch(() => {})
+            folder = await this.buildFolder({
+              username,
+              slug: randomSlug(),
+              sourcePath: sourcePath ?? undefined,
+              enableGpu,
+              datasetSources,
+              config: daemonConfig,
+            })
+            onProgress({
+              phase: 'push',
+              detail: 'Kernel 标识冲突，已更换新标识重试推送',
+              kernelId: folder?.kernelId,
+              kernelUrl: folder?.kernelUrl,
+              folderDir: folder?.dir ?? null,
+              persist: true,
+            })
+            continue
+          }
+          if (pushAttempt < maxPushRetries && isRetryablePushError(code, error)) {
+            const baseDelay = retryDelays[pushAttempt] ?? retryDelays[retryDelays.length - 1] ?? 2000
+            const delayMs = baseDelay > 0 ? baseDelay + Math.floor(Math.random() * Math.min(500, baseDelay)) : 0
+            this.log?.warn?.(`kaggle_push_retry attempt=${pushAttempt + 1}/${maxPushRetries} code=${code} delayMs=${delayMs}`)
+            await sleepWithAbort(delayMs, run.signal)
+            continue
+          }
+          throw new ProviderError(code, `Kernel 推送异常：${error?.message ?? error}`, {
+            kernelId: folder?.kernelId ?? null,
+          })
+        }
+        if (!run.isCurrent()) throw new ProviderError('stale', '启动流程已作废', { kernelId: folder?.kernelId ?? null })
+        if (pushed?.ok) break
+        const code = providerFailureCode(pushed, 'script_push_failed')
+        if (code === 'slug_conflict' && !slugRebuilt) {
+          slugRebuilt = true
+          await this.removeFolder(folder.dir).catch(() => {})
+          folder = await this.buildFolder({
+            username,
+            slug: randomSlug(),
+            sourcePath: sourcePath ?? undefined,
+            enableGpu,
+            datasetSources,
+            config: daemonConfig,
+          })
+          onProgress({
+            phase: 'push',
+            detail: 'Kernel 标识冲突，已更换新标识重试推送',
+            kernelId: folder?.kernelId,
+            kernelUrl: folder?.kernelUrl,
+            folderDir: folder?.dir ?? null,
+            persist: true,
+          })
+          continue
+        }
+        if (pushAttempt < maxPushRetries && isRetryablePushError(code, pushed)) {
+          const baseDelay = retryDelays[pushAttempt] ?? retryDelays[retryDelays.length - 1] ?? 2000
+          const delayMs = baseDelay > 0 ? baseDelay + Math.floor(Math.random() * Math.min(500, baseDelay)) : 0
+          this.log?.warn?.(`kaggle_push_retry attempt=${pushAttempt + 1}/${maxPushRetries} code=${code} delayMs=${delayMs}`)
+          await sleepWithAbort(delayMs, run.signal)
+          continue
+        }
         // A rejected push has no running Kernel. Fetching its logs adds up to 45s
         // and cannot explain an API/CLI rejection; retain the push response itself.
         const reason = String(pushed?.output || '').slice(-600)
         throw new ProviderError(
-          providerFailureCode(pushed, 'script_push_failed'),
+          code,
           `Kernel 推送失败：${reason || '未知原因'}`,
           { kernelId: folder?.kernelId ?? null },
         )

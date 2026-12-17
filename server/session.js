@@ -120,6 +120,13 @@ export class SessionManager {
       kernelTimeoutSec: TIMEOUTS.kernelRunMaxSec,
       idleTimeoutSec: TIMEOUTS.idleShutdownSec,
       provisionTimeoutMs: TIMEOUTS.provisionMs,
+      kaggleQueueAttemptMs: TIMEOUTS.kaggleQueueAttemptMs,
+      kaggleQueueMaxAttempts:
+        options.kaggleQueueMaxAttempts !== undefined
+          ? options.kaggleQueueMaxAttempts
+          : options.provisionTimeoutMs !== undefined && options.provisionTimeoutMs < 60_000
+            ? 1
+            : TIMEOUTS.kaggleQueueMaxAttempts,
       tunnelTimeoutMs: TIMEOUTS.tunnelMs,
       remoteStartTimeoutMs: TIMEOUTS.remoteStartMs,
       healthyIntervalMs: TIMEOUTS.healthyPollMs,
@@ -428,6 +435,8 @@ export class SessionManager {
     if (!['ready', 'provisioning', 'connecting', 'warming', 'error'].includes(this.session.state)) return
     const startedAt = Number(this.session.provisionStartedAt) || 0
     const provisionMs = startedAt > 0 ? Math.max(0, Date.now() - startedAt) : null
+    const hbAt = Number(this.session.lastRemoteHeartbeatAt) || 0
+    const heartbeatAgeMs = hbAt > 0 ? Math.max(0, Date.now() - hbAt) : null
     this.session.sessionTraceEmitted = true
     const snapshot = this.snapshot()
     try {
@@ -440,6 +449,10 @@ export class SessionManager {
         provisionMs,
         coldStart: true,
         errorCode: snapshot.error?.code ?? '',
+        attemptId: snapshot.attemptId ?? null,
+        attempts: Number(snapshot.provisionAttempt) || 1,
+        lastStage: snapshot.lastRemoteStage ?? null,
+        heartbeatAgeMs,
       })
     } catch (error) {
       this.log.debug('会话埋点写入失败（忽略）', logText(error?.message ?? error, 200))
@@ -1145,7 +1158,16 @@ export class SessionManager {
 
       const token = randomBytes(24).toString('hex')
       const topic = `imagen-${randomBytes(8).toString('hex')}`
+      const attemptId = `att-${randomBytes(6).toString('hex')}-a1`
+      const maxAttempts = sessionPolicyOf(this.provider).autoRequeueOnQueueTimeout
+        ? Math.max(1, Number(this.options.kaggleQueueMaxAttempts) || 1)
+        : 1
       this.secret = { token, topic }
+      this.session.attemptId = attemptId
+      this.session.provisionAttempt = 1
+      this.session.maxProvisionAttempts = maxAttempts
+      this.session.lastRemoteStage = null
+      this.session.lastRemoteHeartbeatAt = 0
 
       // daemon 注入配置对两个平台同构（token / 预设 pipeline / 契约 / 可选加固项）：
       // 由状态机组装，provider 只负责把它送到远端。
@@ -1154,6 +1176,7 @@ export class SessionManager {
         ...(runtimePlanBinding?.pipeline ? { preload: runtimePlanBinding.pipeline } : {}),
         token,
         topic,
+        attemptId,
         idleTimeoutSec: effective.idleTimeoutSec,
         hfToken: effective.hfToken,
         civitaiApiKey: effective.civitaiApiKey,
@@ -1323,6 +1346,95 @@ export class SessionManager {
     this.clearTimers()
     this.every(() => this.pollTunnel(), this.options.tickMs)
     this.every(() => this.pollKernelStatus(), this.options.kernelPollMs)
+  }
+
+  /**
+   * Kaggle 排队饥饿自动重排：先确认丢弃旧 Kernel 与临时目录，再换全新 token/topic/attemptId 重新推送。
+   * 保留原始 `provisionStartedAt` 以便最终统计真实总等待时间；旧轮次回调被双层 fencing 丢弃。
+   */
+  async requeueProvisionAttempt(epoch, { attempt, maxAttempts, queueBudgetMs }) {
+    if (this.requeueing || this.isStale(epoch) || this.stoppedByUser) return
+    this.requeueing = true
+    const oldKernelId = this.session.kernelId
+    const oldFolderDir = this.kernelFolder
+    const nextAttempt = attempt + 1
+    const baseAttemptId = (this.session.attemptId || `att-${randomBytes(6).toString('hex')}`).replace(/-a\d+$/, '')
+    const nextAttemptId = `${baseAttemptId}-a${nextAttempt}`
+    this.log.warn(
+      `kaggle_queue_requeue from=${attempt}/${maxAttempts} next=${nextAttempt}/${maxAttempts} ` +
+        `oldKernelId=${oldKernelId ?? 'none'} budgetMs=${queueBudgetMs}`,
+    )
+    try {
+      this.clearTimers()
+      this.kernelFolder = null
+      if (oldFolderDir && typeof this.provider.removeFolder === 'function') {
+        await this.provider.removeFolder(oldFolderDir).catch(() => {})
+      }
+      if (oldKernelId) {
+        await this.discardStaleKernel(oldKernelId, 'queue_starvation_requeue').catch(() => {})
+      }
+      if (this.isStale(epoch) || this.stoppedByUser) return
+
+      const effective = this.effectiveSettings()
+      const token = randomBytes(24).toString('hex')
+      const topic = `imagen-${randomBytes(8).toString('hex')}`
+      const presetId = this.session.presetId ?? this.defaultPreset
+      const variantId = this.session.variantId ?? ''
+      this.secret = { token, topic }
+      this.session.kernelId = null
+      this.session.kernelUrl = null
+      this.session.kernelStatus = 'PENDING'
+      this.session.attemptId = nextAttemptId
+      this.session.provisionAttempt = nextAttempt
+      this.session.maxProvisionAttempts = maxAttempts
+      this.session.lastRemoteStage = null
+      this.session.lastRemoteHeartbeatAt = 0
+      this.session.remoteStartedAt = 0
+      this.session.startedAt = isoNow()
+      this.session.detail = `GPU 排队超时，自动断开并重排（第 ${nextAttempt}/${maxAttempts} 轮）`
+      this.session.provisionProgress = { stage: 'reallocating', attempt: nextAttempt, maxAttempts }
+      this.persistSession({ force: true })
+
+      const daemonConfig = buildKernelConfig({
+        presetId,
+        token,
+        topic,
+        attemptId: nextAttemptId,
+        idleTimeoutSec: effective.idleTimeoutSec,
+        hfToken: effective.hfToken,
+        civitaiApiKey: effective.civitaiApiKey,
+        modelSource: effective.modelSource,
+        pipConstraints: effective.pipConstraints,
+        fallbackTunnelCommand: this.options.fallbackTunnelCommand,
+        fallbackTunnelUrlRegex: this.options.fallbackTunnelUrlRegex,
+        localModels: effective.localModels,
+      })
+      const handle = await this.provider.provision(this.provisionRun(epoch), {
+        variantId,
+        daemonConfig,
+        datasetSources: effective.datasetSources ?? [],
+        enableGpu: this.options.enableGpu !== false,
+        accelerator: this.options.enableGpu === false ? null : effective.accelerator,
+        timeoutSec: this.options.kernelTimeoutSec,
+        sourcePath: this.options.sourcePath,
+        onProgress: (event) => { if (!this.isStale(epoch)) this.applyProvisionProgress(event) },
+      })
+      if (this.isStale(epoch) || this.stoppedByUser) {
+        await this.abandonStart(handle?.folderDir ?? null, handle?.kernelId ?? null)
+        return
+      }
+      this.handle = handle
+      this.kernelFolder = handle?.folderDir ?? null
+      this.session.provisionProgress = { stage: 'reallocating', attempt: nextAttempt, maxAttempts }
+      this.persistSession({ force: true })
+      this.watch()
+    } catch (error) {
+      if (this.isStale(epoch) || error?.code === 'stale') return
+      const code = error?.name === 'ProviderError' ? error.code : 'push_failed'
+      this.fail(code, `自动重排第 ${nextAttempt}/${maxAttempts} 轮失败：${error?.message ?? error}`)
+    } finally {
+      this.requeueing = false
+    }
   }
 
   elapsedMs() {

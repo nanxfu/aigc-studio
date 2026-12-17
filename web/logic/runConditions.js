@@ -13,6 +13,7 @@ export function runConditionsOf({ provider, preset, variantId = '', operation = 
     return block('cloud-model-unavailable', 'studio.preset.catalog.unavailableHint', 'models')
   }
   if (source === 'local-gpu') {
+    if (operation === 'upscale') return block('tool', 'studio.compute.localGpu.toolUnsupported')
     if (!usesModel || !preset) return result
     const state = localGpuModelStateOf(preset.id, localGpu, variantId)
     Object.assign(result, state, { variantId, modelKey: localGpuModelKeyOf(preset.id, variantId), asset: localGpuAssetOf(preset.id, variantId) })

@@ -98,8 +98,12 @@ export async function prepareLocalGpuEngine(destination, {
   if (await localGpuEngineReady(destination, backend)) return destination
   const totalBytes = engine.archives.reduce((sum, archive) => sum + archive.bytes, 0)
   const available = await statfs(dirname(destination)).catch(() => null)
-  if (available && Number(available.bavail) * Number(available.bsize) < totalBytes * 2.5) {
-    throw new Error(`系统盘可用空间不足以准备 ${engine.label} 引擎。请先释放约 ${Math.ceil(totalBytes / 1024 ** 3)} GB 空间后重试。`)
+  const freeBytes = available ? Number(available.bavail) * Number(available.bsize) : null
+  if (freeBytes !== null && freeBytes < totalBytes * 2.5) {
+    throw Object.assign(
+      new Error(`系统盘可用空间不足以准备 ${engine.label} 引擎。请先释放约 ${Math.ceil(totalBytes / 1024 ** 3)} GB 空间后重试。`),
+      { code: 'insufficient_disk', requiredBytes: Math.round(totalBytes * 2.5), freeBytes: Math.round(freeBytes) },
+    )
   }
   await mkdir(dirname(destination), { recursive: true })
   const runtime = join(dirname(destination), `${basename(destination)}-runtime-${process.pid}-${Date.now()}`)
@@ -132,10 +136,12 @@ export async function prepareLocalGpuEngine(destination, {
     }
     signal?.throwIfAborted()
     if (!(await stat(join(runtime, 'sd-server.exe'))).isFile()) {
-      throw new Error(`引擎文件不完整：缺少 sd-server.exe（${engine.label}）`)
+      throw Object.assign(new Error(`引擎文件不完整：缺少 sd-server.exe（${engine.label}）`), { code: 'missing_runtime' })
     }
     for (const file of ['ggml.dll', 'stable-diffusion.dll']) {
-      if (!(await stat(join(runtime, file))).isFile()) throw new Error(`引擎文件不完整：${file}`)
+      if (!(await stat(join(runtime, file))).isFile()) {
+        throw Object.assign(new Error(`引擎文件不完整：${file}`), { code: 'missing_runtime' })
+      }
     }
     await writeFile(join(runtime, LOCAL_GPU_ENGINE_MARKER), `${engine.sha256}\n`, 'utf8')
     const licenseDir = join(dirname(destination), 'licenses', 'stable-diffusion.cpp')

@@ -8,8 +8,17 @@ import { TIMEOUTS } from '../../shared/contract.js'
 import { httpText } from '../net.js'
 import { logText } from '../redact.js'
 import { isTrustedEndpoint } from '../remote.js'
+import { isKernelQueued } from './health.js'
 import { describeProvisionTimeout, mapRendezvousError, parseRendezvousLine, rendezvousUrl } from './rendezvous.js'
 import { formatDuration, normalizeTunnelProvider } from './state.js'
+import { sessionPolicyOf } from '../providers/provider.js'
+
+function remoteDiagSuffix(mgr) {
+  const stage = mgr.session.lastRemoteStage || 'none'
+  const hbAt = Number(mgr.session.lastRemoteHeartbeatAt) || 0
+  const hbPart = hbAt > 0 ? `，距上次心跳 ${Math.round((Date.now() - hbAt) / 1000)} 秒` : '，未收到远端阶段心跳'
+  return `（最后阶段：${stage}${hbPart}）`
+}
 
 /**
  * 执行一次隧道会合轮询（对应 `SessionManager.pollTunnel`）。
@@ -19,12 +28,18 @@ import { formatDuration, normalizeTunnelProvider } from './state.js'
 export async function pollTunnel(mgr) {
   if (mgr.disposed || mgr.session.state === 'error' || mgr.session.endpointUrl) return
   const epoch = mgr.epoch
+  const policy = sessionPolicyOf(mgr.provider)
   // Queue time and remote boot time are separate budgets. A RUNNING Kernel
-  // cannot consume the remainder of a 45-minute queue window while boot is stuck.
+  // cannot consume the remainder of a queue window while boot is stuck.
   if (!mgr.session.readyAt && mgr.session.remoteStartedAt > 0 &&
     Date.now() - mgr.session.remoteStartedAt > mgr.options.remoteStartTimeoutMs) {
     const kernelId = mgr.session.kernelId
-    mgr.fail('remote_start_timeout', 'Kernel 已运行，但远端启动迟迟未完成；请查看远端日志或换用其他算力来源')
+    const logs = kernelId && typeof mgr.provider.logs === 'function'
+      ? await mgr.provider.logs(kernelId).catch(() => null)
+      : null
+    if (mgr.isStale(epoch)) return
+    const tail = logs?.tail ? `\n${logs.tail.slice(-400)}` : ''
+    mgr.fail('remote_start_timeout', `Kernel 已运行，但远端启动迟迟未完成${remoteDiagSuffix(mgr)}；请查看远端日志或换用其他算力来源${tail}`, { logsTail: logs?.tail })
     if (kernelId) void mgr.discardStaleKernel(kernelId, 'remote_start_timeout')
     return
   }
@@ -45,9 +60,26 @@ export async function pollTunnel(mgr) {
     return
   }
 
+  const queueBudgetMs = policy.autoRequeueOnQueueTimeout && mgr.options.kaggleQueueAttemptMs > 0
+    ? Math.min(mgr.options.kaggleQueueAttemptMs, mgr.options.provisionTimeoutMs)
+    : mgr.options.provisionTimeoutMs
   if (mgr.session.state === 'provisioning' &&
-    (mgr.session.remoteStartedAt === 0 || mgr.options.provisionTimeoutMs < mgr.options.remoteStartTimeoutMs) &&
-    mgr.elapsedMs() > mgr.options.provisionTimeoutMs) {
+    (mgr.session.remoteStartedAt === 0 || queueBudgetMs < mgr.options.remoteStartTimeoutMs) &&
+    mgr.elapsedMs() > queueBudgetMs) {
+    const attempt = Number(mgr.session.provisionAttempt) || 1
+    const maxAttempts = Number(mgr.session.maxProvisionAttempts) || 1
+    const stillQueued = !mgr.session.kernelStatus || isKernelQueued(mgr.session.kernelStatus)
+    if (
+      policy.autoRequeueOnQueueTimeout
+      && stillQueued
+      && !mgr.stoppedByUser
+      && !mgr.session.remoteStartedAt
+      && attempt < maxAttempts
+      && typeof mgr.requeueProvisionAttempt === 'function'
+    ) {
+      await mgr.requeueProvisionAttempt(epoch, { attempt, maxAttempts, queueBudgetMs })
+      return
+    }
     const kernelId = mgr.session.kernelId
     const logs = kernelId
       ? await mgr.provider.logs(kernelId).catch((error) => {
@@ -59,8 +91,11 @@ export async function pollTunnel(mgr) {
     const tail = logs?.tail ? `\n${logs.tail.slice(-400)}` : ''
     const decision = describeProvisionTimeout({
       kernelStatus: mgr.session.kernelStatus,
-      provisionTimeoutMs: mgr.options.provisionTimeoutMs,
+      provisionTimeoutMs: queueBudgetMs,
       logTail: tail,
+      attempts: attempt,
+      maxAttempts,
+      lastStage: mgr.session.lastRemoteStage,
     })
     mgr.fail(decision.code, decision.message, { logsTail: logs?.tail })
     // 超时即放弃这条排队：删掉仍留在 Kaggle 队列里的旧 Kernel，避免它之后被调度到空转。
@@ -109,6 +144,17 @@ export async function pollTunnel(mgr) {
       continue
     }
     const payload = parsed.payload
+    // Fencing：忽略过期重排轮次（attempt_id 不匹配）的延迟回调，避免旧实例串台。
+    if (payload?.attempt_id && mgr.session.attemptId && payload.attempt_id !== mgr.session.attemptId) {
+      mgr.log.debug(`ntfy_stale_attempt ignored=${payload.attempt_id} current=${mgr.session.attemptId}`)
+      continue
+    }
+    if (payload?.type === 'stage' && typeof payload.stage === 'string' && payload.stage.trim()) {
+      mgr.session.lastRemoteStage = payload.stage.trim().slice(0, 48)
+      mgr.session.lastRemoteHeartbeatAt = Date.now()
+      mgr.session.remoteStartedAt ||= Date.now()
+      continue
+    }
     if (payload?.type === 'error') {
       latestError = payload
       latestErrorIndex = index

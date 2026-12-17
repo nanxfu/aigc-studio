@@ -26,7 +26,26 @@ import {
   isPendingCleanupExpired,
   readPendingCleanup,
 } from '../session/pending-cleanup.js'
-import { ProviderError, providerFailureCode, remoteBootFailureCode } from '../providers/provider.js'
+import { TIMEOUTS } from '../../shared/contract.js'
+import { ProviderError, isRetryablePushError, providerFailureCode, remoteBootFailureCode } from '../providers/provider.js'
+
+const COLAB_RETRY_DELAYS_MS = Object.freeze([1500, 4500])
+
+function sleepWithAbort(ms, signal) {
+  if (!ms || ms <= 0) return Promise.resolve()
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new ProviderError('stale', '启动已取消'))
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    function onAbort() {
+      clearTimeout(timer)
+      reject(new ProviderError('stale', '启动已取消'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
 import {
   KernelSocket,
   ProbeError,
@@ -244,25 +263,43 @@ export class ColabProvider {
     if (run.signal?.aborted || run.isCurrent?.() === false) throw new ProviderError('stale', '启动已取消')
 
     onProgress({ phase: 'push', detail: `正在申请 Colab ${gpu} 实例`, persist: false })
+    const maxPushRetries = Number.isInteger(options.pushMaxRetries)
+      ? Math.max(0, options.pushMaxRetries)
+      : TIMEOUTS.colabPushMaxRetries
+    const retryDelays = Array.isArray(options.pushRetryDelaysMs)
+      ? options.pushRetryDelaysMs
+      : COLAB_RETRY_DELAYS_MS
     let assignment
-    const requestId = randomUUID()
-    rememberAssignmentRequest(this.ctx, { requestId, accelerator: gpu, highRam: Boolean(colabHighRam), accountId })
-    try {
-      assignment = await assign({
-        token,
-        accelerator: gpu,
-        highRam: Boolean(colabHighRam),
-        log: this.log,
-        signal: run.signal,
-        nbh: requestId,
-      })
-    } catch (error) {
-      if (!error.assignmentUncertain) await forgetAssignment(this.ctx, requestId)
-      if (error instanceof ProbeError && error.status === 400) {
-        throw new ProviderError('quota_exceeded', `账号没有 ${gpu} 的配额或权益：先换一档 GPU 再试`)
+    let requestId = ''
+    for (let attempt = 0; attempt <= maxPushRetries; attempt += 1) {
+      requestId = randomUUID()
+      rememberAssignmentRequest(this.ctx, { requestId, accelerator: gpu, highRam: Boolean(colabHighRam), accountId })
+      try {
+        assignment = await assign({
+          token,
+          accelerator: gpu,
+          highRam: Boolean(colabHighRam),
+          log: this.log,
+          signal: run.signal,
+          nbh: requestId,
+        })
+        break
+      } catch (error) {
+        if (!error.assignmentUncertain) await forgetAssignment(this.ctx, requestId)
+        if (error instanceof ProbeError && error.status === 400) {
+          throw new ProviderError('quota_exceeded', `账号没有 ${gpu} 的配额或权益：先换一档 GPU 再试`)
+        }
+        if (run.signal?.aborted || run.isCurrent?.() === false) throw new ProviderError('stale', '启动已取消')
+        const code = providerFailureCode(error, 'instance_allocation_failed')
+        if (attempt < maxPushRetries && !error.assignmentUncertain && isRetryablePushError(code, error)) {
+          const baseDelay = retryDelays[attempt] ?? retryDelays[retryDelays.length - 1] ?? 1500
+          const delayMs = baseDelay > 0 ? baseDelay + Math.floor(Math.random() * Math.min(400, baseDelay)) : 0
+          this.log?.warn?.(`colab_assign_retry attempt=${attempt + 1}/${maxPushRetries} code=${code} delayMs=${delayMs}`)
+          await sleepWithAbort(delayMs, run.signal)
+          continue
+        }
+        throw new ProviderError(code, `申请 Colab 实例失败：${error?.message ?? error}`, { cause: error })
       }
-      if (run.signal?.aborted || run.isCurrent?.() === false) throw new ProviderError('stale', '启动已取消')
-      throw new ProviderError(providerFailureCode(error, 'instance_allocation_failed'), `申请 Colab 实例失败：${error?.message ?? error}`, { cause: error })
     }
 
     const handle = {

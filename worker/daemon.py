@@ -514,15 +514,53 @@ def publish_ready() -> None:
         "port": port,
         "model_id": model_id,
         "device": device,
+        **({"attempt_id": CONFIG.attempt_id} if CONFIG.attempt_id else {}),
     }
     write_endpoint_file(payload)
     ntfy_publish(payload, "ready")
 
 
 def publish_error(code: str, message: str) -> None:
-    payload = {"type": "error", "code": code, "message": message[:800]}
+    payload = {
+        "type": "error",
+        "code": code,
+        "message": message[:800],
+        **({"attempt_id": CONFIG.attempt_id} if CONFIG.attempt_id else {}),
+    }
     write_endpoint_file(payload)
     ntfy_publish(payload, f"error({code})")
+
+
+def publish_stage(stage: str) -> None:
+    """Async best-effort boot stage heartbeat for ntfy (Kaggle) without delaying boot."""
+    topic = getattr(CONFIG, "ntfy_topic", "") or ""
+    if not topic or not stage:
+        return
+    payload = {
+        "type": "stage",
+        "stage": str(stage)[:48],
+        **({"attempt_id": CONFIG.attempt_id} if getattr(CONFIG, "attempt_id", "") else {}),
+    }
+
+    def _send() -> None:
+        try:
+            body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            url = f"{CONFIG.ntfy_server}/{urllib.parse.quote(topic)}"
+            req = urllib.request.Request(
+                url,
+                data=body,
+                method="POST",
+                headers={
+                    "Content-Type": "text/plain",
+                    "User-Agent": f"imagen-daemon/{protocol_version()}",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                resp.read()
+        except Exception:  # noqa: BLE001 - heartbeat must never interfere with boot
+            pass
+
+    threading.Thread(target=_send, name=f"stage-{stage}", daemon=True).start()
 
 
 def request_shutdown() -> None:
@@ -3675,7 +3713,10 @@ WORKER_CONTEXT = WorkerContext(
     ensure_pipeline=lambda spec: ensure_pipeline(spec),
     classify_failure=lambda exc, default="generation_failed": classify_failure(exc, default=default),
     free_cuda_cache=lambda: free_cuda_cache(),
-    set_phase=lambda phase, detail=None: set_phase(phase, detail),
+    set_phase=lambda phase, detail=None: (
+        set_phase(phase, detail),
+        publish_stage(phase) if phase in ("booting", "installing", "loading", "ready") else None,
+    )[0],
     fail_boot=lambda code, message: fail_boot(code, message),
     publish_ready=lambda: publish_ready(),
     active_job_count=lambda: JOB_STORE.active_count(),

@@ -53,6 +53,7 @@ class DaemonConfig:
     auth_token: str = ""
     ntfy_topic: str = ""
     ntfy_server: str = "https://ntfy.sh"
+    attempt_id: str = ""
     idle_timeout_sec: int = 1800
     # 启动后无人接管的退出时限（秒）：任一通过 Bearer 鉴权的 Host 请求即视为已接管。
     claim_timeout_sec: int = DEFAULT_CLAIM_TIMEOUT_SEC
@@ -103,6 +104,7 @@ KNOWN_CONFIG_KEYS = frozenset(
         "auth_token",
         "ntfy_topic",
         "ntfy_server",
+        "attempt_id",
         "idle_timeout_sec",
         "claim_timeout_sec",
         "port",
@@ -202,6 +204,7 @@ def build_config(cfg: dict) -> DaemonConfig:
     config.auth_token = str(cfg.get("auth_token") or "")
     config.ntfy_topic = str(cfg.get("ntfy_topic") or "")
     config.ntfy_server = str(cfg.get("ntfy_server") or "https://ntfy.sh").rstrip("/")
+    config.attempt_id = str(cfg.get("attempt_id") or "").strip()[:80]
     try:
         config.idle_timeout_sec = int(cfg.get("idle_timeout_sec", 1800))
     except (TypeError, ValueError):

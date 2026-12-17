@@ -59,10 +59,12 @@ export function applyHealthState(mgr, health) {
   }
 
   if (health?.phase === 'error') {
-    // daemon 的 last_error_code 已在契约登记时原样透传（如 gpu_unavailable），
-    // 未登记 / 缺失回退 remote_error，保证客户端一定有对应文案。
+    const policy = sessionPolicyOf(mgr.provider)
+    const fallbackCode = policy.unknownHealthErrorCode || 'remote_error'
+    const rawCode = remoteErrorCodeOf(health?.last_error_code)
+    const resolvedCode = rawCode === 'remote_error' && fallbackCode !== 'remote_error' ? fallbackCode : rawCode
     mgr.session.detail = describeHealthPhase(health)
-    mgr.fail(remoteErrorCodeOf(health?.last_error_code), `远端进入错误状态：${String(health?.last_error ?? '未知').slice(0, 700)}`)
+    mgr.fail(resolvedCode, `远端进入错误状态：${String(health?.last_error ?? '未知').slice(0, 700)}`)
     return
   }
 
@@ -93,7 +95,10 @@ export async function checkHealth(mgr) {
   const policy = sessionPolicyOf(mgr.provider)
   if (!mgr.session.readyAt && policy.enforceRemoteStartTimeout &&
     mgr.session.remoteStartedAt > 0 && Date.now() - mgr.session.remoteStartedAt > mgr.options.remoteStartTimeoutMs) {
-    mgr.fail('remote_start_timeout', '远端已启动，但安装依赖或加载模型超时；请查看远端日志后重试')
+    const stage = mgr.session.lastRemoteStage || 'none'
+    const hbAt = Number(mgr.session.lastRemoteHeartbeatAt) || 0
+    const hbText = hbAt > 0 ? `，距上次心跳 ${Math.round((Date.now() - hbAt) / 1000)} 秒` : ''
+    mgr.fail('remote_start_timeout', `远端已启动，但安装依赖或加载模型超时（最后阶段：${stage}${hbText}）；请查看远端日志后重试`)
     return
   }
   const epoch = mgr.epoch

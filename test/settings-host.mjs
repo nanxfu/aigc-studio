@@ -693,15 +693,29 @@ async function scenarioHealthFields(workspace) {
     assert.equal(snapshot.error.message, '远端进入错误状态：CUDA 不可用')
   })
 
-  await check('applyHealthState：未登记 / 缺失的 last_error_code 回退 remote_error', () => {
+  await check('applyHealthState：未登记 / 缺失的 last_error_code 按来源策略回退', () => {
     for (const health of [
       { phase: 'error', last_error_code: 'mystery_code', last_error: '未知远端异常' },
       { phase: 'error', last_error: '没有错误码' },
     ]) {
-      const session = new SessionManager({ ctx, defaultPreset: 'sdxl-turbo', deps: { log: silentLog } })
-      session.applyHealthState(health)
-      assert.equal(session.snapshot().error.code, 'remote_error')
-      assert.match(session.snapshot().error.message, /^远端进入错误状态：/)
+      const remoteSession = new SessionManager({
+        ctx,
+        defaultPreset: 'sdxl-turbo',
+        options: { provider: 'kaggle' },
+        deps: { log: silentLog },
+      })
+      remoteSession.applyHealthState(health)
+      assert.equal(remoteSession.snapshot().error.code, 'remote_error')
+      assert.match(remoteSession.snapshot().error.message, /^远端进入错误状态：/)
+
+      const localSession = new SessionManager({
+        ctx,
+        defaultPreset: 'sdxl-turbo',
+        options: { provider: 'local-gpu' },
+        deps: { log: silentLog },
+      })
+      localSession.applyHealthState(health)
+      assert.equal(localSession.snapshot().error.code, 'sd_server_crash')
     }
   })
 }

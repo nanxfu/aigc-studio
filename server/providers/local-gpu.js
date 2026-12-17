@@ -543,6 +543,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
       handlesShutdownInTeardown: true,
       restorePolicy: 'skip',
       workerLabel: '本机 GPU',
+      unknownHealthErrorCode: 'sd_server_crash',
     }),
     owned: true,
 

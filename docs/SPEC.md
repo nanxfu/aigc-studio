@@ -184,8 +184,9 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `instance_allocation_failed` | — | 实例分配失败或无容量 |
 | `script_build_failed` | — | 本地启动器或源码包构建失败 |
 | `script_push_failed` | — | Kernel 推送或远端代码上传失败 |
+| `slug_conflict` | — | Kernel 标识冲突（自动更换新标识重试） |
 | `remote_start_failed` | — | 远端进程启动崩溃（含导入前失败） |
-| `remote_start_timeout` | — | RUNNING 后启动超时（默认 8 分钟，与排队预算独立） |
+| `remote_start_timeout` | — | RUNNING 后启动超时（默认 8 分钟，与排队预算独立，附最后阶段与心跳滞后） |
 | `dependency_install_failed` | — | 远端依赖安装或导入校验失败 |
 | `dependency_install_timeout` | — | 依赖安装命令超过 240 秒或导入自检超过 120 秒 |
 | `cleanup_failed` | — | 上次 Colab 分配/释放尚未确认，阻止重复分配 |
@@ -193,7 +194,12 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `missing_runtime` | — | 缺少 Kaggle CLI 或本机推理运行时 |
 | `model_load_failed` | — | 本机模型或 LoRA 加载失败 |
 | `sd_server_crash` | — | 本机 sd-server 退出或拒绝连接 |
-| `queue_timeout` | — | Kaggle GPU 排队超时（默认 10 分钟）；Host 会放弃这次排队并 best-effort 删除旧 Kernel，客户端建议「换新实例重排」 |
+| `model_unregistered` | 400 | 本机模型未在资产目录中登记，无法自动准备 |
+| `disk_probe_failed` | 500 | 无法读取模型目录所在磁盘的剩余空间 |
+| `gpu_not_detected` | 503 | 未检测到可用的 CUDA / Vulkan 显卡 |
+| `device_probe_failed` | 503 | 本机显卡设备探测命令执行失败 |
+| `path_permission_denied` | 403 | 无权限访问模型目录 |
+| `queue_timeout` | — | Kaggle GPU 排队超时（单轮默认 6 分钟自动重排，最多 4 轮）；最终放弃时清理旧 Kernel |
 | `tunnel_timeout` | — | 容器已启动但隧道未建立 / 会合失败 |
 | `health_failed` | — | 隧道已建立但 `/health` 持续不可达 |
 | `remote_error` | — | 远端 daemon 主动报告错误 |

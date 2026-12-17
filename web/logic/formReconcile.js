@@ -237,7 +237,10 @@ export function reconcileFormForContext(
     next = { ...next, control: null }
   }
 
-  if (next.hiresFix && (preset.mediaType === 'video' || preset.supportsHiresFix !== true)) {
+  if (
+    next.hiresFix &&
+    (preset.mediaType === 'video' || preset.supportsHiresFix !== true || ['local-gpu', 'cloud-api'].includes(provider))
+  ) {
     next = { ...next, hiresFix: null }
   }
 

@@ -457,8 +457,40 @@ async function main() {
     )
     check('磁盘不足时不触碰引擎或下载', downloaded.length === 3, String(downloaded.length))
     check('模型准备失败有匿名阶段/错误码', setupTelemetry.some(e =>
-      e.props.status === 'failed' && e.props.errorCode === 'local_model_prepare_failed' && e.props.phase))
+      e.props.status === 'failed'
+      && e.props.errorCode === 'insufficient_disk'
+      && e.props.detailCode === 'insufficient_disk'
+      && e.props.requiredBytes > 0
+      && e.props.freeBytes === 0
+      && e.props.phase))
     await rm(limitedRoot, { recursive: true, force: true })
+
+    // 首次安装 models/ 目录尚不存在时，diskInfo 应向上回溯已存在父目录而非以 ENOENT 秒败。
+    const missingLeafRoot = await mkdtemp(join(tmpdir(), 'aigc-local-gpu-missing-leaf-'))
+    const probedPaths = []
+    const missingLeafTelemetry = []
+    const missingLeafWithTelemetry = createLocalGpuSetup({
+      ...dependencies,
+      appConfig: { root: missingLeafRoot },
+      localModels: { effectiveDir: () => join(missingLeafRoot, 'nested', 'models') },
+      onTelemetry: (event, props) => missingLeafTelemetry.push({ event, props }),
+      diskInfo: async (target) => {
+        probedPaths.push(target)
+        if (target.endsWith('models') || target.endsWith('nested')) {
+          throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+        }
+        return { bavail: 0, bsize: 1024 }
+      },
+    })
+    await missingLeafWithTelemetry.start(LOCAL_GPU_PRESET)
+    await until('不存在的子目录回溯父目录完成空间检查', async () => (await missingLeafWithTelemetry.snapshot()).phase === 'error')
+    check(
+      'models 目录缺失时向上回溯而非报 disk_probe_failed',
+      probedPaths.includes(missingLeafRoot)
+        && missingLeafTelemetry.some((e) => e.props.status === 'failed' && e.props.errorCode === 'insufficient_disk'),
+      JSON.stringify({ probedPaths, missingLeafTelemetry }),
+    )
+    await rm(missingLeafRoot, { recursive: true, force: true })
 
     const cancelDir = await mkdtemp(join(tmpdir(), 'aigc-local-gpu-cancel-'))
     let releaseDownload

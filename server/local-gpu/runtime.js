@@ -580,6 +580,7 @@ export class LocalGpuRuntime {
     this.logs = new LineRing()
     this.stopping = false
     this.controlImg2img = false
+    this.startupTimings = null
   }
 
   get alive() {
@@ -624,7 +625,9 @@ export class LocalGpuRuntime {
     this.stopping = false
     this.status = 'starting'
     this.lastError = null
+    const startT0 = Date.now()
     const probeResult = await this.probeDevice()
+    const probeMs = Date.now() - startT0
     const port = await findFreePort()
     const systemRamMb = Math.round(Number(probeResult.memory?.totalBytes ?? 0) / (1024 * 1024))
     const profile = matchGpuProfile({
@@ -647,8 +650,10 @@ export class LocalGpuRuntime {
       profile,
     }
     this.hardware = hardware
+    const budgetT0 = Date.now()
     const budget = await collectLocalGpuBudget(this.config, { profile })
     const tuning = resolveLocalGpuTuning({ config: this.config, hardware, budget })
+    const budgetMs = Date.now() - budgetT0
     this.budget = budget
     this.tuning = tuning
     if (this.stopping) throw new Error('sd-server 启动已取消')
@@ -705,13 +710,32 @@ export class LocalGpuRuntime {
       }
     })
     await setBelowNormal(child.pid, this.log)
+    const servingT0 = Date.now()
     await this.waitUntilServing()
+    const waitServingMs = Date.now() - servingT0
+    const capsT0 = Date.now()
     const capabilities = await this.requestJson('/sdcpp/v1/capabilities', { timeoutMs: 5000 }).catch(() => null)
     const features = capabilities?.features_by_mode?.img_gen || capabilities?.features
     // control_image is false until --control-net is attached. Verify the engine
     // separately so an ordinary ready SDXL session can offer its optional input.
     this.controlImg2img = features?.init_image === true
       && await localControlImg2imgEngineReady(this.config.serverPath)
+    const capsMs = Date.now() - capsT0
+    this.startupTimings = {
+      probeMs,
+      ...(probeResult.timings ? { probeDetail: probeResult.timings } : {}),
+      budgetMs,
+      waitServingMs,
+      capsMs,
+      totalMs: Date.now() - startT0,
+    }
+    this.log?.info?.(
+      `local_gpu_startup_timing probeMs=${probeMs} budgetMs=${budgetMs} waitServingMs=${waitServingMs} ` +
+        `capsMs=${capsMs} totalMs=${this.startupTimings.totalMs} ` +
+        `serverListMs=${probeResult.timings?.serverListMs ?? 0} ` +
+        `vulkanInfoMs=${probeResult.timings?.vulkanInfoMs ?? 0} ` +
+        `nvidiaSmiMs=${probeResult.timings?.nvidiaSmiMs ?? 0}`,
+    )
     this.status = 'ready'
     await this.writeState()
     return this.info()
@@ -894,6 +918,7 @@ export class LocalGpuRuntime {
       budget: this.budget,
       tuning: this.tuning,
       controlImg2img: this.controlImg2img,
+      startupTimings: this.startupTimings,
     }
   }
 

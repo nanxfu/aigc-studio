@@ -116,10 +116,15 @@ async function scenarioState() {
     assert.equal(value.idleTimeoutSec, 1800)
     assert.equal(value.tunnelProvider, null)
     assert.equal(value.provisionProgress, null)
-    // idleSeconds（M3.4）、provider / providerUsage（2b）之后，性能埋点又加了
-    // vramTotalMb（设备规格）、provisionStartedAt / sessionTraceEmitted（唤醒计时，
-    // 随 emptySession 一起在每轮 start 重置）与 provisionProgress（容器部署细分子阶段）。
-    assert.equal(Object.keys(value).length, 26)
+    assert.equal(value.attemptId, null)
+    assert.equal(value.provisionAttempt, 1)
+    assert.equal(value.maxProvisionAttempts, 1)
+    assert.equal(value.lastRemoteStage, null)
+    assert.equal(value.lastRemoteHeartbeatAt, 0)
+    // idleSeconds（M3.4）、provider / providerUsage（2b）、vramTotalMb、provisionStartedAt /
+    // sessionTraceEmitted / provisionProgress 之外，新增 Kaggle 自动重排与阶段心跳字段：
+    // attemptId / provisionAttempt / maxProvisionAttempts / lastRemoteStage / lastRemoteHeartbeatAt。
+    assert.equal(Object.keys(value).length, 31)
   })
 
   await check('normalizeTunnelProvider 只放行契约取值域内的通道', () => {

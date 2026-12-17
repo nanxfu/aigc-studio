@@ -542,17 +542,40 @@ function errorOfSdJob(sdJob) {
   return { code, message: text.slice(0, 1200) }
 }
 
+const KNOWN_LOCAL_GPU_CODES = new Set([
+  'local_model_missing',
+  'missing_runtime',
+  'model_load_failed',
+  'sd_server_crash',
+  'model_unregistered',
+  'local_model_unavailable',
+  'insufficient_disk',
+  'disk_probe_failed',
+  'gpu_not_detected',
+  'device_probe_failed',
+  'path_permission_denied',
+  'invalid_request',
+])
+
 /** Fixed anonymous codes only; never use native error text as a telemetry field. */
 export function classifyLocalGpuFailure(error, fallback = 'generation_failed') {
   const text = String(error?.message ?? error ?? '')
   if (isOomError(error) || error?.code === 'oom') return 'oom'
-  if (['local_model_missing', 'missing_runtime', 'model_load_failed', 'sd_server_crash'].includes(error?.code)) return error.code
+  if (KNOWN_LOCAL_GPU_CODES.has(error?.code)) return error.code
+  if (error?.code === 'ENOSPC' || /no space left|磁盘空间不足|空间不足以准备/i.test(text)) return 'insufficient_disk'
+  if (error?.code === 'EACCES' || error?.code === 'EPERM' || /permission denied|无权限/i.test(text)) return 'path_permission_denied'
   if (error?.code === 'ENOENT' && /sd-server|executable|spawn/i.test(text)) return 'missing_runtime'
   if (/sd-server.*(?:不存在|未配置)|缺少 sd-server|executable.*(?:missing|not found)|运行时.*(?:缺失|不存在)|command not found/i.test(text)) return 'missing_runtime'
   if (error?.cause?.code === 'ECONNREFUSED') return 'sd_server_crash'
   if (error?.code === 'load_failed') return 'model_load_failed'
+  if (/未登记的本机模型/i.test(text)) return 'model_unregistered'
+  if (/暂不支持本机下载/i.test(text)) return 'local_model_unavailable'
+  if (/未检测到可用.*显卡|没有找到可用.*(?:vulkan|cuda)/i.test(text)) return 'gpu_not_detected'
+  if (/无法列出.*(?:gpu|显卡)|显卡探测异常/i.test(text)) return 'device_probe_failed'
+  if (/无法读取.*磁盘余量/i.test(text)) return 'disk_probe_failed'
   if (/model.*(?:not found|missing|不存在)|模型(?:文件)?.*(?:不存在|缺失)|(?:cannot|failed to) open.*(?:gguf|safetensors)/i.test(text)) return 'local_model_missing'
-  if (/failed to load|load.*failed|invalid.*(?:gguf|tensor|model)|模型.*加载失败|lora.*(?:失败|failed)/i.test(text)) return 'model_load_failed'
+  if (/failed to load|load.*failed|invalid.*(?:gguf|tensor|model)|模型.*加载失败|lora.*(?:失败|failed)|vae.*(?:失败|failed|invalid)/i.test(text)) return 'model_load_failed'
+  if (/invalid.*(?:size|width|height|steps|seed|param|argument)|bad request|未知参数/i.test(text)) return 'invalid_request'
   if (/sd-server.*(?:退出|未运行|crash|exited)|ECONNREFUSED|fetch failed|socket hang up/i.test(text)) return 'sd_server_crash'
   return fallback
 }

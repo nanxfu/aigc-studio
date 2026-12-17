@@ -75,13 +75,23 @@ def report_launcher_failure(exc: BaseException) -> None:
     """Import/unpack failures occur before daemon can publish a boot error."""
     try:
         config = json.loads(base64.b64decode(EMBEDDED_CONFIG_B64))
-        payload = {"type": "error", "code": "remote_start_failed", "message": f"Launcher failed: {type(exc).__name__}"}
+        payload = {
+            "type": "error",
+            "code": "remote_start_failed",
+            "message": f"Launcher failed: {type(exc).__name__}",
+            **({"attempt_id": config["attempt_id"]} if config.get("attempt_id") else {}),
+        }
         endpoint_file = config.get("endpoint_file")
         if endpoint_file:
             Path(endpoint_file).write_text(json.dumps(payload), encoding="utf-8")
         topic = config.get("ntfy_topic")
         if topic:
-            request = Request(f"https://ntfy.sh/{topic}", data=json.dumps(payload).encode(), method="POST")
+            request = Request(
+                f"https://ntfy.sh/{topic}",
+                data=json.dumps(payload).encode(),
+                method="POST",
+                headers={"Content-Type": "text/plain"},
+            )
             with urlopen(request, timeout=5):
                 pass
     except Exception:  # noqa: BLE001 - reporting cannot obscure the original crash
