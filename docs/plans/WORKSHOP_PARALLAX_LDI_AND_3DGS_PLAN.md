@@ -129,12 +129,12 @@
    - 新增 [`server/spatial3dgs.js`](../../server/spatial3dgs.js)（对标 [`server/mesh3d.js`](../../server/mesh3d.js)）：提供 `inspectSpzOrPly(buffer)`，校验 `.spz` 的 Gzip + `NGSP` 魔数/版本号/高斯点数上限（或 `.ply` 二进制头部与字节长度一致性），杜绝截断或伪造文件入库；
    - [`server/output.js`](../../server/output.js) 支持 `mediaType === 'spatial3dgs'` 写入 `01.spz` 与 `meta.spatial3dgs`，`server/routes/files.js` 为 `.spz` 返回 `application/octet-stream`（支持 Range）；复用 `POST /api/mesh3d/preview`（或泛化为 `POST /api/spatial3dgs/preview`）保存首次渲染的 320×320 `preview.png` 封面。
 
-### 2.4 前端 3DGS 交互渲染器（WebGPU 主推管线 + `@sparkjsdev/spark` WebGL2 降级）
+### 2.4 前端 3DGS 交互渲染器（PlayCanvas WebGPU 主推 + `@sparkjsdev/spark` WebGL2 兜底）
 
 1. **WebGPU 主推与彻底热更新打包策略**：
-   - **主推原生 WebGPU 计算+渲染管线**：新增 [`web/studio/stage/spatial3dgsParser.js`](../../web/studio/stage/spatial3dgsParser.js)（原生 `DecompressionStream('gzip')` 解包 `.spz` v2/v3 与 `.ply`）与 [`web/studio/stage/spatial3dgsWebGPU.js`](../../web/studio/stage/spatial3dgsWebGPU.js)，在 WebGPU Compute Shader 内完成视锥剔除、3D→2D EWA 协方差投影、4-bit GPU 并行基数排序（8 趟零 CPU 回读），再通过 `drawIndirect` 单次渲染各向异性高斯椭圆；
-   - **WebGL2 仅作为不得已降级**：仅当宿主浏览器/Electron 未暴露 `navigator.gpu` 或 Adapter 初始化失败时，才懒加载 `@sparkjsdev/spark` + `three` 降级渲染，视图 HUD 徽标明确标识当前处于 `WebGPU` 还是 `WebGL2 降级`；
-   - **彻底热更新（`hot-v*` 就绪）**：将 `@sparkjsdev/spark` 作为纯 Vite 编译期前端包置于 `package.json#devDependencies`（随 `dist/web/**` 完整打包下发，不触发 `dependencies` 冷更门禁），本次全部升级可通过热更新直接推给已有 `v0.25.0` 客户端。
+   - **主推成熟 PlayCanvas v2 WebGPU GSplat 引擎**：新增 [`web/studio/stage/spatial3dgsParser.js`](../../web/studio/stage/spatial3dgsParser.js)（原生 `DecompressionStream('gzip')` 解包 `.spz` v2/v3 与 `.ply`）与 [`web/studio/stage/spatial3dgsWebGPU.js`](../../web/studio/stage/spatial3dgsWebGPU.js)（组装 `GSplatData` / `GSplatResource`），通过 PlayCanvas 的 `createGraphicsDevice` 优先启用 `DEVICETYPE_WEBGPU` + `GSPLAT_RENDERER_RASTER_GPU_SORT`（GPU 并行计算裁剪、基数排序、MipSplatting 抗锯齿与多视角投影优化），设备无 WebGPU 时先于 PlayCanvas 内部自动降级为 WebGL2；
+   - **Spark WebGL2 仅作为不得已兜底**：当宿主环境缺少 WebGPU 或 PlayCanvas 设备/资源创建异常时，[`web/studio/stage/spatial3dgs-renderer.js`](../../web/studio/stage/spatial3dgs-renderer.js) 自动降级懒加载 `@sparkjsdev/spark` + `three` 渲染，视图 HUD 徽标明确标识当前处于 `WebGPU` 还是 `WebGL2 降级`；
+   - **彻底热更新（`hot-v*` 就绪）**：将 `playcanvas`、`three` 与 `@sparkjsdev/spark` 作为纯 Vite 编译期前端包置于 `package.json#devDependencies`（随 `dist/web/**` 完整打包下发，不触发 `dependencies` 冷更门禁），本次全部升级可通过热更新直接推给已有 `v0.25.0` 客户端。
 2. **本机低显存优先与 2.5D 视差优先设计**：
    - **本机 GPU 优先与半精度量化**：`worker/inference/spatial3dgs.py` 按显卡架构自动选用 **BF16（Ampere+）/ FP16（Turing）半精度权重加载 + `torch.amp.autocast`**（数值异常自动回退 FP32），将显存门槛降至 **总显存 `>= 6 GB`、空闲 `>= 4 GB`**；Host 入队在 `execution: 'auto'` 时若探测到本机 CUDA 就绪优先直跑本机（[server/local-cuda-runner.js](../../server/local-cuda-runner.js)），无需等 Colab/Kaggle 排队；
    - **LDI LaMa 低显存优化**：`inpaint_lama` 在 CUDA 侧自动启用半精度 `autocast` 并将推理长边上限控制为 1536 px 后无损合成回原分辨率；
@@ -169,7 +169,7 @@
 - **改动范围**：
   - `worker/inference/spatial3dgs.py`、`worker/observability/capabilities.py`、`worker/transport/validator.py`、`worker/daemon.py`（`apple/Sharp` 固定哈希装配、纯 PyTorch 推理、纯 Python `.spz` 编码与裁剪）；
   - `server/spatial3dgs.js`、`server/output.js`、`server/jobs/{dispatcher,progress}.js`、`server/routes/`（二进制魔数校验、`01.spz` 落盘、`preview.png` 写回）；
-  - `package.json`（引入 `@sparkjsdev/spark`）、`web/studio/stage/{Spatial3DGSViewer.jsx,spatial3dgs-renderer.js}`、`web/studio/Stage.jsx`、`web/studio/workshop/Workshop.jsx`（受 `experimental.spatial3dgs` 门控的工具入口与 2.5D/6DoF 交互舞台）。
+  - `package.json`（`devDependencies` 引入 `playcanvas`、`@sparkjsdev/spark` 与 `three`）、`web/studio/stage/{Spatial3DGSViewer.jsx,spatial3dgs-renderer.js,spatial3dgsWebGPU.js,spatial3dgsParser.js}`、`web/studio/Stage.jsx`、`web/studio/workshop/Workshop.jsx`（受 `experimental.spatial3dgs` 门控的工具入口与 2.5D/6DoF 交互舞台）。
 - **门禁**：`npm run check`、`npm run lint:py`、`npm run typecheck:py`、`npm run test:host`、`npm run test:client`、`node tools/check-shell-abi.mjs --cold-check`。
 
 ### Milestone 5：真机 GPU 端到端实测与质量验收

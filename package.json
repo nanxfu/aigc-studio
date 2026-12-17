@@ -111,6 +111,7 @@
     "esbuild": "^0.25.12",
     "jsdom": "^31.0.1",
     "lefthook": "^2.3.1",
+    "playcanvas": "^2.25.0",
     "typescript": "^5.9.3",
     "vite": "^7.3.6",
     "vitest": "^5.1.2"

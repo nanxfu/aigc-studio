@@ -22,6 +22,7 @@ vi.mock('../studio/stage/spatial3dgs-renderer.js', () => ({
 import { fallbackTranslate } from '../i18n.js'
 import { buildLineage } from '../logic/lineage.js'
 import { parseSpatial3dgsPayload } from '../studio/stage/spatial3dgsParser.js'
+import { buildPlayCanvasGsplatData } from '../studio/stage/spatial3dgsWebGPU.js'
 import { ImageDock } from '../studio/stage/ImageDock.jsx'
 import { Spatial3DGSViewer } from '../studio/stage/Spatial3DGSViewer.jsx'
 
@@ -205,5 +206,59 @@ describe('Spatial3DGSViewer 与前端接线', () => {
     await waitFor(() => {
       expect(screen.getByText(/3D 高斯视差 · SPZ · WebGL2 降级/)).toBeTruthy()
     })
+  })
+
+  it('buildPlayCanvasGsplatData 正确将解包数组组装为激活态 PlayCanvas GSplatData', () => {
+    const gsplatData = buildPlayCanvasGsplatData({
+      count: 1,
+      posOpac: new Float32Array([0.5, -0.25, -2.5, 0.85]),
+      quats: new Float32Array([0.1, 0.2, 0.3, 0.92736185]), // (x, y, z, w)
+      scales: new Float32Array([0.02, 0.04, 0.08, 0]),
+      colors: new Float32Array([0.8, 0.4, 0.2, 1.0]),
+    })
+
+    expect(gsplatData.numSplats).toBe(1)
+    expect(gsplatData.activated).toBe(true)
+    expect(gsplatData.shBands).toBe(0)
+    expect(gsplatData.getProp('rot_0')?.[0]).toBeCloseTo(0.92736185, 5)
+    expect(gsplatData.getProp('rot_1')?.[0]).toBeCloseTo(0.1, 5)
+    expect(gsplatData.getProp('opacity')?.[0]).toBeCloseTo(0.85, 5)
+    expect(gsplatData.getProp('scale_2')?.[0]).toBeCloseTo(0.08, 5)
+
+    const p: any = { x: 0, y: 0, z: 0 }
+    const r: any = {
+      set(x: number, y: number, z: number, w: number) {
+        this.x = x
+        this.y = y
+        this.z = z
+        this.w = w
+      },
+    }
+    const s: any = {
+      set(x: number, y: number, z: number) {
+        this.x = x
+        this.y = y
+        this.z = z
+      },
+    }
+    const c: any = {
+      set(x: number, y: number, z: number, w: number) {
+        this.x = x
+        this.y = y
+        this.z = z
+        this.w = w
+      },
+    }
+    const iter = gsplatData.createIter(p, r, s, c)
+    iter.read(0)
+    expect(p.z).toBeCloseTo(-2.5, 5)
+    expect(r.w).toBeCloseTo(0.92736185, 5)
+    expect(s.z).toBeCloseTo(0.08, 5)
+    expect(c.x).toBeCloseTo(0.8, 5)
+    expect(c.y).toBeCloseTo(0.4, 5)
+    expect(c.z).toBeCloseTo(0.2, 5)
+    expect(c.w).toBeCloseTo(0.85, 5)
+
+    expect(() => buildPlayCanvasGsplatData({ count: 0 })).toThrow('Empty 3DGS payload')
   })
 })

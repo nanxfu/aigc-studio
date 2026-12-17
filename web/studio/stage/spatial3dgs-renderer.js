@@ -1,34 +1,10 @@
-import { mountSpatial3dgsWebGPU } from './spatial3dgsWebGPU.js'
+import {
+  capturePreviewDataUrl,
+  mountSpatial3dgsWebGPU,
+  prefersReducedMotion,
+} from './spatial3dgsWebGPU.js'
 
 let activeDispose = null
-
-function prefersReducedMotion() {
-  return Boolean(
-    typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches,
-  )
-}
-
-function capturePreviewDataUrl(sourceCanvas, maxEdge = 320) {
-  if (!sourceCanvas || !sourceCanvas.width || !sourceCanvas.height) return ''
-  const size = Math.max(64, Math.round(Number(maxEdge) || 320))
-  const out = document.createElement('canvas')
-  out.width = size
-  out.height = size
-  const ctx = out.getContext('2d')
-  if (!ctx) return ''
-  ctx.fillStyle = '#0e1014'
-  ctx.fillRect(0, 0, size, size)
-  const scale = Math.max(size / sourceCanvas.width, size / sourceCanvas.height)
-  const drawW = sourceCanvas.width * scale
-  const drawH = sourceCanvas.height * scale
-  const drawX = (size - drawW) * 0.5
-  const drawY = (size - drawH) * 0.5
-  ctx.imageSmoothingEnabled = true
-  ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(sourceCanvas, drawX, drawY, drawW, drawH)
-  return out.toDataURL('image/png')
-}
 
 async function mountSpatial3dgsWebGLFallback(
   host,
@@ -283,8 +259,9 @@ async function mountSpatial3dgsWebGLFallback(
 
 /**
  * 挂载单图 3DGS（`.spz` / `.ply`）实时渲染器：
- *  1. 主推原生 WebGPU Compute + GPU Radix Sort + DrawIndirect 管线；
- *  2. 仅当 WebGPU 不可用或适配器失败时，自动降级到 `@sparkjsdev/spark` (WebGL2)。
+ *  1. 主推成熟引擎 PlayCanvas v2（优先 WebGPU `GSPLAT_RENDERER_RASTER_GPU_SORT`，
+ *     并在驱动缺失 WebGPU 时先于引擎内自动切换到 PlayCanvas WebGL2）；
+ *  2. 若 PlayCanvas 设备/资源创建失败，则降级到 `@sparkjsdev/spark` (WebGL2)。
  */
 export async function mountSpatial3dgs(host, bytes, options = {}) {
   activeDispose?.()
