@@ -35,6 +35,7 @@ function emptyDepthState(key = '') {
     bgInpaint: null,
     bgDepth: null,
     fgAlpha: null,
+    quality: null,
     source: '',
     modelId: '',
     elapsedMs: 0,
@@ -438,6 +439,7 @@ export function useWorkshopDepthFx({
         bgInpaint: params.depthFx.mode === 'parallax' ? depthState.bgInpaint : null,
         bgDepth: params.depthFx.mode === 'parallax' ? depthState.bgDepth : null,
         fgAlpha: params.depthFx.mode === 'parallax' ? depthState.fgAlpha : null,
+        quality: params.depthFx.mode === 'parallax' ? depthState.quality : null,
       }
     }
     const previewEdge = Math.max(WORKSHOP.depthFx.previewMaxEdge, 640)

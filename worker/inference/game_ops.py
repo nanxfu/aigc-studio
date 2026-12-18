@@ -1441,53 +1441,335 @@ def _ensure_lama_checkpoint() -> Path:
             tmp.unlink(missing_ok=True)
 
 
-def build_ldi_occlusion_mask(fg_alpha, depth_field, *, dilate_px: int | None = None):  # noqa: ANN001, ANN202
-    """联合前景软遮罩与深度断崖，生成用于背景纹理补全的扩边二值掩码（uint8 0/255）。"""
+def _box_blur_field(arr, radius):  # noqa: ANN001, ANN202
+    """可分离盒式均值（边缘钳制），与 JS boxBlurField 同规格。"""
     import numpy as np
-    from PIL import Image, ImageFilter
 
-    alpha = np.asarray(fg_alpha, dtype=np.float32)
-    if alpha.ndim == 3:
-        alpha = alpha[..., 0]
-    if alpha.max() > 1.0:
-        alpha = alpha / 255.0
+    r = max(0, int(round(radius)))
+    a = np.asarray(arr, dtype=np.float32)
+    if r == 0:
+        return a.copy()
+    pad_x = np.pad(a, ((0, 0), (r, r)), mode="edge")
+    cs = np.cumsum(pad_x, axis=1, dtype=np.float64)
+    cs = np.concatenate([np.zeros((a.shape[0], 1), dtype=np.float64), cs], axis=1)
+    horiz = (cs[:, 2 * r + 1 :] - cs[:, : -2 * r - 1]) / float(2 * r + 1)
+    pad_y = np.pad(horiz, ((r, r), (0, 0)), mode="edge")
+    cs2 = np.cumsum(pad_y, axis=0, dtype=np.float64)
+    cs2 = np.concatenate([np.zeros((1, a.shape[1]), dtype=np.float64), cs2], axis=0)
+    out = (cs2[2 * r + 1 :, :] - cs2[: -2 * r - 1, :]) / float(2 * r + 1)
+    return out.astype(np.float32)
+
+
+def _sliding_max_field(arr, radius):  # noqa: ANN001, ANN202
+    import numpy as np
+
+    r = max(0, int(round(radius)))
+    a = np.asarray(arr, dtype=np.float32)
+    if r == 0:
+        return a.copy()
+    h, w = a.shape
+    pad_x = np.pad(a, ((0, 0), (r, r)), mode="edge")
+    horiz = np.full_like(a, -np.inf)
+    for k in range(0, 2 * r + 1):
+        np.maximum(horiz, pad_x[:, k : k + w], out=horiz)
+    pad_y = np.pad(horiz, ((r, r), (0, 0)), mode="edge")
+    out = np.full_like(a, -np.inf)
+    for k in range(0, 2 * r + 1):
+        np.maximum(out, pad_y[k : k + h, :], out=out)
+    return out
+
+
+def _sliding_min_field(arr, radius):  # noqa: ANN001, ANN202
+    import numpy as np
+
+    return -_sliding_max_field(-np.asarray(arr, dtype=np.float32), radius)
+
+
+def estimate_background_depth(depth_field, radius=None):  # noqa: ANN001, ANN202
+    """大尺度形态学闭运算估计背景深度面（0=近，1=远），与 JS estimateBackgroundDepth 同规格。"""
+    import numpy as np
+
+    d = np.asarray(depth_field, dtype=np.float32)
+    h, w = d.shape
+    short_edge = min(h, w)
+    r = int(radius) if radius is not None else max(6, min(72, int(round(short_edge / 8.0))))
+    dilated = _sliding_max_field(d, r)
+    closed = _sliding_min_field(dilated, r)
+    return _box_blur_field(closed, max(1, int(round(r / 2.0))))
+
+
+def _euclidean_distance_to_mask(mask_bool, max_radius):  # noqa: ANN001, ANN202
+    """精确欧氏距离变换（水平精确距离 + 垂直 dy 包络），与 JS distanceTransform 等价。"""
+    import numpy as np
+
+    h, w = mask_bool.shape
+    xs = np.arange(w, dtype=np.int32)[None, :]
+    big = np.int32(w + max_radius + 8)
+    left = np.where(mask_bool, xs, -big)
+    left = np.maximum.accumulate(left, axis=1)
+    right = np.where(mask_bool, xs, big)
+    right = np.minimum.accumulate(right[:, ::-1], axis=1)[:, ::-1]
+    hdist = np.minimum(xs - left, right - xs).astype(np.float32)
+    hdist = np.where(mask_bool, 0.0, hdist)
+    hdist = np.minimum(hdist, float(max_radius + 1))
+    pad = int(max_radius)
+    padded = np.pad(hdist, ((pad, pad), (0, 0)), mode="edge")
+    best = np.full((h, w), float(max_radius + 1), dtype=np.float32)
+    for dy in range(-pad, pad + 1):
+        row = padded[pad + dy : pad + dy + h, :]
+        cand = np.sqrt(row * row + float(dy * dy))
+        np.minimum(best, cand, out=best)
+    return np.where(mask_bool, 0.0, best).astype(np.float32)
+
+
+def compute_disocclusion_mask(depth_field, radius=None, *, cliff_threshold: float = 0.08):  # noqa: ANN001, ANN202
+    """几何去遮挡掩码：所有深度断崖像素按欧氏距离圆形膨胀（不依赖显著性抠图）。"""
+    import numpy as np
+
+    d = np.asarray(depth_field, dtype=np.float32)
+    h, w = d.shape
+    padded = np.pad(d, 1, mode="edge")
+    neigh = [
+        padded[:-2, :-2], padded[:-2, 1:-1], padded[:-2, 2:],
+        padded[1:-1, :-2], padded[1:-1, 1:-1], padded[1:-1, 2:],
+        padded[2:, :-2], padded[2:, 1:-1], padded[2:, 2:],
+    ]
+    local_max = np.maximum.reduce(neigh)
+    local_min = np.minimum.reduce(neigh)
+    cliff = (local_max - local_min) > cliff_threshold
+    r = int(radius) if radius is not None else max(8, min(64, int(np.ceil(0.045 * min(h, w))) + 2))
+    if not bool(cliff.any()):
+        return np.zeros((h, w), dtype=np.uint8)
+    dist = _euclidean_distance_to_mask(cliff, r)
+    return np.where(dist <= float(r), 255, 0).astype(np.uint8)
+
+
+def build_ldi_occlusion_mask(fg_alpha, depth_field, *, dilate_px: int | None = None):  # noqa: ANN001, ANN202
+    """联合前景软遮罩与深度断崖生成补洞二值掩码（uint8 0/255）。
+
+    断崖核心不依赖显著性抠图（任何 3x3 深度跨度 > 0.08 的像素都进入核心），
+    膨胀采用欧氏距离圆形核；默认半径 = 最大视差位移（短边 4.5%）+ 2px 抗锯齿余量。
+    """
+    import numpy as np
+
     depth = np.asarray(depth_field, dtype=np.float32)
-    if depth.shape != alpha.shape:
-        raise ValueError(f"fg_alpha {alpha.shape} 与 depth_field {depth.shape} 尺寸不一致")
-
-    # 3x3 邻域最大远度：若邻域远度明显高于当前像素，说明位于前景遮挡断崖边缘。
+    h, w = depth.shape
+    alpha = None
+    if fg_alpha is not None:
+        alpha = np.asarray(fg_alpha, dtype=np.float32)
+        if alpha.ndim == 3:
+            alpha = alpha[..., 0]
+        if alpha.max() > 1.0:
+            alpha = alpha / 255.0
+        if alpha.shape != depth.shape:
+            raise ValueError(f"fg_alpha {alpha.shape} 与 depth_field {depth.shape} 尺寸不一致")
     padded = np.pad(depth, 1, mode="edge")
-    local_max = np.maximum.reduce(
-        [
-            padded[:-2, :-2], padded[:-2, 1:-1], padded[:-2, 2:],
-            padded[1:-1, :-2], padded[1:-1, 1:-1], padded[1:-1, 2:],
-            padded[2:, :-2], padded[2:, 1:-1], padded[2:, 2:],
-        ]
-    )
-    cliff_fg = (local_max - depth) > 0.08
-    fg_core = (alpha > 0.22) | (cliff_fg & (alpha > 0.05))
-    raw_mask = Image.fromarray(np.where(fg_core, 255, 0).astype(np.uint8), mode="L")
+    neigh = [
+        padded[:-2, :-2], padded[:-2, 1:-1], padded[:-2, 2:],
+        padded[1:-1, :-2], padded[1:-1, 1:-1], padded[1:-1, 2:],
+        padded[2:, :-2], padded[2:, 1:-1], padded[2:, 2:],
+    ]
+    local_max = np.maximum.reduce(neigh)
+    local_min = np.minimum.reduce(neigh)
+    core = (local_max - local_min) > 0.08
+    if alpha is not None:
+        core = core | (alpha > 0.22)
     radius = (
         max(1, int(dilate_px))
         if dilate_px is not None
-        else max(8, min(20, int(round(max(alpha.shape) / 64.0))))
+        else max(8, min(64, int(np.ceil(0.045 * min(h, w))) + 2))
     )
-    kernel = radius * 2 + 1
-    dilated = raw_mask.filter(ImageFilter.MaxFilter(kernel))
-    return np.asarray(dilated, dtype=np.uint8)
+    if not bool(core.any()):
+        return np.zeros((h, w), dtype=np.uint8)
+    dist = _euclidean_distance_to_mask(core, radius)
+    return np.where(dist <= float(radius), 255, 0).astype(np.uint8)
+
+
+def _shift_pad(arr, dy, dx, fill_edge=True):  # noqa: ANN001, ANN202
+    """按整数偏移 (dy, dx) 平移数组，越界按边缘复制。"""
+    import numpy as np
+
+    h, w = arr.shape[:2]
+    pad_y = abs(dy)
+    pad_x = abs(dx)
+    if arr.ndim == 3:
+        padded = np.pad(arr, ((pad_y, pad_y), (pad_x, pad_x), (0, 0)), mode="edge")
+    else:
+        padded = np.pad(arr, ((pad_y, pad_y), (pad_x, pad_x)), mode="edge")
+    y0 = pad_y + dy
+    x0 = pad_x + dx
+    return padded[y0 : y0 + h, x0 : x0 + w]
+
+
+def _bilinear_sample(field, u, v):  # noqa: ANN001, ANN202
+    import numpy as np
+
+    h, w = field.shape
+    fx = np.clip(u * w - 0.5, 0.0, float(w - 1))
+    fy = np.clip(v * h - 0.5, 0.0, float(h - 1))
+    x0 = np.floor(fx).astype(np.int32)
+    y0 = np.floor(fy).astype(np.int32)
+    x1 = np.minimum(x0 + 1, w - 1)
+    y1 = np.minimum(y0 + 1, h - 1)
+    wx = fx - x0
+    wy = fy - y0
+    top = field[y0, x0] * (1.0 - wx) + field[y0, x1] * wx
+    bot = field[y1, x0] * (1.0 - wx) + field[y1, x1] * wx
+    return top * (1.0 - wy) + bot * wy
+
+
+def refine_depth_edge_aware(raw_depth, rgb_u8):  # noqa: ANN001, ANN202
+    """RGB 引导联合双边上采样（与 JS refineDepthEdgeAware / GPU refine pass 同规格）。"""
+    import numpy as np
+
+    raw = np.asarray(raw_depth, dtype=np.float32)
+    rgb = np.asarray(rgb_u8, dtype=np.float32) / 255.0
+    if rgb.ndim == 3 and rgb.shape[2] >= 3:
+        rgb = rgb[..., :3]
+    h, w = rgb.shape[:2]
+    raw_h, raw_w = raw.shape
+    if (raw_h, raw_w) != (h, w):
+        from PIL import Image
+
+        raw = (
+            np.asarray(
+                Image.fromarray(raw, mode="F").resize((w, h), Image.Resampling.BILINEAR),
+                dtype=np.float32,
+            )
+        )
+    up_ratio = max(w / max(raw_w, 1), h / max(raw_h, 1))
+    step_mul = max(1.6, min(3.0, max(up_ratio * 0.72, 1.6)))
+    inv_color_var = 1.0 / (2.0 * 0.035 * 0.035)
+    inv_spatial_var = 1.0 / (2.0 * 1.65 * 1.65)
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    u = (xs + 0.5) / w
+    v = (ys + 0.5) / h
+    sum_d = _bilinear_sample(raw, u, v) * 0.42
+    sum_w = np.full((h, w), 0.42, dtype=np.float32)
+    for oy in range(-2, 3):
+        for ox in range(-2, 3):
+            if ox == 0 and oy == 0:
+                continue
+            sx = np.clip(np.floor(xs + ox * step_mul + 0.5), 0, w - 1).astype(np.int32)
+            sy = np.clip(np.floor(ys + oy * step_mul + 0.5), 0, h - 1).astype(np.int32)
+            s_rgb = rgb[sy, sx]
+            diff = s_rgb - rgb
+            color_sq = np.sum(diff * diff, axis=2)
+            spatial_sq = float(ox * ox + oy * oy)
+            wt = np.exp(-spatial_sq * inv_spatial_var - color_sq * inv_color_var)
+            s_depth = _bilinear_sample(raw, (sx.astype(np.float32) + 0.5) / w, (sy.astype(np.float32) + 0.5) / h)
+            sum_d = sum_d + s_depth * wt
+            sum_w = sum_w + wt
+    return np.clip(sum_d / np.maximum(sum_w, 1e-5), 0.0, 1.0).astype(np.float32)
+
+
+def crisp_depth_edge_aware(depth_field, rgb_u8):  # noqa: ANN001, ANN202
+    """保边冲击滤波（与 JS crispDepthEdgeAware / GPU crisp pass 同规格）。"""
+    import numpy as np
+
+    d = np.asarray(depth_field, dtype=np.float32)
+    rgb = np.asarray(rgb_u8, dtype=np.float32) / 255.0
+    if rgb.ndim == 3 and rgb.shape[2] >= 3:
+        rgb = rgb[..., :3]
+    h, w = d.shape
+
+    def off(v: float) -> int:
+        return int(np.floor(v + 0.5))
+
+    # 3x3 @1.6px 局部跨度
+    l_min = d.copy()
+    l_max = d.copy()
+    for oy in (-1, 0, 1):
+        for ox in (-1, 0, 1):
+            if ox == 0 and oy == 0:
+                continue
+            nd = _shift_pad(d, off(oy * 1.6), off(ox * 1.6))
+            l_min = np.minimum(l_min, nd)
+            l_max = np.maximum(l_max, nd)
+    local_span = l_max - l_min
+
+    d_min = d.copy()
+    d_max = d.copy()
+    rgb_min = rgb.copy()
+    rgb_max = rgb.copy()
+    for oy in range(-3, 4):
+        for ox in range(-3, 4):
+            if ox == 0 and oy == 0:
+                continue
+            dy = off(oy * 2.2)
+            dx = off(ox * 2.2)
+            pd = _shift_pad(d, dy, dx)
+            prgb = _shift_pad(rgb, dy, dx)
+            less = pd < d_min
+            d_min = np.where(less, pd, d_min)
+            rgb_min = np.where(less[..., None], prgb, rgb_min)
+            more = pd > d_max
+            d_max = np.where(more, pd, d_max)
+            rgb_max = np.where(more[..., None], prgb, rgb_max)
+    span = d_max - d_min
+    t_raw = (d - d_min) / np.maximum(span, 1e-4)
+
+    def smoothstep(a: float, b: float, x):  # noqa: ANN001, ANN202
+        t = np.clip((x - a) / max(b - a, 1e-6), 0.0, 1.0)
+        return t * t * (3.0 - 2.0 * t)
+
+    snap_mix = smoothstep(0.12, 0.20, span) * smoothstep(0.03, 0.08, local_span)
+    tail_bg = smoothstep(0.25, 0.45, span) * smoothstep(0.84, 0.94, t_raw) * smoothstep(0.004, 0.015, local_span)
+    active = (snap_mix > 0.001) | (tail_bg > 0.001)
+
+    diff_min = rgb - rgb_min
+    diff_max = rgb - rgb_max
+    e_min = np.sum(diff_min * diff_min, axis=2)
+    e_max = np.sum(diff_max * diff_max, axis=2)
+    for sy in range(-2, 3):
+        for sx in range(-2, 3):
+            if sx == 0 and sy == 0:
+                continue
+            dy = off(sy * 2.5)
+            dx = off(sx * 2.5)
+            sd = _shift_pad(d, dy, dx)
+            s_diff = rgb - _shift_pad(rgb, dy, dx)
+            s_err = np.sum(s_diff * s_diff, axis=2)
+            e_min = np.where(sd <= d_min + 0.08, np.minimum(e_min, s_err), e_min)
+            e_max = np.where(sd >= d_max - 0.08, np.minimum(e_max, s_err), e_max)
+
+    w_color = np.clip((e_max - e_min) / np.maximum(e_min + e_max, 0.006), -1.0, 1.0)
+    w_depth = np.clip((0.5 - t_raw) * 2.0, -1.0, 1.0)
+    contaminated = (t_raw < 0.58) & (e_max > 0.05) & (e_min < 0.22) & (e_max > e_min * 1.25)
+    pick_fg = contaminated | ((w_color * 0.7 + w_depth * 0.3) >= -0.05)
+    snap_d = np.where(pick_fg, d_min, d_max)
+    eff_mix = np.where(pick_fg, snap_mix, np.maximum(snap_mix, np.where(e_max <= e_min * 0.4, tail_bg, 0.0)))
+    eff_mix = np.where(active, eff_mix, 0.0)
+    crisp = d + (snap_d - d) * eff_mix
+    return crisp.astype(np.float32)
+
+
+def _harmonic_fill_masked(values, mask_bool, iterations: int = 24):  # noqa: ANN001, ANN202
+    """掩码内 Dirichlet 边界调和填充（Jacobi 迭代，边界外固定）。"""
+    import numpy as np
+
+    out = np.asarray(values, dtype=np.float32).copy()
+    h, w = out.shape
+    for _ in range(iterations):
+        up = np.vstack([out[0:1, :], out[:-1, :]])
+        down = np.vstack([out[1:, :], out[-1:, :]])
+        left = np.hstack([out[:, 0:1], out[:, :-1]])
+        right = np.hstack([out[:, 1:], out[:, -1:]])
+        avg = (up + down + left + right) * 0.25
+        out = np.where(mask_bool, avg, out)
+    return out.astype(np.float32)
 
 
 def align_background_depth(fg_depth, raw_bg_depth, mask):  # noqa: ANN001, ANN202
-    """将补全背景的估深仿射对齐到原图深度坐标系（0=近，1=远），并平滑过渡掩码边界。"""
+    """补全背景深度鲁棒仿射对齐 + 边界约束调和校正 + bgDepth >= fgDepth 可见性钳制。"""
     import numpy as np
-    from PIL import Image, ImageFilter
 
     fg = np.asarray(fg_depth, dtype=np.float32)
     bg = np.asarray(raw_bg_depth, dtype=np.float32)
     mask_bool = np.asarray(mask, dtype=np.float32) > 0.5
     if fg.shape != bg.shape or fg.shape != mask_bool.shape:
         raise ValueError("fg_depth、raw_bg_depth 与 mask 尺寸必须一致")
-
+    h, w = fg.shape
     valid = (~mask_bool) & np.isfinite(fg) & np.isfinite(bg)
     if int(np.count_nonzero(valid)) >= 16:
         x = bg[valid]
@@ -1500,15 +1782,169 @@ def align_background_depth(fg_depth, raw_bg_depth, mask):  # noqa: ANN001, ANN20
         else:
             scale = 1.0
             shift = float(np.median(y - x))
-        aligned = np.clip(bg * scale + shift, 0.0, 1.0)
+        aligned = np.clip(bg * scale + shift, 0.0, 1.0).astype(np.float32)
     else:
-        aligned = np.clip(bg, 0.0, 1.0)
+        aligned = np.clip(bg, 0.0, 1.0).astype(np.float32)
 
-    # 仅在掩码内使用重估深度，掩码外保持原图背景深度，并在边界做轻量羽化消除接缝。
-    mask_u8 = Image.fromarray(np.where(mask_bool, 255, 0).astype(np.uint8), mode="L")
-    blend = np.asarray(mask_u8.filter(ImageFilter.BoxBlur(2)), dtype=np.float32) / 255.0
-    blended = fg * (1.0 - blend) + aligned * blend
-    return np.clip(blended, 0.0, 1.0).astype(np.float32)
+    # 掩码外 1px 环上的残差作为 Dirichlet 边界，掩码内调和插值，保证边界连续无台阶
+    outside = ~mask_bool
+    adjacent = np.zeros_like(mask_bool)
+    adjacent[:, 1:] |= mask_bool[:, :-1]
+    adjacent[:, :-1] |= mask_bool[:, 1:]
+    adjacent[1:, :] |= mask_bool[:-1, :]
+    adjacent[:-1, :] |= mask_bool[1:, :]
+    boundary = outside & adjacent
+    delta = np.where(boundary, fg - aligned, 0.0).astype(np.float32)
+    if bool(mask_bool.any()):
+        filled = _harmonic_fill_masked(delta, mask_bool, 24)
+        out = np.where(mask_bool, np.clip(aligned + filled, 0.0, 1.0), np.clip(fg, 0.0, 1.0)).astype(np.float32)
+        out = np.where(mask_bool, np.maximum(out, np.clip(fg, 0.0, 1.0)), out).astype(np.float32)
+    else:
+        out = np.clip(fg, 0.0, 1.0).astype(np.float32)
+    return out
+
+
+def _guided_filter_alpha(rgb_u8, src, radius: int, eps: float):  # noqa: ANN001, ANN202
+    """颜色（亮度）引导滤波软抠图，与 JS guidedFilterAlpha 同规格。"""
+    import numpy as np
+
+    rgb = np.asarray(rgb_u8, dtype=np.float32)
+    if rgb.ndim == 3 and rgb.shape[2] >= 3:
+        rgb = rgb[..., :3]
+    rgb = rgb / 255.0
+    guide = rgb[..., 0] * 0.2126 + rgb[..., 1] * 0.7152 + rgb[..., 2] * 0.0722
+    src_f = np.asarray(src, dtype=np.float32)
+    mean_i = _box_blur_field(guide, radius)
+    mean_p = _box_blur_field(src_f, radius)
+    mean_ii = _box_blur_field(guide * guide, radius)
+    mean_ip = _box_blur_field(guide * src_f, radius)
+    cov_ip = mean_ip - mean_i * mean_p
+    var_i = mean_ii - mean_i * mean_i
+    a = cov_ip / (var_i + max(float(eps), 1e-6))
+    b = mean_p - a * mean_i
+    mean_a = _box_blur_field(a, radius)
+    mean_b = _box_blur_field(b, radius)
+    return np.clip(mean_a * guide + mean_b, 0.0, 1.0).astype(np.float32)
+
+
+def compute_layer_coverage(rgb_u8, fg_depth, bg_depth, mask):  # noqa: ANN001, ANN202
+    """通用分层覆盖率：掩码外为 1，掩码内按深度分离度定前/背景，再用 RGB 引导滤波软抠图。"""
+    import numpy as np
+
+    fg = np.asarray(fg_depth, dtype=np.float32)
+    bg = np.asarray(bg_depth, dtype=np.float32)
+    m = np.asarray(mask, dtype=np.float32) > 0.5
+    binary = np.where(m, np.where((bg - fg) > 0.06, 1.0, 0.0), 1.0).astype(np.float32)
+    h, w = fg.shape
+    radius = max(2, min(8, int(round(min(h, w) / 160.0))))
+    return _guided_filter_alpha(rgb_u8, binary, radius, 0.01)
+
+
+def fuse_foreground_matte(matte, depth_coverage, *, bloat_guard_px: int | None = None):  # noqa: ANN001, ANN202
+    """显著性 matte 与深度覆盖率融合：主体轮廓由 matte 权威表达，近邻抑制深度发胖，远处由深度接管。"""
+    import numpy as np
+
+    m = np.asarray(matte, dtype=np.float32) if matte is not None else None
+    cov = np.asarray(depth_coverage, dtype=np.float32) if depth_coverage is not None else None
+    if m is None:
+        shape = cov.shape if cov is not None else (0, 0)
+        return np.clip(cov, 0.0, 1.0) if cov is not None else np.zeros(shape, dtype=np.float32)
+    h, w = m.shape
+    guard = (
+        max(1, int(bloat_guard_px))
+        if bloat_guard_px is not None
+        else max(6, int(round(min(h, w) / 48.0)))
+    )
+    subject = m > 0.02
+    if bool(subject.any()):
+        dist = _euclidean_distance_to_mask(subject, guard)
+    else:
+        dist = None
+    cov_fill = np.clip(cov, 0.0, 1.0).astype(np.float32) if cov is not None else np.zeros((h, w), dtype=np.float32)
+    fallback = np.where(dist <= guard, 0.0, cov_fill).astype(np.float32) if dist is not None else cov_fill
+    return np.where(m >= 0.02, np.clip(m, 0.0, 1.0), fallback).astype(np.float32)
+
+
+def compute_foreground_inpaint_mask(
+    matte,
+    depth_field,
+    *,
+    margin_px: int | None = None,
+    foreground_threshold: float = 0.1,
+    surface_radius: int | None = None,
+):  # noqa: ANN001, ANN202
+    """整块前景补全掩码：matte>0.5 ∪ 深度前景（明显近于大尺度背景深度面）+ 小抗锯齿余量。"""
+    import numpy as np
+
+    depth = np.asarray(depth_field, dtype=np.float32)
+    h, w = depth.shape
+    r = (
+        max(1, int(surface_radius))
+        if surface_radius is not None
+        else max(8, min(256, int(round(min(h, w) / 4.0))))
+    )
+    bg_surface = estimate_background_depth(depth, r)
+    core = (bg_surface - depth) > float(foreground_threshold)
+    if matte is not None:
+        m = np.asarray(matte, dtype=np.float32)
+        if m.max() > 1.0:
+            m = m / 255.0
+        core = core | (m > 0.5)
+    margin = (
+        max(1, int(margin_px))
+        if margin_px is not None
+        else max(2, min(5, int(round(min(h, w) / 240.0)) + 2))
+    )
+    if not bool(core.any()):
+        return np.zeros((h, w), dtype=np.uint8)
+    dist = _euclidean_distance_to_mask(core, margin)
+    return np.where(dist <= float(margin), 255, 0).astype(np.uint8)
+
+
+def assess_parallax_quality(matte, depth_field):  # noqa: ANN001, ANN202
+    """场景视差质量评估：断崖占比 + matte 覆盖率 → level 与建议最大幅度。"""
+    import numpy as np
+
+    depth = np.asarray(depth_field, dtype=np.float32)
+    h, w = depth.shape
+    padded = np.pad(depth, 1, mode="edge")
+    neigh = [
+        padded[:-2, :-2], padded[:-2, 1:-1], padded[:-2, 2:],
+        padded[1:-1, :-2], padded[1:-1, 1:-1], padded[1:-1, 2:],
+        padded[2:, :-2], padded[2:, 1:-1], padded[2:, 2:],
+    ]
+    cliff = (np.maximum.reduce(neigh) - np.minimum.reduce(neigh)) > 0.08
+    cliff_ratio = float(np.count_nonzero(cliff)) / float(max(1, h * w))
+    matte_coverage = 0.0
+    if matte is not None:
+        m = np.asarray(matte, dtype=np.float32)
+        if m.max() > 1.0:
+            m = m / 255.0
+        matte_coverage = float(np.count_nonzero(m > 0.5)) / float(max(1, h * w))
+    if cliff_ratio > 0.22 or matte_coverage > 0.72 or (matte_coverage < 0.005 and cliff_ratio > 0.12):
+        level = "poor"
+    elif cliff_ratio > 0.12 or matte_coverage < 0.01 or matte_coverage > 0.55:
+        level = "fair"
+    else:
+        level = "good"
+    recommended = 1.0 if level == "poor" else 1.4 if level == "fair" else 1.8
+    return {
+        "level": level,
+        "cliffRatio": cliff_ratio,
+        "matteCoverage": matte_coverage,
+        "recommendedAmplitudePct": recommended,
+    }
+
+
+def coverage_alpha_from_depth(fg_depth, bg_depth, mask, softness: float = 0.12):  # noqa: ANN001, ANN202
+    """由深度分离度生成通用软覆盖率 alpha（掩码外为 1，掩码内平滑过渡）。"""
+    import numpy as np
+
+    fg = np.asarray(fg_depth, dtype=np.float32)
+    bg = np.asarray(bg_depth, dtype=np.float32)
+    m = np.asarray(mask, dtype=np.float32) > 0.5
+    alpha = np.clip((bg - fg) / max(float(softness), 1e-4), 0.0, 1.0).astype(np.float32)
+    return np.where(m, alpha, 1.0).astype(np.float32)
 
 
 def inpaint_lama(img, mask_img, *, device: str | None = None):  # noqa: ANN001, ANN202
@@ -1597,27 +2033,37 @@ def estimate_depth_ldi(
     if target_device.startswith("cuda") and torch.cuda.is_available():
         torch.cuda.empty_cache()
 
-    # 2) 前景软 Alpha 遮罩（BiRefNet）
+    # 2) 显著性 matte（BiRefNet）+ 深度精修（JBU + 保边冲击滤波）
     rgba_cutout = run_birefnet_cutout(rgb, repo_id=cutout_repo_id, device=target_device)
     fg_alpha_pil = rgba_cutout.getchannel("A")
     rgba_cutout.close()
+    matte = np.asarray(fg_alpha_pil, dtype=np.float32) / 255.0
     gc.collect()
     if target_device.startswith("cuda") and torch.cuda.is_available():
         torch.cuda.empty_cache()
+    rgb_u8 = np.asarray(rgb, dtype=np.float32)
+    refined_fg = refine_depth_edge_aware(fg_field, rgb_u8)
+    crisp_fg = crisp_depth_edge_aware(refined_fg, rgb_u8)
 
-    # 3) 联合掩码 + LaMa 补全背景纹理
-    occ_mask_arr = build_ldi_occlusion_mask(np.asarray(fg_alpha_pil, dtype=np.float32) / 255.0, fg_field)
+    # 3) 整块前景补全掩码（matte ∪ 深度前景 + 小抗锯齿余量）→ LaMa 补全背景纹理
+    occ_mask_arr = compute_foreground_inpaint_mask(matte, crisp_fg)
     occ_mask_pil = Image.fromarray(occ_mask_arr, mode="L")
     bg_inpaint_pil = inpaint_lama(rgb, occ_mask_pil, device=target_device)
     gc.collect()
     if target_device.startswith("cuda") and torch.cuda.is_available():
         torch.cuda.empty_cache()
 
-    # 4) 对补全背景重新估深并尺度对齐到原图深度坐标系
+    # 4) 对补全背景重新估深并边界约束对齐到原图深度坐标系
     bg_est = estimate_depth(bg_inpaint_pil, repo_id=depth_repo_id, device=target_device)
     raw_bg_pil = cast(Any, bg_est["depth"])
     raw_bg_field = 1.0 - np.asarray(raw_bg_pil.convert("L"), dtype=np.float32) / 255.0
-    aligned_bg_field = align_background_depth(fg_field, raw_bg_field, occ_mask_arr)
+    aligned_bg_field = align_background_depth(crisp_fg, raw_bg_field, occ_mask_arr)
+    depth_coverage = compute_layer_coverage(rgb_u8, crisp_fg, aligned_bg_field, occ_mask_arr)
+    coverage = fuse_foreground_matte(matte, depth_coverage)
+    fg_alpha_pil = Image.fromarray(
+        np.clip(coverage * 255.0, 0.0, 255.0).astype(np.uint8),
+        mode="L",
+    )
     bg_depth_pil = Image.fromarray(
         np.clip((1.0 - aligned_bg_field) * 255.0, 0.0, 255.0).astype(np.uint8),
         mode="L",

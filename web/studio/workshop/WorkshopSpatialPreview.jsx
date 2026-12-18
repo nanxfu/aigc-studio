@@ -88,9 +88,14 @@ export function WorkshopSpatialPreview({
       setLivePreview((previous) => ({ type: 'canvas', canvas, frame: (previous?.frame || 0) + 1 }))
     }
     if (tool === 'depth-fx') {
-      const { previewPixels, rawDepth, normalPixels, bgInpaint, bgDepth, fgAlpha } = inputs
+      const { previewPixels, rawDepth, normalPixels, bgInpaint, bgDepth, fgAlpha, quality } = inputs
       const settings = depthSettings
       const pose = parallaxPose(settings, phase)
+      // 质量门控：复杂断崖 / 无 matte / 主体铺满画面时自动限制最大幅度，避免缺陷被放大
+      const recommended = Number(quality?.recommendedAmplitudePct)
+      const effectiveAmplitude = Number.isFinite(recommended)
+        ? Math.min(Number(settings.amplitude) || 0, recommended)
+        : settings.amplitude
       const common = {
         mode: settings.mode,
         color: settings.color,
@@ -111,7 +116,7 @@ export function WorkshopSpatialPreview({
         aperture: settings.aperture,
         blur: settings.blur,
         tiltShift: settings.tiltShift,
-        amplitude: settings.amplitude,
+        amplitude: effectiveAmplitude,
         bgInpaint,
         bgDepth,
         fgAlpha,

@@ -10,6 +10,8 @@
  * 参数方程，只有工作分辨率不同，避免「预览好看、落盘变样」。
  */
 
+import { crispDepthEdgeAware, refineDepthEdgeAware } from './depthLayers.js'
+
 const SRGB_TO_LIN_LUT = new Float32Array(256)
 for (let i = 0; i < 256; i += 1) {
   SRGB_TO_LIN_LUT[i] = Math.pow(i / 255, 2.2)
@@ -551,16 +553,19 @@ function buildDisoccludedBackground(source, depthData, width, height, expandPx) 
   const total = width * height
   const bgColor = new Uint8ClampedArray(source)
   const bgDepth = new Float32Array(depthData)
-  const passes = Math.min(18, Math.max(2, Math.ceil(expandPx)))
+  const passes = Math.min(28, Math.max(6, Math.ceil(expandPx) + 8))
 
-  // 双 Int32Array 乒乓队列 + 平铺更新缓冲，消灭 BFS 中海量临时对象与动态扩容
+  // 双 Int32Array 乒乓队列 + 平铺更新缓冲 + valid 掩码：
+  // 禁止断崖斜坡像素（valid=0）互相作为合法背景源扩散，只允许斜坡外侧纯净背景高原向洞内填充。
   let frontier = new Int32Array(total)
   let nextFrontier = new Int32Array(total)
   let frontierLen = 0
   const updIdx = new Int32Array(total)
   const updZ = new Float32Array(total)
   const updRgba = new Uint8Array(total * 4)
-  const visited = new Uint8Array(total)
+  const valid = new Uint8Array(total)
+  valid.fill(1)
+  const inNext = new Uint8Array(total)
   const wM1 = width - 1
   const hM1 = height - 1
 
@@ -568,22 +573,41 @@ function buildDisoccludedBackground(source, depthData, width, height, expandPx) 
     const row = y * width
     const y0 = y > 0 ? y - 1 : 0
     const y1 = y < hM1 ? y + 1 : hM1
+    const y20 = y > 1 ? y - 2 : 0
+    const y21 = y < hM1 - 1 ? y + 2 : hM1
     for (let x = 0; x < width; x += 1) {
       const idx = row + x
       const d = bgDepth[idx]
       const x0 = x > 0 ? x - 1 : 0
       const x1 = x < wM1 ? x + 1 : wM1
+      const x20 = x > 1 ? x - 2 : 0
+      const x21 = x < wM1 - 1 ? x + 2 : wM1
       let maxNeighborD = d
+      let minNeighborD = d
       for (let ny = y0; ny <= y1; ny += 1) {
         const nRow = ny * width
         for (let nx = x0; nx <= x1; nx += 1) {
           const nd = bgDepth[nRow + nx]
           if (nd > maxNeighborD) maxNeighborD = nd
+          if (nd < minNeighborD) minNeighborD = nd
         }
       }
-      if (maxNeighborD - d > 0.1) {
+      // 扩大一圈检测（±2px）以一并屏蔽前景/背景交界处 1–2px 的抗锯齿混色杂边。
+      const c0 = bgDepth[y20 * width + x]
+      const c1 = bgDepth[y21 * width + x]
+      const c2 = bgDepth[row + x20]
+      const c3 = bgDepth[row + x21]
+      if (c0 > maxNeighborD) maxNeighborD = c0
+      if (c1 > maxNeighborD) maxNeighborD = c1
+      if (c2 > maxNeighborD) maxNeighborD = c2
+      if (c3 > maxNeighborD) maxNeighborD = c3
+      if (c0 < minNeighborD) minNeighborD = c0
+      if (c1 < minNeighborD) minNeighborD = c1
+      if (c2 < minNeighborD) minNeighborD = c2
+      if (c3 < minNeighborD) minNeighborD = c3
+      if (maxNeighborD - d > 0.08 || (d - minNeighborD > 0.14 && maxNeighborD - minNeighborD > 0.22 && d < maxNeighborD - 0.04)) {
         frontier[frontierLen++] = idx
-        visited[idx] = 1
+        valid[idx] = 0
       }
     }
   }
@@ -604,11 +628,19 @@ function buildDisoccludedBackground(source, depthData, width, height, expandPx) 
       for (let ny = y0; ny <= y1; ny += 1) {
         const nRow = ny * width
         for (let nx = x0; nx <= x1; nx += 1) {
-          const nd = bgDepth[nRow + nx]
+          const nIdx = nRow + nx
+          if (nIdx === idx || valid[nIdx] === 0) continue
+          const nd = bgDepth[nIdx]
           if (nd > maxD) maxD = nd
         }
       }
-      if (maxD <= curD + 0.04) continue
+      if (maxD <= curD + 0.04) {
+        if (valid[idx] === 0 && !inNext[idx]) {
+          inNext[idx] = 1
+          nextFrontier[nextLen++] = idx
+        }
+        continue
+      }
       const accept = maxD - 0.06
       let r = 0
       let g = 0
@@ -620,7 +652,7 @@ function buildDisoccludedBackground(source, depthData, width, height, expandPx) 
         const nRow = ny * width
         for (let nx = x0; nx <= x1; nx += 1) {
           const nIdx = nRow + nx
-          if (nIdx === idx) continue
+          if (nIdx === idx || valid[nIdx] === 0) continue
           const nd = bgDepth[nIdx]
           if (nd < accept) continue
           const p = nIdx * 4
@@ -634,8 +666,9 @@ function buildDisoccludedBackground(source, depthData, width, height, expandPx) 
       }
       if (count > 0) {
         const invC = 1 / count
+        const newZ = dSum * invC
         updIdx[updLen] = idx
-        updZ[updLen] = dSum * invC
+        updZ[updLen] = newZ
         const uo = updLen * 4
         updRgba[uo] = (r * invC + 0.5) | 0
         updRgba[uo + 1] = (g * invC + 0.5) | 0
@@ -646,24 +679,32 @@ function buildDisoccludedBackground(source, depthData, width, height, expandPx) 
           const nRow = ny * width
           for (let nx = x0; nx <= x1; nx += 1) {
             const nIdx = nRow + nx
-            if (!visited[nIdx]) {
-              visited[nIdx] = 1
+            if (nIdx === idx || inNext[nIdx]) continue
+            if (valid[nIdx] === 0 || bgDepth[nIdx] < newZ - 0.04) {
+              inNext[nIdx] = 1
               nextFrontier[nextLen++] = nIdx
             }
           }
         }
+      } else if (valid[idx] === 0 && !inNext[idx]) {
+        inNext[idx] = 1
+        nextFrontier[nextLen++] = idx
       }
     }
     if (updLen === 0) break
     for (let u = 0; u < updLen; u += 1) {
       const idx = updIdx[u]
       bgDepth[idx] = updZ[u]
+      valid[idx] = 1
       const dst = idx * 4
       const uo = u * 4
       bgColor[dst] = updRgba[uo]
       bgColor[dst + 1] = updRgba[uo + 1]
       bgColor[dst + 2] = updRgba[uo + 2]
       bgColor[dst + 3] = updRgba[uo + 3]
+    }
+    for (let k = 0; k < nextLen; k += 1) {
+      inNext[nextFrontier[k]] = 0
     }
     const tmp = frontier
     frontier = nextFrontier
@@ -686,6 +727,35 @@ function sampleBilinearDepthFast(arr, width, wM1, hM1, fx, fy) {
   const r1 = y1 * width
   const top = arr[r0 + x0] * (1 - wx) + arr[r0 + x1] * wx
   const bot = arr[r1 + x0] * (1 - wx) + arr[r1 + x1] * wx
+  return top * (1 - wy) + bot * wy
+}
+
+// 与 GPU sampleCrispDepthSafe 对齐：跨越前景/背景断崖（span > 0.12）时退回最近邻，
+// 防止双线性插值在轮廓外制造斜墙导致光线步进踩出虚线/拉丝残影。
+function sampleCrispDepthSafeCpu(arr, width, wM1, hM1, fx, fy) {
+  const cx = fx < 0 ? 0 : fx > wM1 ? wM1 : fx
+  const cy = fy < 0 ? 0 : fy > hM1 ? hM1 : fy
+  const x0 = cx | 0
+  const y0 = cy | 0
+  const x1 = x0 < wM1 ? x0 + 1 : wM1
+  const y1 = y0 < hM1 ? y0 + 1 : hM1
+  const r0 = y0 * width
+  const r1 = y1 * width
+  const d00 = arr[r0 + x0]
+  const d10 = arr[r0 + x1]
+  const d01 = arr[r1 + x0]
+  const d11 = arr[r1 + x1]
+  const dMin = d00 < d10 ? (d00 < d01 ? (d00 < d11 ? d00 : d11) : (d01 < d11 ? d01 : d11)) : (d10 < d01 ? (d10 < d11 ? d10 : d11) : (d01 < d11 ? d01 : d11))
+  const dMax = d00 > d10 ? (d00 > d01 ? (d00 > d11 ? d00 : d11) : (d01 > d11 ? d01 : d11)) : (d10 > d01 ? (d10 > d11 ? d10 : d11) : (d01 > d11 ? d01 : d11))
+  if (dMax - dMin > 0.12) {
+    const ix = Math.round(cx)
+    const iy = Math.round(cy)
+    return arr[iy * width + ix]
+  }
+  const wx = cx - x0
+  const wy = cy - y0
+  const top = d00 * (1 - wx) + d10 * wx
+  const bot = d01 * (1 - wx) + d11 * wx
   return top * (1 - wy) + bot * wy
 }
 
@@ -715,22 +785,297 @@ function alphaFieldFromInput(fgAlpha, width, height) {
 }
 
 /**
- * 连续反向视差光线步进（支持外部 LDI 背景补全与软 Alpha 双层合成，无外部补全时自动退回双 Int32Array JFA 补洞）。
+ * 计算 2.5D 视差的统一画幅比例位移与等比安全留边（overscan zoom）。
+ *
+ * 约定：`amplitude` 为相对**短边**的单边最大偏移百分比（%），默认 1.8%、上限 4.5%。
+ * 例如 1344×768 上默认 `amplitude = 1.8` → 单边最大 ±13.8px，近远景总相对位移 27.6px。
+ * `overscanZoom` 按当前 `amplitude` 包络计算（不随瞬时 shiftX/Y 变化），保证：
+ *  1. 自动微动与拖动期间画面无呼吸缩放感；
+ *  2. 前景/背景任意极线射线（disp ∈ [-1, 1]）与双线性邻域均不触碰 [0, 1] 边界，消除四边拉条。
+ */
+export function computeParallaxMotion(width, height, options = {}) {
+  const w = Math.max(1, Number(width) || 1)
+  const h = Math.max(1, Number(height) || 1)
+  const shortEdge = Math.min(w, h)
+  const rawAmp = Number(options.amplitude)
+  const ampPct = Number.isFinite(rawAmp) ? Math.max(0, Math.min(4.5, rawAmp)) : 1.8
+  const ampPx = (ampPct / 100) * shortEdge
+  const rawShiftX = Number(options.shiftX) || 0
+  const rawShiftY = Number(options.shiftY) || 0
+  const shiftLen = Math.hypot(rawShiftX, rawShiftY)
+  const shiftX = shiftLen > 1 ? rawShiftX / shiftLen : rawShiftX
+  const shiftY = shiftLen > 1 ? rawShiftY / shiftLen : rawShiftY
+  const vx = ampPx * shiftX
+  const vy = ampPx * shiftY
+  const shiftMag = Math.hypot(vx, vy)
+  const filterPadPx = ampPx > 0.05 ? 3 : 0
+  const padX = (ampPx + filterPadPx) / w
+  const padY = (ampPx + filterPadPx) / h
+  const maxPad = Math.min(0.2, Math.max(padX, padY))
+  const overscanZoom = ampPx > 0.05 ? 1 / Math.max(0.6, 1 - 2 * maxPad) : 1
+  return { ampPct, ampPx, vx, vy, shiftMag, overscanZoom }
+}
+
+function smoothstepRange(a, b, x) {
+  const t = Math.max(0, Math.min(1, (x - a) / Math.max(b - a, 1e-6)))
+  return t * t * (3 - 2 * t)
+}
+
+/**
+ * DIBR 反向映射根求解（CPU 参考实现，与 WebGPU / WebGL 同规格）：
+ * 目标像素 t 在视差轴上的源位置为 s(u) = t + shift * u，u ∈ [-1, 1]；
+ * 表面条件为 u = 2 * d(s) - 1。扫描求所有根并取最近表面（最小深度）。
+ * 深度断崖处方程无根 → 几何去遮挡（空洞交由预补全背景层承接），不会产生高度场橡皮膜拉伸。
+ */
+function solveDibrRoot(depthArr, alphaArr, bgDepthArr, width, height, wM1, hM1, tx, ty, vx, vy, steps) {
+  let bestValid = false
+  let bestU = 0
+  let bestD = 2
+  let bestA = 1
+  // 通用可见性一致性保护：若深度明确显示该像素是近景表面（明显近于同位置背景深度），
+  // 软 alpha 漏检（<0.02）不应把该表面整块抹成背景。
+  const rWide = Math.max(4, Math.min(14, Math.round(Math.max(width, height) / 96)))
+  const wideSpanAt = (sx, sy, d) => {
+    const cx = Math.max(0, Math.min(wM1, Math.round(sx)))
+    const cy = Math.max(0, Math.min(hM1, Math.round(sy)))
+    let lo = d
+    let hi = d
+    for (let oy = -1; oy <= 1; oy += 1) {
+      const yy = Math.max(0, Math.min(hM1, cy + oy * rWide))
+      for (let ox = -1; ox <= 1; ox += 1) {
+        if (ox === 0 && oy === 0) continue
+        const v = depthArr[yy * width + Math.max(0, Math.min(wM1, cx + ox * rWide))]
+        if (v < lo) lo = v
+        if (v > hi) hi = v
+      }
+    }
+    return hi - lo
+  }
+  const isSurface = (sx, sy, d) => {
+    if (!alphaArr) return true
+    if (sampleBilinearDepthFast(alphaArr, width, wM1, hM1, sx, sy) >= 0.02) return true
+    if (!bgDepthArr) return false
+    const bgD = sampleCrispDepthSafeCpu(bgDepthArr, width, wM1, hM1, sx, sy)
+    // 仅保护“深处近景高原内部”：需远离深度断崖且远离软 alpha 轮廓边（薄环状深度发胖仍由 alpha 决定）
+    if (!(d < 0.52 && bgD - d > 0.25 && wideSpanAt(sx, sy, d) < 0.22)) return false
+    const cx = Math.max(0, Math.min(wM1, Math.round(sx)))
+    const cy = Math.max(0, Math.min(hM1, Math.round(sy)))
+    const a0 = sampleBilinearDepthFast(alphaArr, width, wM1, hM1, cx, cy)
+    for (let oy = -1; oy <= 1; oy += 1) {
+      const yy = Math.max(0, Math.min(hM1, cy + oy * rWide))
+      for (let ox = -1; ox <= 1; ox += 1) {
+        if (ox === 0 && oy === 0) continue
+        const av = alphaArr[yy * width + Math.max(0, Math.min(wM1, cx + ox * rWide))]
+        if (Math.abs(av - a0) > 0.06) return false
+      }
+    }
+    return true
+  }
+  let prevU = -1
+  let prevD = sampleCrispDepthSafeCpu(depthArr, width, wM1, hM1, tx - vx, ty - vy)
+  let prevR = prevU - (2 * prevD - 1)
+  let prevValid = isSurface(tx - vx, ty - vy, prevD)
+  for (let k = 1; k <= steps; k += 1) {
+    const u = -1 + (2 * k) / steps
+    const sx = tx + vx * u
+    const sy = ty + vy * u
+    const d = sampleCrispDepthSafeCpu(depthArr, width, wM1, hM1, sx, sy)
+    const valid = isSurface(sx, sy, d)
+    const r = u - (2 * d - 1)
+    // 断崖剪断：跨越深度跳变的残差变号视为几何断开（不是表面），不产生伪根
+    const continuous = Math.abs(d - prevD) <= 0.08
+    if (prevValid && valid && continuous && ((prevR <= 0 && r >= 0) || (prevR >= 0 && r <= 0))) {
+      const denom = r - prevR
+      const frac = Math.abs(denom) > 1e-9 ? Math.max(0, Math.min(1, -prevR / denom)) : 0
+      const rootU = prevU + (u - prevU) * frac
+      const rootD = prevD + (d - prevD) * frac
+      const rootSx = tx + vx * rootU
+      const rootSy = ty + vy * rootU
+      const rawA = alphaArr
+        ? sampleBilinearDepthFast(alphaArr, width, wM1, hM1, rootSx, rootSy)
+        : 1
+      const rootA = alphaArr ? (rawA >= 0.02 ? rawA : 1) : 1
+      if (!bestValid || rootD < bestD) {
+        bestValid = true
+        bestU = rootU
+        bestD = rootD
+        bestA = rootA
+      }
+    }
+    prevU = u
+    prevD = d
+    prevR = r
+    prevValid = valid
+  }
+  if (!bestValid) return null
+  return { u: bestU, d: bestD, alpha: Math.max(0, Math.min(1, bestA)) }
+}
+
+function sampleSourceEdgeSafeCpu(source, depthArr, width, wM1, hM1, fx, fy, refD) {
+  const cx = Math.max(0, Math.min(wM1, fx))
+  const cy = Math.max(0, Math.min(hM1, fy))
+  const x0 = cx | 0
+  const y0 = cy | 0
+  const x1 = x0 < wM1 ? x0 + 1 : wM1
+  const y1 = y0 < hM1 ? y0 + 1 : hM1
+  const d00 = depthArr[y0 * width + x0]
+  const d10 = depthArr[y0 * width + x1]
+  const d01 = depthArr[y1 * width + x0]
+  const d11 = depthArr[y1 * width + x1]
+  const dMin = Math.min(d00, d10, d01, d11)
+  const dMax = Math.max(d00, d10, d01, d11)
+  const wx = cx - x0
+  const wy = cy - y0
+  if (dMax - dMin > 0.14) {
+    // 断崖 ±2px 内只信任同深度高原的纯净像素，避免对侧抗锯齿混色渗入轮廓
+    const cxI = Math.round(cx)
+    const cyI = Math.round(cy)
+    let sr = 0
+    let sg = 0
+    let sb = 0
+    let sw = 0
+    for (let oy = -2; oy <= 2; oy += 1) {
+      const iy = Math.max(0, Math.min(hM1, cyI + oy))
+      for (let ox = -2; ox <= 2; ox += 1) {
+        const ix = Math.max(0, Math.min(wM1, cxI + ox))
+        const sd = depthArr[iy * width + ix]
+        if (Math.abs(sd - refD) > 0.08) continue
+        let maxNB = 0
+        for (let ny = -2; ny <= 2; ny += 2) {
+          const jy = Math.max(0, Math.min(hM1, iy + ny))
+          for (let nx = -2; nx <= 2; nx += 2) {
+            if (nx === 0 && ny === 0) continue
+            const jx = Math.max(0, Math.min(wM1, ix + nx))
+            const nb = Math.abs(depthArr[jy * width + jx] - sd)
+            if (nb > maxNB) maxNB = nb
+          }
+        }
+        const pureW = maxNB < 0.08 ? 6 : 0.1
+        const wt = pureW * Math.exp(-(ox * ox + oy * oy) * 0.34)
+        const ci = (iy * width + ix) * 4
+        sr += SRGB_TO_LIN_LUT[source[ci]] * wt
+        sg += SRGB_TO_LIN_LUT[source[ci + 1]] * wt
+        sb += SRGB_TO_LIN_LUT[source[ci + 2]] * wt
+        sw += wt
+      }
+    }
+    if (sw > 0.001) {
+      return [sr / sw, sg / sw, sb / sw, source[(cyI * width + cxI) * 4 + 3]]
+    }
+  }
+  const w00 = (1 - wx) * (1 - wy) * Math.exp(-Math.abs(d00 - refD) * 48)
+  const w10 = wx * (1 - wy) * Math.exp(-Math.abs(d10 - refD) * 48)
+  const w01 = (1 - wx) * wy * Math.exp(-Math.abs(d01 - refD) * 48)
+  const w11 = wx * wy * Math.exp(-Math.abs(d11 - refD) * 48)
+  const wSum = w00 + w10 + w01 + w11
+  const i00 = (y0 * width + x0) * 4
+  const i10 = (y0 * width + x1) * 4
+  const i01 = (y1 * width + x0) * 4
+  const i11 = (y1 * width + x1) * 4
+  if (wSum > 0.001) {
+    return [
+      (SRGB_TO_LIN_LUT[source[i00]] * w00 + SRGB_TO_LIN_LUT[source[i10]] * w10 + SRGB_TO_LIN_LUT[source[i01]] * w01 + SRGB_TO_LIN_LUT[source[i11]] * w11) / wSum,
+      (SRGB_TO_LIN_LUT[source[i00 + 1]] * w00 + SRGB_TO_LIN_LUT[source[i10 + 1]] * w10 + SRGB_TO_LIN_LUT[source[i01 + 1]] * w01 + SRGB_TO_LIN_LUT[source[i11 + 1]] * w11) / wSum,
+      (SRGB_TO_LIN_LUT[source[i00 + 2]] * w00 + SRGB_TO_LIN_LUT[source[i10 + 2]] * w10 + SRGB_TO_LIN_LUT[source[i01 + 2]] * w01 + SRGB_TO_LIN_LUT[source[i11 + 2]] * w11) / wSum,
+      source[(Math.round(cy) * width + Math.round(cx)) * 4 + 3],
+    ]
+  }
+  return sampleBilinearRgbaLin(source, width, wM1, hM1, fx, fy)
+}
+
+function localDepthSpanCpu(depthArr, width, wM1, hM1, x, y) {
+  const cx = Math.max(0, Math.min(wM1, Math.round(x)))
+  const cy = Math.max(0, Math.min(hM1, Math.round(y)))
+  const center = depthArr[cy * width + cx]
+  let lo = center
+  let hi = center
+  const oxs = [-2, 2, 0, 0, -2, 2, -2, 2]
+  const oys = [0, 0, -2, 2, -2, -2, 2, 2]
+  for (let k = 0; k < 8; k += 1) {
+    const sx = Math.max(0, Math.min(wM1, cx + oxs[k]))
+    const sy = Math.max(0, Math.min(hM1, cy + oys[k]))
+    const v = depthArr[sy * width + sx]
+    if (v < lo) lo = v
+    if (v > hi) hi = v
+  }
+  return hi - lo
+}
+
+function sampleBilinearRgbaLin(src, width, wM1, hM1, fx, fy) {
+  const cx = fx < 0 ? 0 : fx > wM1 ? wM1 : fx
+  const cy = fy < 0 ? 0 : fy > hM1 ? hM1 : fy
+  const x0 = cx | 0
+  const y0 = cy | 0
+  const x1 = x0 < wM1 ? x0 + 1 : wM1
+  const y1 = y0 < hM1 ? y0 + 1 : hM1
+  const wx = cx - x0
+  const wy = cy - y0
+  const invX = 1 - wx
+  const invY = 1 - wy
+  const w00 = invX * invY
+  const w10 = wx * invY
+  const w01 = invX * wy
+  const w11 = wx * wy
+  const i00 = (y0 * width + x0) * 4
+  const i10 = (y0 * width + x1) * 4
+  const i01 = (y1 * width + x0) * 4
+  const i11 = (y1 * width + x1) * 4
+  return [
+    SRGB_TO_LIN_LUT[src[i00]] * w00 + SRGB_TO_LIN_LUT[src[i10]] * w10 + SRGB_TO_LIN_LUT[src[i01]] * w01 + SRGB_TO_LIN_LUT[src[i11]] * w11,
+    SRGB_TO_LIN_LUT[src[i00 + 1]] * w00 + SRGB_TO_LIN_LUT[src[i10 + 1]] * w10 + SRGB_TO_LIN_LUT[src[i01 + 1]] * w01 + SRGB_TO_LIN_LUT[src[i11 + 1]] * w11,
+    SRGB_TO_LIN_LUT[src[i00 + 2]] * w00 + SRGB_TO_LIN_LUT[src[i10 + 2]] * w10 + SRGB_TO_LIN_LUT[src[i01 + 2]] * w01 + SRGB_TO_LIN_LUT[src[i11 + 2]] * w11,
+    src[i00 + 3] * w00 + src[i10 + 3] * w10 + src[i01 + 3] * w01 + src[i11 + 3] * w11,
+  ]
+}
+
+/**
+ * 2.5D 视差：断崖剪断 DIBR（反向映射根求解 + 双层合成），与 WebGPU / WebGL 同规格。
+ *
+ * 前景层 = 源图 + 边缘感知精修深度（可选软覆盖率 alpha）；
+ * 背景层 = 外部 LDI 补全（bgInpaint + bgDepth）或几何外扩补洞层。
+ * 两层各自做反向根求解，前景无根（断崖背面去遮挡）时由背景层承接，
+ * 不再存在高度场 raymarch 的断崖回退涂抹 / 斜坡剔除 / alpha 阈值探针等补丁。
  */
 function applyParallax(source, depth, width, height, settings) {
   const total = width * height
   const out = new Uint8ClampedArray(total * 4)
-  const scale = Math.max(1, Math.max(width, height) / 384)
-  const amp = Math.max(0, Number(settings.amplitude) || 0) * scale
-  const sxFactor = Number(settings.shiftX) || 0
-  const syFactor = Number(settings.shiftY) || 0
-  const vx = amp * sxFactor
-  const vy = amp * syFactor
-  const shiftMag = Math.sqrt(vx * vx + vy * vy)
-  if (shiftMag < 0.05) {
+  const { vx, vy, shiftMag, overscanZoom } = computeParallaxMotion(width, height, settings)
+  const wM1 = width - 1
+  const hM1 = height - 1
+  const halfW = width * 0.5
+  const halfH = height * 0.5
+
+  if (shiftMag < 0.05 && overscanZoom <= 1.0001) {
     out.set(source)
     return out
   }
+  if (shiftMag < 0.05) {
+    for (let y = 0; y < height; y += 1) {
+      const baseY = halfH + (y + 0.5 - halfH) / overscanZoom - 0.5
+      const row = y * width
+      for (let x = 0; x < width; x += 1) {
+        const baseX = halfW + (x + 0.5 - halfW) / overscanZoom - 0.5
+        const [lr, lg, lb, pa] = sampleBilinearRgbaLin(source, width, wM1, hM1, baseX, baseY)
+        const dst = (row + x) * 4
+        out[dst] = linToSrgb(lr)
+        out[dst + 1] = linToSrgb(lg)
+        out[dst + 2] = linToSrgb(lb)
+        out[dst + 3] = (pa + 0.5) | 0
+      }
+    }
+    return out
+  }
+
+  const sourceImage = { width, height, data: source }
+  const depthField = depth.width === width && depth.height === height
+    ? depth
+    : resizeDepth(depth, width, height)
+  // 1) 边缘感知深度精修（JBU 上采样 + 保边冲击滤波），与 GPU refine + crisp pass 同规格
+  const refined = refineDepthEdgeAware(depthField, sourceImage, width, height)
+  const crisp = crispDepthEdgeAware(refined, sourceImage, width, height)
+  const fgDepth = crisp.data
+
+  // 2) 背景层：优先外部 LDI 补全（bgInpaint + bgDepth），否则几何外扩补洞
   const hasExtBg = Boolean(settings.bgInpaint?.data && settings.bgDepth?.data)
   let bgColor
   let bgDepth
@@ -748,124 +1093,93 @@ function applyParallax(source, depth, width, height, settings) {
   }
   const usingLdiBg = Boolean(bgColor && bgDepth)
   if (!usingLdiBg) {
-    const built = buildDisoccludedBackground(source, depth.data, width, height, shiftMag * 1.25)
+    const built = buildDisoccludedBackground(source, fgDepth, width, height, shiftMag * 1.25)
     bgColor = built.bgColor
     bgDepth = built.bgDepth
   }
   const fgAlphaField = usingLdiBg ? alphaFieldFromInput(settings.fgAlpha, width, height) : null
-  const steps = Math.min(36, Math.max(16, Math.ceil(shiftMag * 1.4)))
-  const stepD = 1 / steps
-  const halfStepD = stepD * 0.5
-  const shellThickness = Math.max(0.065, stepD * 2.4)
-  const rawDepth = depth.data
-  const wM1 = width - 1
-  const hM1 = height - 1
-  const invEdgeSpan = 1 / (0.22 - 0.08)
+
+  const steps = Math.max(32, Math.min(192, Math.ceil(4 * shiftMag)))
+  const aaStep = 1 / overscanZoom
+
+  const evaluatePixel = (px, py) => {
+    const fg = solveDibrRoot(fgDepth, fgAlphaField, usingLdiBg ? bgDepth : null, width, height, wM1, hM1, px, py, vx, vy, steps)
+    const bgAt = () => {
+      const b = solveDibrRoot(bgDepth, null, null, width, height, wM1, hM1, px, py, vx, vy, steps)
+      if (b) {
+        return sampleBilinearRgbaLin(bgColor, width, wM1, hM1, px + vx * b.u, py + vy * b.u)
+      }
+      return sampleBilinearRgbaLin(bgColor, width, wM1, hM1, px, py)
+    }
+    if (!fg) {
+      const b = bgAt()
+      return { r: b[0], g: b[1], b: b[2], a: b[3], edge: 1 }
+    }
+    const sx = px + vx * fg.u
+    const sy = py + vy * fg.u
+    const fgLin = sampleBilinearRgbaLin(source, width, wM1, hM1, sx, sy)
+    const a = fg.alpha
+    let edge = a > 0.02 && a < 0.98 ? 1 : 0
+    if (edge === 0 && localDepthSpanCpu(fgDepth, width, wM1, hM1, sx, sy) > 0.12) edge = 1
+    if (a >= 0.995) {
+      const safe = edge
+        ? sampleSourceEdgeSafeCpu(source, fgDepth, width, wM1, hM1, sx, sy, fg.d)
+        : fgLin
+      return { r: safe[0], g: safe[1], b: safe[2], a: safe[3], edge }
+    }
+    const bgLin = bgAt()
+    let fr = fgLin[0]
+    let fgC = fgLin[1]
+    let fb = fgLin[2]
+    // 线性空间前景反溢色：减去源位置同点背后的旧背景色
+    if (a > 0.02 && a < 0.98) {
+      const origBg = sampleBilinearRgbaLin(bgColor, width, wM1, hM1, sx, sy)
+      const denom = Math.max(a, 0.18)
+      const invA = 1 - a
+      const dr = Math.max(0, Math.min(1, (fgLin[0] - invA * origBg[0]) / denom))
+      const dg = Math.max(0, Math.min(1, (fgLin[1] - invA * origBg[1]) / denom))
+      const db = Math.max(0, Math.min(1, (fgLin[2] - invA * origBg[2]) / denom))
+      const deconW = smoothstepRange(0.02, 0.22, a) * (1 - smoothstepRange(0.86, 0.98, a)) * 0.82
+      fr += (dr - fr) * deconW
+      fgC += (dg - fgC) * deconW
+      fb += (db - fb) * deconW
+    }
+    return {
+      r: bgLin[0] + (fr - bgLin[0]) * a,
+      g: bgLin[1] + (fgC - bgLin[1]) * a,
+      b: bgLin[2] + (fb - bgLin[2]) * a,
+      a: bgLin[3] + (fgLin[3] - bgLin[3]) * a,
+      edge,
+    }
+  }
 
   for (let y = 0; y < height; y += 1) {
+    const baseY = halfH + (y + 0.5 - halfH) / overscanZoom - 0.5
     const row = y * width
     for (let x = 0; x < width; x += 1) {
-      let hit = false
-      let hitSrcX = x
-      let hitSrcY = y
-      let hitEdgeSoft = 1
-      for (let s = 0; s <= steps; s += 1) {
-        const rayD = s * stepD
-        const disp = (rayD - 0.5) * 2
-        const sx = x + vx * disp
-        const sy = y + vy * disp
-        const sceneD = sampleBilinearDepthFast(rawDepth, width, wM1, hM1, sx, sy)
-        if (rayD >= sceneD - halfStepD && rayD <= sceneD + shellThickness) {
-          const gx = sampleBilinearDepthFast(rawDepth, width, wM1, hM1, sx + 1, sy)
-            - sampleBilinearDepthFast(rawDepth, width, wM1, hM1, sx - 1, sy)
-          const gy = sampleBilinearDepthFast(rawDepth, width, wM1, hM1, sx, sy + 1)
-            - sampleBilinearDepthFast(rawDepth, width, wM1, hM1, sx, sy - 1)
-          const absGx = gx < 0 ? -gx : gx
-          const absGy = gy < 0 ? -gy : gy
-          const cliffGrad = absGx > absGy ? absGx : absGy
-          if (cliffGrad < 0.22) {
-            const hDisp = (sceneD - 0.5) * 2
-            hitSrcX = x + vx * hDisp
-            hitSrcY = y + vy * hDisp
-            hitEdgeSoft = 1 - smoothstepFast(0.08, invEdgeSpan, cliffGrad)
-            hit = true
-            break
-          }
-        }
+      const baseX = halfW + (x + 0.5 - halfW) / overscanZoom - 0.5
+      const r0 = evaluatePixel(baseX, baseY)
+      let rr = r0.r
+      let gg = r0.g
+      let bb = r0.b
+      let aa = r0.a
+      // 断崖 / 软边处 4x RGSS 亚像素抗锯齿（与 GPU 端一致）
+      if (r0.edge) {
+        const r1 = evaluatePixel(baseX + 0.375 * aaStep, baseY + 0.125 * aaStep)
+        const r2 = evaluatePixel(baseX - 0.125 * aaStep, baseY + 0.375 * aaStep)
+        const r3 = evaluatePixel(baseX - 0.375 * aaStep, baseY - 0.125 * aaStep)
+        const r4 = evaluatePixel(baseX + 0.125 * aaStep, baseY - 0.375 * aaStep)
+        const w = smoothstepRange(0.25, 0.65, r0.edge)
+        rr += ((r1.r + r2.r + r3.r + r4.r) * 0.25 - rr) * w
+        gg += ((r1.g + r2.g + r3.g + r4.g) * 0.25 - gg) * w
+        bb += ((r1.b + r2.b + r3.b + r4.b) * 0.25 - bb) * w
+        aa += ((r1.a + r2.a + r3.a + r4.a) * 0.25 - aa) * w
       }
-
-      // 前景双线性采样（标量展开，零数组分配）
-      const fcx = hitSrcX < 0 ? 0 : hitSrcX > wM1 ? wM1 : hitSrcX
-      const fcy = hitSrcY < 0 ? 0 : hitSrcY > hM1 ? hM1 : hitSrcY
-      const fx0 = fcx | 0
-      const fy0 = fcy | 0
-      const fx1 = fx0 < wM1 ? fx0 + 1 : wM1
-      const fy1 = fy0 < hM1 ? fy0 + 1 : hM1
-      const fwx = fcx - fx0
-      const fwy = fcy - fy0
-      const fi00 = (fy0 * width + fx0) * 4
-      const fi10 = (fy0 * width + fx1) * 4
-      const fi01 = (fy1 * width + fx0) * 4
-      const fi11 = (fy1 * width + fx1) * 4
-      const finvX = 1 - fwx
-      const finvY = 1 - fwy
-      const fw00 = finvX * finvY
-      const fw10 = fwx * finvY
-      const fw01 = finvX * fwy
-      const fw11 = fwx * fwy
-      let pr = source[fi00] * fw00 + source[fi10] * fw10 + source[fi01] * fw01 + source[fi11] * fw11
-      let pg = source[fi00 + 1] * fw00 + source[fi10 + 1] * fw10 + source[fi01 + 1] * fw01 + source[fi11 + 1] * fw11
-      let pb = source[fi00 + 2] * fw00 + source[fi10 + 2] * fw10 + source[fi01 + 2] * fw01 + source[fi11 + 2] * fw11
-      let pa = source[fi00 + 3] * fw00 + source[fi10 + 3] * fw10 + source[fi01 + 3] * fw01 + source[fi11 + 3] * fw11
-
-      let fgAlpha = 1
-      if (hit && fgAlphaField) {
-        fgAlpha = sampleBilinearDepthFast(fgAlphaField, width, wM1, hM1, hitSrcX, hitSrcY)
-      }
-      const fgCov = hitEdgeSoft * fgAlpha
-      if (!hit || fgCov < 0.995) {
-        let bgD = sampleBilinearDepthFast(bgDepth, width, wM1, hM1, x + vx, y + vy)
-        if (usingLdiBg) {
-          const disp0 = (bgD - 0.5) * 2
-          bgD = sampleBilinearDepthFast(bgDepth, width, wM1, hM1, x + vx * disp0, y + vy * disp0)
-        }
-        const bgDisp = (bgD - 0.5) * 2
-        const bx = x + vx * bgDisp
-        const by = y + vy * bgDisp
-        const bcx = bx < 0 ? 0 : bx > wM1 ? wM1 : bx
-        const bcy = by < 0 ? 0 : by > hM1 ? hM1 : by
-        const bx0 = bcx | 0
-        const by0 = bcy | 0
-        const bx1 = bx0 < wM1 ? bx0 + 1 : wM1
-        const by1 = by0 < hM1 ? by0 + 1 : hM1
-        const bwx = bcx - bx0
-        const bwy = bcy - by0
-        const bi00 = (by0 * width + bx0) * 4
-        const bi10 = (by0 * width + bx1) * 4
-        const bi01 = (by1 * width + bx0) * 4
-        const bi11 = (by1 * width + bx1) * 4
-        const binvX = 1 - bwx
-        const binvY = 1 - bwy
-        const bw00 = binvX * binvY
-        const bw10 = bwx * binvY
-        const bw01 = binvX * bwy
-        const bw11 = bwx * bwy
-        const br = bgColor[bi00] * bw00 + bgColor[bi10] * bw10 + bgColor[bi01] * bw01 + bgColor[bi11] * bw11
-        const bg = bgColor[bi00 + 1] * bw00 + bgColor[bi10 + 1] * bw10 + bgColor[bi01 + 1] * bw01 + bgColor[bi11 + 1] * bw11
-        const bb = bgColor[bi00 + 2] * bw00 + bgColor[bi10 + 2] * bw10 + bgColor[bi01 + 2] * bw01 + bgColor[bi11 + 2] * bw11
-        const ba = bgColor[bi00 + 3] * bw00 + bgColor[bi10 + 3] * bw10 + bgColor[bi01 + 3] * bw01 + bgColor[bi11 + 3] * bw11
-        const mixW = hit ? (1 - fgCov) : 1
-        pr += (br - pr) * mixW
-        pg += (bg - pg) * mixW
-        pb += (bb - pb) * mixW
-        pa += (ba - pa) * mixW
-      }
-
       const dst = (row + x) * 4
-      out[dst] = (pr + 0.5) | 0
-      out[dst + 1] = (pg + 0.5) | 0
-      out[dst + 2] = (pb + 0.5) | 0
-      out[dst + 3] = (pa + 0.5) | 0
+      out[dst] = linToSrgb(rr)
+      out[dst + 1] = linToSrgb(gg)
+      out[dst + 2] = linToSrgb(bb)
+      out[dst + 3] = (aa + 0.5) | 0
     }
   }
   return out
@@ -893,7 +1207,7 @@ export function applyDepthFx(image, depth, options = {}) {
   const source = image.data
   if (mode === 'parallax') {
     const out = applyParallax(source, depthField, width, height, {
-      amplitude: Number(options.amplitude ?? 18),
+      amplitude: options.amplitude,
       shiftX: Number(options.shiftX ?? 0),
       shiftY: Number(options.shiftY ?? 0),
       bgInpaint: options.bgInpaint,

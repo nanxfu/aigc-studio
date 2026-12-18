@@ -10,6 +10,7 @@
  * 无 WebGL（如 Node 测试环境）时安全返回 `null`。
  */
 
+import { computeParallaxMotion } from './depthFx.js'
 import { renderBufferKey } from './renderBufferKey.js'
 
 const MAX_GL_POINTS = 48
@@ -369,7 +370,7 @@ void main() {
     }
     float wColor = clamp((eMax - eMin) / max(eMin + eMax, 0.006), -1.0, 1.0);
     float wDepth = clamp((0.5 - tRaw) * 2.0, -1.0, 1.0);
-    bool contaminatedFg = (tRaw < 0.72) && (eMax > 0.035) && (eMin < 0.28) && (eMax > eMin * 0.85);
+    bool contaminatedFg = (tRaw < 0.58) && (eMax > 0.05) && (eMin < 0.22) && (eMax > eMin * 1.25);
     bool pickFg = contaminatedFg || ((wColor * 0.7 + wDepth * 0.3) >= -0.05);
     float effMix = pickFg ? snapMix : max(snapMix, tailBgMix * (eMax <= eMin * 0.4 ? 1.0 : 0.0));
     snapMix = effMix;
@@ -427,105 +428,147 @@ void main() {
     gl_FragColor = vec4(cleanPlateauSrgb(uv, centerD, texel), centerD);
     return;
   }
+  float rScale = clamp(max(u_dims.x, u_dims.y) / 768.0, 0.35, 2.5);
+  float rMid = max(1.0, 11.0 * rScale);
+  float rRim = max(1.5, 14.0 * rScale);
+  float localStep = max(1.0, 1.8 * rScale);
   float dMax5 = centerD;
   float nearMin5 = centerD;
   for (int oy = -2; oy <= 2; oy++) {
     for (int ox = -2; ox <= 2; ox++) {
-      float pd = unpackD16(texture2D(u_crisp, clamp(uv + vec2(float(ox), float(oy)) * texel * 1.8, 0.0, 1.0)));
+      float pd = unpackD16(texture2D(u_crisp, clamp(uv + vec2(float(ox), float(oy)) * texel * localStep, 0.0, 1.0)));
       dMax5 = max(dMax5, pd);
       nearMin5 = min(nearMin5, pd);
     }
   }
   float dMaxFg = dMax5;
   float nearMinFg = nearMin5;
+  float dMaxRim = dMax5;
+  float nearMinRim = nearMin5;
+  float rContam = max(2.0, 5.5 * rScale);
+  float rMidContam = max(2.0, 7.0 * rScale);
   for (int d = 0; d < 8; d++) {
     float ang = (float(d) / 8.0) * 6.2831853;
     vec2 dir = vec2(cos(ang), sin(ang));
-    float rimMidD = unpackD16(texture2D(u_crisp, clamp(uv + dir * texel * 11.0, 0.0, 1.0)));
+    float rimMidD = unpackD16(texture2D(u_crisp, clamp(uv + dir * texel * rMid, 0.0, 1.0)));
     nearMinFg = min(nearMinFg, rimMidD);
+    if (centerD < 0.65) {
+      dMaxRim = max(dMaxRim, unpackD16(texture2D(u_crisp, clamp(uv + dir * texel * rContam, 0.0, 1.0))));
+    }
+    nearMinRim = min(nearMinRim, unpackD16(texture2D(u_crisp, clamp(uv + dir * texel * rMidContam, 0.0, 1.0))));
     if (centerD < 0.26) {
-      float rimD = unpackD16(texture2D(u_crisp, clamp(uv + dir * texel * 14.0, 0.0, 1.0)));
+      float rimD = unpackD16(texture2D(u_crisp, clamp(uv + dir * texel * rRim, 0.0, 1.0)));
       dMaxFg = max(dMaxFg, max(rimMidD, rimD));
       for (int s = 1; s <= 6; s++) {
-        float fgR = float(s) * 14.0;
+        float fgR = float(s) * rRim;
         dMaxFg = max(dMaxFg, unpackD16(texture2D(u_crisp, clamp(uv + dir * texel * fgR, 0.0, 1.0))));
       }
     }
   }
+  dMaxFg = max(dMaxFg, dMaxRim);
   float fgTh = mix(0.16, 0.25, smoothstep(0.22, 0.42, centerD));
-  float nearCheck = (nearMinFg < 0.22 && centerD < 0.40) ? nearMinFg : nearMin5;
+  float nearCheck = (nearMinFg < 0.22 && centerD < 0.40)
+    ? nearMinFg
+    : ((nearMinRim < 0.45 && centerD < 0.92) ? nearMinRim : nearMin5);
   float bgTh = mix(0.15, 0.25, smoothstep(0.22, 0.42, nearCheck));
   bool isMasked = (dMaxFg - centerD > fgTh) || (centerD - nearCheck > bgTh);
+  if (u_outMode < 1.5) {
+    // RG = 16-bit seedX+1, BA = 16-bit seedY+1 (0 表示无效像素)。
+    float seedXCode = isMasked ? 0.0 : (floor(gl_FragCoord.x) + 1.0);
+    float seedYCode = isMasked ? 0.0 : (floor(gl_FragCoord.y) + 1.0);
+    gl_FragColor = vec4(packU16(seedXCode), packU16(seedYCode));
+    return;
+  }
   float minBgD = clamp(nearCheck + 0.16, 0.0, max(dMaxFg - 0.02, 0.0));
   float reqMinD = isMasked ? minBgD : min(centerD + 0.32, 1.49);
-  float seedCode = isMasked ? 0.0 : (floor(gl_FragCoord.x) + 1.0);
-  gl_FragColor = vec4(isMasked ? 0.0 : 1.0, packU16(seedCode), clamp(reqMinD / 1.5, 0.0, 1.0));
+  gl_FragColor = vec4(isMasked ? 0.0 : 1.0, clamp(reqMinD / 1.5, 0.0, 1.0), 0.0, 1.0);
 }
 `
 
 const FRAG_GL_BG_FLOOD = GL_PACK_COMMON + `
 uniform sampler2D u_bgSrc;
 uniform sampler2D u_inMeta;
+uniform sampler2D u_reqMeta;
 uniform vec4 u_dims;
 uniform float u_stride;
 void main() {
   vec2 uv = v_uv;
   float w = u_dims.x;
-  float cx = floor(gl_FragCoord.x);
+  float h = u_dims.y;
+  vec2 curCoord = vec2(floor(gl_FragCoord.x), floor(gl_FragCoord.y));
   vec4 curMeta = texture2D(u_inMeta, uv);
-  float reqMinD = curMeta.a * 1.5;
-  bool bestValid = curMeta.r > 0.5;
-  float bestSeedX = bestValid ? (unpackU16(curMeta.gb) - 1.0) : -1.0;
-  float bestDist = (bestValid && bestSeedX >= 0.0) ? abs(cx - bestSeedX) : 1e9;
-  for (int sgn = -1; sgn <= 1; sgn += 2) {
-    float sx = clamp(cx + float(sgn) * u_stride, 0.0, w - 1.0);
-    vec4 sm = texture2D(u_inMeta, vec2((sx + 0.5) / w, uv.y));
-    if (sm.r < 0.5) continue;
-    float candSeedX = unpackU16(sm.gb) - 1.0;
-    if (candSeedX < 0.0) continue;
-    float candD = texture2D(u_bgSrc, vec2((candSeedX + 0.5) / w, uv.y)).a;
-    if (candD < reqMinD - 0.008) continue;
-    float candDist = abs(cx - candSeedX);
-    if (!bestValid || candDist < bestDist) {
-      bestValid = true;
-      bestSeedX = candSeedX;
-      bestDist = candDist;
+  vec4 reqInfo = texture2D(u_reqMeta, uv);
+  float reqMinD = reqInfo.g * 1.5;
+  float bestSeedX = unpackU16(curMeta.rg) - 1.0;
+  float bestSeedY = unpackU16(curMeta.ba) - 1.0;
+  bool bestValid = bestSeedX >= 0.0 && bestSeedY >= 0.0;
+  vec2 bestDiff = curCoord - vec2(bestSeedX, bestSeedY);
+  float bestDistSq = bestValid ? dot(bestDiff, bestDiff) : 1e18;
+  for (int oy = -1; oy <= 1; oy++) {
+    for (int ox = -1; ox <= 1; ox++) {
+      if (ox == 0 && oy == 0) continue;
+      float sx = clamp(curCoord.x + float(ox) * u_stride, 0.0, w - 1.0);
+      float sy = clamp(curCoord.y + float(oy) * u_stride, 0.0, h - 1.0);
+      vec4 sm = texture2D(u_inMeta, vec2((sx + 0.5) / w, (sy + 0.5) / h));
+      float candX = unpackU16(sm.rg) - 1.0;
+      float candY = unpackU16(sm.ba) - 1.0;
+      if (candX < 0.0 || candY < 0.0) continue;
+      float candD = texture2D(u_bgSrc, vec2((candX + 0.5) / w, (candY + 0.5) / h)).a;
+      if (candD < reqMinD - 0.01) continue;
+      vec2 diff = curCoord - vec2(candX, candY);
+      float distSq = dot(diff, diff);
+      if (!bestValid || distSq < bestDistSq) {
+        bestValid = true;
+        bestSeedX = candX;
+        bestSeedY = candY;
+        bestDistSq = distSq;
+      }
     }
   }
-  gl_FragColor = vec4(bestValid ? 1.0 : 0.0, packU16(bestValid ? (bestSeedX + 1.0) : 0.0), curMeta.a);
+  gl_FragColor = bestValid
+    ? vec4(packU16(bestSeedX + 1.0), packU16(bestSeedY + 1.0))
+    : vec4(0.0);
 }
 `
 
 const FRAG_GL_BG_RESOLVE = GL_PACK_COMMON + `
 uniform sampler2D u_bgSrc;
 uniform sampler2D u_inMeta;
+uniform sampler2D u_reqMeta;
 uniform vec4 u_dims;
 void main() {
   vec2 uv = v_uv;
   float w = u_dims.x;
   float h = u_dims.y;
-  float cx = floor(gl_FragCoord.x);
+  vec2 curCoord = vec2(floor(gl_FragCoord.x), floor(gl_FragCoord.y));
   vec4 curMeta = texture2D(u_inMeta, uv);
-  float reqMinD = curMeta.a * 1.5;
-  bool valid = curMeta.r > 0.5;
-  float seedX = valid ? (unpackU16(curMeta.gb) - 1.0) : -1.0;
-  if (!valid || seedX < 0.0) {
+  vec4 reqInfo = texture2D(u_reqMeta, uv);
+  float reqMinD = reqInfo.g * 1.5;
+  bool isMasked = reqInfo.r < 0.5;
+  float seedX = unpackU16(curMeta.rg) - 1.0;
+  float seedY = unpackU16(curMeta.ba) - 1.0;
+  bool valid = seedX >= 0.0 && seedY >= 0.0;
+  if (!valid) {
     vec3 sumCol = vec3(0.0);
     float sumD = 0.0;
     float sumW = 0.0;
-    for (int oy = -16; oy <= 16; oy++) {
-      if (oy == 0) continue;
-      float sy = clamp(uv.y + (float(oy) * 3.0) / h, 0.0, 1.0);
-      vec4 sm = texture2D(u_inMeta, vec2(uv.x, sy));
-      if (sm.r > 0.5) {
-        float sSeed = unpackU16(sm.gb) - 1.0;
-        if (sSeed >= 0.0) {
-          vec4 sb = texture2D(u_bgSrc, vec2((sSeed + 0.5) / w, sy));
-          if (sb.a >= reqMinD - 0.008) {
-            float wt = exp(-abs(float(oy)) * 0.25);
+    for (int d = 0; d < 8; d++) {
+      float ang = (float(d) / 8.0) * 6.2831853;
+      vec2 dir = vec2(cos(ang), sin(ang));
+      for (int s = 1; s <= 8; s++) {
+        vec2 sc = clamp(curCoord + dir * float(s * 12), vec2(0.0), vec2(w - 1.0, h - 1.0));
+        vec2 sUv = (sc + 0.5) / vec2(w, h);
+        vec4 sm = texture2D(u_inMeta, sUv);
+        float cX = unpackU16(sm.rg) - 1.0;
+        float cY = unpackU16(sm.ba) - 1.0;
+        if (cX >= 0.0 && cY >= 0.0) {
+          vec4 sb = texture2D(u_bgSrc, vec2((cX + 0.5) / w, (cY + 0.5) / h));
+          if (sb.a >= reqMinD - 0.01) {
+            float wt = exp(-float(s) * 0.25);
             sumCol += srgbToLin(sb.rgb) * wt;
             sumD += sb.a * wt;
             sumW += wt;
+            break;
           }
         }
       }
@@ -537,38 +580,149 @@ void main() {
     gl_FragColor = texture2D(u_bgSrc, uv);
     return;
   }
-  vec4 bestBg = texture2D(u_bgSrc, vec2((seedX + 0.5) / w, uv.y));
-  if (abs(cx - seedX) > 0.5) {
+  vec4 bestBg = texture2D(u_bgSrc, vec2((seedX + 0.5) / w, (seedY + 0.5) / h));
+  if (isMasked) {
     vec3 bestLin = srgbToLin(bestBg.rgb);
-    vec3 sCol = bestLin * 1.4;
-    float sW = 1.4;
-    for (int oy = -4; oy <= 4; oy++) {
-      if (oy == 0) continue;
-      float sy = clamp(uv.y + float(oy) / h, 0.0, 1.0);
-      vec4 sm = texture2D(u_inMeta, vec2(uv.x, sy));
-      if (sm.r > 0.5) {
-        float sSeed = unpackU16(sm.gb) - 1.0;
-        if (sSeed >= 0.0 && abs(cx - sSeed) > 0.5) {
-          vec4 sb = texture2D(u_bgSrc, vec2((sSeed + 0.5) / w, sy));
-          if (abs(sb.a - bestBg.a) < 0.04) {
-            vec3 sLin = srgbToLin(sb.rgb);
-            vec3 dCol = sLin - bestLin;
-            float wCol = exp(-dot(dCol, dCol) * 64.0);
-            if (wCol > 0.08) {
-              float wt = wCol * exp(-abs(float(oy)) * 0.42);
-              sCol += sLin * wt;
-              sW += wt;
+    vec3 sCol = bestLin * 1.1;
+    float sW = 1.1;
+    for (int ring = 1; ring <= 2; ring++) {
+      float stepPx = ring == 1 ? 2.0 : 4.0;
+      for (int oy = -2; oy <= 2; oy++) {
+        for (int ox = -2; ox <= 2; ox++) {
+          if (ox == 0 && oy == 0) continue;
+          vec2 sc = clamp(curCoord + vec2(float(ox) * stepPx, float(oy) * stepPx), vec2(0.0), vec2(w - 1.0, h - 1.0));
+          vec2 sUv = (sc + 0.5) / vec2(w, h);
+          vec4 sReq = texture2D(u_reqMeta, sUv);
+          vec4 sm = texture2D(u_inMeta, sUv);
+          float cX = unpackU16(sm.rg) - 1.0;
+          float cY = unpackU16(sm.ba) - 1.0;
+          if (sReq.r < 0.5 && cX >= 0.0 && cY >= 0.0) {
+            vec4 sb = texture2D(u_bgSrc, vec2((cX + 0.5) / w, (cY + 0.5) / h));
+            if (abs(sb.a - bestBg.a) < 0.08) {
+              vec3 sLin = srgbToLin(sb.rgb);
+              vec3 dCol = sLin - bestLin;
+              float wCol = exp(-dot(dCol, dCol) * 12.0);
+              if (wCol > 0.04) {
+                float wt = wCol * exp(-float(ox * ox + oy * oy) * 0.22);
+                sCol += sLin * wt;
+                sW += wt;
+              }
             }
           }
         }
       }
     }
-    if (sW > 1.401) {
-      gl_FragColor = vec4(linToSrgb(sCol / sW), bestBg.a);
-      return;
-    }
+    gl_FragColor = vec4(linToSrgb(sCol / max(sW, 1e-4)), bestBg.a);
+    return;
   }
   gl_FragColor = bestBg;
+}
+`
+
+const FRAG_GL_LDI_PREP = GL_PACK_COMMON + `
+uniform sampler2D u_refined;
+uniform sampler2D u_bgDepth16;
+uniform sampler2D u_fgAlpha;
+uniform vec4 u_dims;
+float spanRefGL(vec2 uv, vec2 texel, float stepPx) {
+  float cVal = unpackD16(texture2D(u_refined, clamp(uv, 0.0, 1.0)));
+  float vMin = cVal;
+  float vMax = cVal;
+  for (int oy = -1; oy <= 1; oy++) {
+    for (int ox = -1; ox <= 1; ox++) {
+      if (ox == 0 && oy == 0) continue;
+      float v = unpackD16(texture2D(u_refined, clamp(uv + vec2(float(ox), float(oy)) * texel * stepPx, 0.0, 1.0)));
+      vMin = min(vMin, v);
+      vMax = max(vMax, v);
+    }
+  }
+  return vMax - vMin;
+}
+float spanAlphaGL(vec2 uv, vec2 texel) {
+  float cVal = texture2D(u_fgAlpha, clamp(uv, 0.0, 1.0)).r;
+  float vMin = cVal;
+  float vMax = cVal;
+  for (int oy = -1; oy <= 1; oy++) {
+    for (int ox = -1; ox <= 1; ox++) {
+      if (ox == 0 && oy == 0) continue;
+      float v = texture2D(u_fgAlpha, clamp(uv + vec2(float(ox * 2), float(oy * 2)) * texel, 0.0, 1.0)).r;
+      vMin = min(vMin, v);
+      vMax = max(vMax, v);
+    }
+  }
+  return vMax - vMin;
+}
+float resolveSafeGL(float rawAlpha, float fgD, float bgD, float depthSpan, float wideDepthSpan, float alphaSpan) {
+  float lowAlpha = 1.0 - smoothstep(0.08, 0.32, rawAlpha);
+  float nearness = 1.0 - smoothstep(0.32, 0.52, fgD);
+  float sep = smoothstep(0.22, 0.40, bgD - fgD);
+  float interior = 1.0 - smoothstep(0.06, 0.16, depthSpan);
+  float wideInterior = 1.0 - smoothstep(0.08, 0.22, wideDepthSpan);
+  float notSoftEdge = 1.0 - smoothstep(0.06, 0.20, alphaSpan);
+  return max(rawAlpha, lowAlpha * nearness * sep * interior * wideInterior * notSoftEdge);
+}
+void main() {
+  vec2 uv = v_uv;
+  vec2 dims = max(u_dims.xy, vec2(1.0));
+  vec2 texel = 1.0 / dims;
+  float a = clamp(texture2D(u_fgAlpha, uv).r, 0.0, 1.0);
+  float cd = unpackD16(texture2D(u_refined, uv));
+  if (a <= 0.01) {
+    float bgD = unpackD16(texture2D(u_bgDepth16, uv));
+    float cleanD = 1.0;
+    if (cd < 0.52 && bgD - cd > 0.22) {
+      float rWide = clamp(floor(max(dims.x, dims.y) / 96.0 + 0.5), 4.0, 14.0);
+      float safe = resolveSafeGL(a, cd, bgD, spanRefGL(uv, texel, 2.0), spanRefGL(uv, texel, rWide), spanAlphaGL(uv, texel));
+      if (safe > 0.02) cleanD = cd;
+    }
+    gl_FragColor = vec4(packD16(cleanD), 0.0, 1.0);
+    return;
+  }
+  float rScale = clamp(max(dims.x, dims.y) / 768.0, 0.5, 2.0);
+  float rProbe = max(2.0, floor(3.0 * rScale + 0.5));
+  bool nearRim = a < 0.88;
+  if (!nearRim) {
+    if (
+      texture2D(u_fgAlpha, clamp(uv + vec2(rProbe, 0.0) * texel, 0.0, 1.0)).r < 0.6
+      || texture2D(u_fgAlpha, clamp(uv + vec2(-rProbe, 0.0) * texel, 0.0, 1.0)).r < 0.6
+      || texture2D(u_fgAlpha, clamp(uv + vec2(0.0, rProbe) * texel, 0.0, 1.0)).r < 0.6
+      || texture2D(u_fgAlpha, clamp(uv + vec2(0.0, -rProbe) * texel, 0.0, 1.0)).r < 0.6
+    ) {
+      nearRim = true;
+    }
+  }
+  if (!nearRim) {
+    gl_FragColor = vec4(packD16(cd), 0.0, 1.0);
+    return;
+  }
+  float sumD = 0.0;
+  float sumW = 0.0;
+  for (int s = 0; s < 4; s++) {
+    float rF = s == 0 ? max(1.0, floor(1.0 * rScale + 0.5))
+      : (s == 1 ? max(2.0, floor(2.0 * rScale + 0.5))
+      : (s == 2 ? max(4.0, floor(4.0 * rScale + 0.5))
+      : max(7.0, floor(8.0 * rScale + 0.5))));
+    bool ringFound = false;
+    for (int k = 0; k < 8; k++) {
+      float ang = float(k) * 0.78539816;
+      vec2 sUv = clamp(uv + vec2(cos(ang), sin(ang)) * rF * texel, 0.0, 1.0);
+      float sa = texture2D(u_fgAlpha, sUv).r;
+      if (sa >= 0.85) {
+        float wt = (sa >= 0.94 ? 1.5 : 1.0) / (rF + 0.5);
+        sumD += unpackD16(texture2D(u_refined, sUv)) * wt;
+        sumW += wt;
+        ringFound = true;
+      }
+    }
+    if (ringFound && s >= 1) break;
+  }
+  float cleanD = cd;
+  if (sumW > 0.0) {
+    float extD = sumD / sumW;
+    cleanD = a < 0.88 ? extD : min(cd, extD);
+  }
+  float edgeFlag = smoothstep(0.02, 0.98, a) * 0.6;
+  gl_FragColor = vec4(packD16(cleanD), edgeFlag, 1.0);
 }
 `
 
@@ -576,9 +730,47 @@ const FRAG_GL_PARALLAX_RAY = GL_PACK_COMMON + `
 uniform sampler2D u_source;
 uniform sampler2D u_crisp;
 uniform sampler2D u_bgInpaint;
+uniform sampler2D u_bgDepth16;
 uniform sampler2D u_fgAlpha;
+uniform sampler2D u_refined;
 uniform vec4 u_dims;
 uniform vec4 u_parallax_a;
+uniform vec4 u_parallax_b; // overscanZoom, ldiMode, hasBgDepth16, 0
+
+struct DibrHit {
+  bool found;
+  float u;
+  float d;
+  float a;
+};
+
+float sampleBgDepthGL(vec2 uv) {
+  if (u_parallax_b.z > 0.5) {
+    vec2 dims = max(u_dims.xy, vec2(1.0));
+    vec2 texel = 1.0 / dims;
+    vec2 c = clamp(uv, 0.0, 0.99999) * dims - 0.5;
+    vec2 f = fract(max(c, vec2(0.0)));
+    vec2 base = (floor(max(c, vec2(0.0))) + 0.5) * texel;
+    float d00 = unpackD16(texture2D(u_bgDepth16, base));
+    float d10 = unpackD16(texture2D(u_bgDepth16, base + vec2(texel.x, 0.0)));
+    float d01 = unpackD16(texture2D(u_bgDepth16, base + vec2(0.0, texel.y)));
+    float d11 = unpackD16(texture2D(u_bgDepth16, base + texel));
+    if (max(max(d00, d10), max(d01, d11)) - min(min(d00, d10), min(d01, d11)) > 0.14) {
+      return unpackD16(texture2D(u_bgDepth16, clamp(uv, 0.0, 1.0)));
+    }
+    return mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
+  }
+  return texture2D(u_bgInpaint, clamp(uv, 0.0, 1.0)).a;
+}
+
+vec3 sampleBgColorLin(vec2 uv) {
+  return srgbToLin(texture2D(u_bgInpaint, clamp(uv, 0.0, 1.0)).rgb);
+}
+
+float sampleAlphaGL(vec2 uv) {
+  return clamp(texture2D(u_fgAlpha, clamp(uv, 0.0, 1.0)).r, 0.0, 1.0);
+}
+
 float sampleCrispBilinear(vec2 uv) {
   vec2 dims = max(u_dims.xy, vec2(1.0));
   vec2 texel = 1.0 / dims;
@@ -594,6 +786,7 @@ float sampleCrispBilinear(vec2 uv) {
   }
   return mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
 }
+
 vec3 sampleSourceSafeGL(vec2 uv, float refD, vec2 texel) {
   vec2 dims = max(u_dims.xy, vec2(1.0));
   vec2 c = clamp(uv * dims - 0.5, vec2(0.0), max(dims - 1.0, vec2(0.0)));
@@ -650,118 +843,176 @@ vec3 sampleSourceSafeGL(vec2 uv, float refD, vec2 texel) {
   }
   return srgbToLin(texture2D(u_source, uv).rgb);
 }
-vec4 traceBgGL(vec2 rayUv, vec2 shiftUv, float stepsF, float dz, float tol, vec2 texel) {
-  vec2 prevBgUv = clamp(rayUv - shiftUv, 0.0, 1.0);
-  vec4 prevBgS = texture2D(u_bgInpaint, prevBgUv);
-  float prevBgZ = 0.0;
+
+bool fgSampleSurfaceGL(vec2 uv, float d, float rWide, float useAlpha) {
+  if (useAlpha < 0.5) return true;
+  if (sampleAlphaGL(uv) >= 0.02) return true;
+  float bgD = sampleBgDepthGL(uv);
   vec2 dims = max(u_dims.xy, vec2(1.0));
-  for (int j = 1; j <= 192; j++) {
-    if (float(j) > stepsF) break;
-    float z = float(j) * dz;
-    vec2 bUv = clamp(rayUv + shiftUv * ((z - 0.5) * 2.0), 0.0, 1.0);
-    vec4 bS = texture2D(u_bgInpaint, bUv);
-    float bd = bS.a;
-    if (z >= bd - 0.002) {
-      if ((z - bd) > tol && (prevBgS.a - bd) > 0.08) {
-        return vec4(srgbToLin(prevBgS.rgb), 1.0);
-      }
-      if (abs(prevBgS.a - bd) <= 0.03) {
-        float denom = (prevBgS.a - bd) + (z - prevBgZ);
-        float frac = clamp((prevBgS.a - prevBgZ) / max(denom, 1e-4), 0.0, 1.0);
-        vec2 finalBgUv = mix(prevBgUv, bUv, frac);
-        vec2 bc = clamp(finalBgUv * dims - 0.5, vec2(0.0), max(dims - 1.0, vec2(0.0)));
-        vec2 bf = fract(bc);
-        vec2 bbase = (floor(bc) + 0.5) * texel;
-        vec4 s00 = texture2D(u_bgInpaint, clamp(bbase, 0.0, 1.0));
-        vec4 s10 = texture2D(u_bgInpaint, clamp(bbase + vec2(texel.x, 0.0), 0.0, 1.0));
-        vec4 s01 = texture2D(u_bgInpaint, clamp(bbase + vec2(0.0, texel.y), 0.0, 1.0));
-        vec4 s11 = texture2D(u_bgInpaint, clamp(bbase + texel, 0.0, 1.0));
-        if (max(max(s00.a, s10.a), max(s01.a, s11.a)) - min(min(s00.a, s10.a), min(s01.a, s11.a)) > 0.12) {
-          return vec4(srgbToLin(texture2D(u_bgInpaint, clamp(finalBgUv, 0.0, 1.0)).rgb), 1.0);
-        }
-        vec3 bLin = mix(mix(srgbToLin(s00.rgb), srgbToLin(s10.rgb), bf.x), mix(srgbToLin(s01.rgb), srgbToLin(s11.rgb), bf.x), bf.y);
-        return vec4(bLin, 0.0);
-      }
-      return vec4(srgbToLin(bS.rgb), 1.0);
+  vec2 texel = 1.0 / dims;
+  float lo = d;
+  float hi = d;
+  for (int oy = -1; oy <= 1; oy++) {
+    for (int ox = -1; ox <= 1; ox++) {
+      if (ox == 0 && oy == 0) continue;
+      float v = unpackD16(texture2D(u_crisp, clamp(uv + vec2(float(ox), float(oy)) * texel * rWide, 0.0, 1.0)));
+      lo = min(lo, v);
+      hi = max(hi, v);
     }
-    prevBgZ = z;
-    prevBgS = bS;
-    prevBgUv = bUv;
   }
-  return vec4(srgbToLin(prevBgS.rgb), 1.0);
+  if (!(d < 0.52 && (bgD - d) > 0.25 && (hi - lo) < 0.22)) return false;
+  float a0 = sampleAlphaGL(uv);
+  for (int ay = -1; ay <= 1; ay++) {
+    for (int ax = -1; ax <= 1; ax++) {
+      if (ax == 0 && ay == 0) continue;
+      float av = sampleAlphaGL(clamp(uv + vec2(float(ax), float(ay)) * texel * rWide, 0.0, 1.0));
+      if (abs(av - a0) > 0.06) return false;
+    }
+  }
+  return true;
 }
-vec4 traceRayGL(vec2 rayUv, vec2 shiftUv, float stepsF, float dz, float tol, vec2 texel) {
-  vec2 prevUv = clamp(rayUv - shiftUv, 0.0, 1.0);
+
+DibrHit solveFgGL(vec2 rayUv, vec2 shiftUv, float stepsF, float useAlpha) {
+  DibrHit best;
+  best.found = false;
+  best.u = 0.0;
+  best.d = 2.0;
+  best.a = 1.0;
+  float prevU = -1.0;
+  vec2 prevUv = clamp(rayUv + shiftUv * prevU, 0.0, 1.0);
   float prevD = sampleCrispBilinear(prevUv);
-  float prevZ = 0.0;
-  bool hitValid = false;
-  vec2 hitUv = prevUv;
-  float hitD = prevD;
-  if (prevD <= 0.005) {
-    hitValid = true;
-  } else {
-  for (int i = 1; i <= 192; i++) {
-    if (float(i) > stepsF) break;
-    float z = float(i) * dz;
-    vec2 pUv = clamp(rayUv + shiftUv * ((z - 0.5) * 2.0), 0.0, 1.0);
-    float d = sampleCrispBilinear(pUv);
-    if (z >= d - 0.002) {
-      if ((z - d) > tol && (prevD - d) > 0.08) {
-        hitValid = false;
-        break;
+  float prevR = prevU - (2.0 * prevD - 1.0);
+  float rWide = clamp(floor(max(u_dims.x, u_dims.y) / 96.0 + 0.5), 4.0, 14.0);
+  bool prevValid = fgSampleSurfaceGL(prevUv, prevD, rWide, useAlpha);
+  for (int k = 1; k <= 192; k++) {
+    if (float(k) > stepsF) break;
+    float u = -1.0 + 2.0 * float(k) / stepsF;
+    vec2 sUv = clamp(rayUv + shiftUv * u, 0.0, 1.0);
+    float d = sampleCrispBilinear(sUv);
+    bool valid = fgSampleSurfaceGL(sUv, d, rWide, useAlpha);
+    float r = u - (2.0 * d - 1.0);
+    bool continuous = abs(d - prevD) <= 0.08;
+    if (prevValid && valid && continuous && ((prevR <= 0.0 && r >= 0.0) || (prevR >= 0.0 && r <= 0.0))) {
+      float denom = r - prevR;
+      float frac = abs(denom) > 1e-6 ? clamp(-prevR / denom, 0.0, 1.0) : 0.0;
+      float rootU = prevU + (u - prevU) * frac;
+      float rootD = prevD + (d - prevD) * frac;
+      float rawRootA = useAlpha > 0.5 ? sampleAlphaGL(clamp(rayUv + shiftUv * rootU, 0.0, 1.0)) : 1.0;
+      float rootA = useAlpha > 0.5 ? (rawRootA >= 0.02 ? rawRootA : 1.0) : 1.0;
+      if (!best.found || rootD < best.d) {
+        best.found = true;
+        best.u = rootU;
+        best.d = rootD;
+        best.a = rootA;
       }
-      if (abs(prevD - d) > 0.10) {
-        hitUv = pUv;
-        hitD = d;
-      } else {
-        float denom = (prevD - d) + (z - prevZ);
-        float frac = clamp((prevD - prevZ) / max(denom, 1e-4), 0.0, 1.0);
-        hitUv = mix(prevUv, pUv, frac);
-        hitD = mix(prevD, d, frac);
-      }
-      hitValid = true;
-      break;
     }
-    prevZ = z;
+    prevU = u;
     prevD = d;
-    prevUv = pUv;
+    prevR = r;
+    prevValid = valid;
   }
-  }
-  if (hitValid) {
-    float snapFlag = texture2D(u_crisp, clamp(hitUv, 0.0, 1.0)).b;
-    vec3 fgCol = sampleSourceSafeGL(hitUv, hitD, texel);
-    if (u_parallax_a.w > 1.5) {
-      float fgAlpha = clamp(texture2D(u_fgAlpha, clamp(hitUv, 0.0, 1.0)).r, 0.0, 1.0);
-      if (fgAlpha < 0.995) {
-        vec4 bgHit = traceBgGL(rayUv, shiftUv, stepsF, dz, tol, texel);
-        return vec4(mix(bgHit.rgb, fgCol, fgAlpha), max(snapFlag, smoothstep(0.02, 0.98, fgAlpha) * 0.5));
+  return best;
+}
+
+DibrHit solveBgGL(vec2 rayUv, vec2 shiftUv, float stepsF) {
+  DibrHit best;
+  best.found = false;
+  best.u = 0.0;
+  best.d = 2.0;
+  best.a = 1.0;
+  float prevU = -1.0;
+  vec2 prevUv = clamp(rayUv + shiftUv * prevU, 0.0, 1.0);
+  float prevD = sampleBgDepthGL(prevUv);
+  float prevR = prevU - (2.0 * prevD - 1.0);
+  for (int k = 1; k <= 192; k++) {
+    if (float(k) > stepsF) break;
+    float u = -1.0 + 2.0 * float(k) / stepsF;
+    vec2 sUv = clamp(rayUv + shiftUv * u, 0.0, 1.0);
+    float d = sampleBgDepthGL(sUv);
+    float r = u - (2.0 * d - 1.0);
+    if ((prevR <= 0.0 && r >= 0.0) || (prevR >= 0.0 && r <= 0.0)) {
+      float denom = r - prevR;
+      float frac = abs(denom) > 1e-6 ? clamp(-prevR / denom, 0.0, 1.0) : 0.0;
+      float rootU = prevU + (u - prevU) * frac;
+      float rootD = prevD + (d - prevD) * frac;
+      if (!best.found || rootD < best.d) {
+        best.found = true;
+        best.u = rootU;
+        best.d = rootD;
+        best.a = 1.0;
       }
     }
-    return vec4(fgCol, snapFlag);
+    prevU = u;
+    prevD = d;
+    prevR = r;
   }
-  return traceBgGL(rayUv, shiftUv, stepsF, dz, tol, texel);
+  return best;
 }
+
+vec3 bgColorAtGL(vec2 rayUv, vec2 shiftUv, float stepsF) {
+  DibrHit bg = solveBgGL(rayUv, shiftUv, stepsF);
+  vec2 bgUv = bg.found ? clamp(rayUv + shiftUv * bg.u, 0.0, 1.0) : rayUv;
+  return sampleBgColorLin(bgUv);
+}
+
+vec4 dibrSample(vec2 rayUv, vec2 shiftUv, float stepsF, float useAlpha, vec2 texel) {
+  DibrHit fg = solveFgGL(rayUv, shiftUv, stepsF, useAlpha);
+  if (!fg.found) {
+    return vec4(bgColorAtGL(rayUv, shiftUv, stepsF), 1.0);
+  }
+  vec2 fgUv = clamp(rayUv + shiftUv * fg.u, 0.0, 1.0);
+  float a = useAlpha > 0.5 ? fg.a : 1.0;
+  float edgeFlag = (useAlpha > 0.5 && a > 0.02 && a < 0.98) ? 1.0 : 0.0;
+  if (a >= 0.995) {
+    vec3 col = sampleSourceSafeGL(fgUv, fg.d, texel);
+    float dMin = fg.d;
+    float dMax = fg.d;
+    for (int oy = -1; oy <= 1; oy++) {
+      for (int ox = -1; ox <= 1; ox++) {
+        if (ox == 0 && oy == 0) continue;
+        float ld = unpackD16(texture2D(u_crisp, clamp(fgUv + vec2(float(ox * 2), float(oy * 2)) * texel, 0.0, 1.0)));
+        dMin = min(dMin, ld);
+        dMax = max(dMax, ld);
+      }
+    }
+    edgeFlag = max(edgeFlag, (dMax - dMin) > 0.12 ? 1.0 : 0.0);
+    return vec4(col, edgeFlag);
+  }
+  vec3 rawFgCol = srgbToLin(texture2D(u_source, fgUv).rgb);
+  vec3 bgLin = bgColorAtGL(rayUv, shiftUv, stepsF);
+  vec3 fgCol = rawFgCol;
+  if (a > 0.02 && a < 0.98) {
+    vec3 origBg = sampleBgColorLin(fgUv);
+    float denom = max(a, 0.18);
+    vec3 decontam = clamp((rawFgCol - (1.0 - a) * origBg) / denom, vec3(0.0), vec3(1.0));
+    float deconW = smoothstep(0.02, 0.22, a) * (1.0 - smoothstep(0.86, 0.98, a)) * 0.82;
+    fgCol = mix(rawFgCol, decontam, deconW);
+  }
+  return vec4(mix(bgLin, fgCol, a), 1.0);
+}
+
 void main() {
   vec2 uv = vec2(v_uv.x, 1.0 - v_uv.y);
+  float overscanZoom = max(u_parallax_b.x, 1.0);
+  vec2 baseUv = vec2(0.5) + (uv - vec2(0.5)) / overscanZoom;
   vec2 texel = 1.0 / max(u_dims.xy, vec2(1.0));
-  vec4 src = texture2D(u_source, uv);
+  vec4 src = texture2D(u_source, overscanZoom > 1.0001 ? baseUv : uv);
   float shiftMag = u_parallax_a.z;
   if (shiftMag < 0.05) {
     gl_FragColor = src;
     return;
   }
   vec2 shiftUv = u_parallax_a.xy * texel;
-  float maxDispPx = max(shiftMag * 2.0, 0.0);
-  float stepsF = clamp(ceil(max(maxDispPx * 2.3, 56.0)), 56.0, 192.0);
-  float dz = 1.0 / stepsF;
-  float tol = max(dz * 1.45, 0.022);
-  vec4 r0 = traceRayGL(uv, shiftUv, stepsF, dz, tol, texel);
+  float stepsF = clamp(ceil(4.0 * shiftMag), 32.0, 192.0);
+  float useAlpha = u_parallax_b.y > 1.5 ? 1.0 : 0.0;
+  vec2 aaStep = texel / overscanZoom;
+  vec4 r0 = dibrSample(baseUv, shiftUv, stepsF, useAlpha, texel);
   vec3 linCol = r0.rgb;
   if (r0.a > 0.25) {
-    vec3 r1 = traceRayGL(uv + vec2(0.375, 0.125) * texel, shiftUv, stepsF, dz, tol, texel).rgb;
-    vec3 r2 = traceRayGL(uv + vec2(-0.125, 0.375) * texel, shiftUv, stepsF, dz, tol, texel).rgb;
-    vec3 r3 = traceRayGL(uv + vec2(-0.375, -0.125) * texel, shiftUv, stepsF, dz, tol, texel).rgb;
-    vec3 r4 = traceRayGL(uv + vec2(0.125, -0.375) * texel, shiftUv, stepsF, dz, tol, texel).rgb;
+    vec3 r1 = dibrSample(baseUv + vec2(0.375, 0.125) * aaStep, shiftUv, stepsF, useAlpha, texel).rgb;
+    vec3 r2 = dibrSample(baseUv + vec2(-0.125, 0.375) * aaStep, shiftUv, stepsF, useAlpha, texel).rgb;
+    vec3 r3 = dibrSample(baseUv + vec2(-0.375, -0.125) * aaStep, shiftUv, stepsF, useAlpha, texel).rgb;
+    vec3 r4 = dibrSample(baseUv + vec2(0.125, -0.375) * aaStep, shiftUv, stepsF, useAlpha, texel).rgb;
     linCol = mix(linCol, (r1 + r2 + r3 + r4) * 0.25, smoothstep(0.25, 0.65, r0.a));
   }
   gl_FragColor = vec4(linToSrgb(linCol), src.a);
@@ -859,9 +1110,10 @@ function ensureParallaxPipeline(state, width, height) {
     const bgInit = makeProgram(gl, FRAG_GL_BG_INIT)
     const bgFlood = makeProgram(gl, FRAG_GL_BG_FLOOD)
     const bgResolve = makeProgram(gl, FRAG_GL_BG_RESOLVE)
+    const ldiPrep = makeProgram(gl, FRAG_GL_LDI_PREP)
     const ray = makeProgram(gl, FRAG_GL_PARALLAX_RAY)
-    if (!refine || !crisp || !bgInit || !bgFlood || !bgResolve || !ray) return null
-    state.parallaxProgs = { refine, crisp, bgInit, bgFlood, bgResolve, ray }
+    if (!refine || !crisp || !bgInit || !bgFlood || !bgResolve || !ldiPrep || !ray) return null
+    state.parallaxProgs = { refine, crisp, bgInit, bgFlood, bgResolve, ldiPrep, ray }
   }
   if (!state.parallaxFbos || state.parallaxFboW !== width || state.parallaxFboH !== height) {
     if (state.parallaxFbos) {
@@ -878,6 +1130,7 @@ function ensureParallaxPipeline(state, width, height) {
       bgOut: createFboTarget(gl, width, height),
       metaA: createFboTarget(gl, width, height),
       metaB: createFboTarget(gl, width, height),
+      metaReq: createFboTarget(gl, width, height),
     }
     state.parallaxFboW = width
     state.parallaxFboH = height
@@ -972,7 +1225,13 @@ function getSurface(width, height, attempt = 0) {
       gl,
       program,
       buffer,
-      textures: [gl.createTexture(), gl.createTexture(), gl.createTexture(), gl.createTexture()],
+      textures: [
+        gl.createTexture(),
+        gl.createTexture(),
+        gl.createTexture(),
+        gl.createTexture(),
+        gl.createTexture(),
+      ],
       uniforms: null,
       parallaxProgs: null,
       parallaxFbos: null,
@@ -980,6 +1239,7 @@ function getSurface(width, height, attempt = 0) {
       parallaxFboH: 0,
       parallaxSig: '',
       fgAlphaSig: '',
+      bgDepthSig: '',
       width: 0,
       height: 0,
       sourceSig: '',
@@ -1003,34 +1263,77 @@ function getSurface(width, height, attempt = 0) {
     surface.normalSig = ''
     surface.parallaxSig = ''
     surface.fgAlphaSig = ''
+    surface.bgDepthSig = ''
   }
   return surface
 }
 
-function packExternalBgRgba(bgInpaint, bgDepth, width, height) {
+function packExternalBgRgba(bgInpaint, width, height) {
   const out = new Uint8Array(width * height * 4)
   const srcW = Number(bgInpaint.width)
   const srcH = Number(bgInpaint.height)
+  const src = bgInpaint.data
+  const wM1 = srcW - 1
+  const hM1 = srcH - 1
+  for (let y = 0; y < height; y += 1) {
+    const sy = Math.min(hM1, Math.max(0, ((y + 0.5) / height) * srcH - 0.5))
+    const y0 = Math.floor(sy)
+    const y1 = Math.min(hM1, y0 + 1)
+    const wy = sy - y0
+    for (let x = 0; x < width; x += 1) {
+      const sx = Math.min(wM1, Math.max(0, ((x + 0.5) / width) * srcW - 0.5))
+      const x0 = Math.floor(sx)
+      const x1 = Math.min(wM1, x0 + 1)
+      const wx = sx - x0
+      const w00 = (1 - wx) * (1 - wy)
+      const w10 = wx * (1 - wy)
+      const w01 = (1 - wx) * wy
+      const w11 = wx * wy
+      const i00 = (y0 * srcW + x0) * 4
+      const i10 = (y0 * srcW + x1) * 4
+      const i01 = (y1 * srcW + x0) * 4
+      const i11 = (y1 * srcW + x1) * 4
+      const dst = (y * width + x) * 4
+      out[dst] = Math.round(src[i00] * w00 + src[i10] * w10 + src[i01] * w01 + src[i11] * w11)
+      out[dst + 1] = Math.round(src[i00 + 1] * w00 + src[i10 + 1] * w10 + src[i01 + 1] * w01 + src[i11 + 1] * w11)
+      out[dst + 2] = Math.round(src[i00 + 2] * w00 + src[i10 + 2] * w10 + src[i01 + 2] * w01 + src[i11 + 2] * w11)
+      out[dst + 3] = 255
+    }
+  }
+  return out
+}
+
+function packExternalBgDepth16Rgba(bgDepth, width, height) {
+  const out = new Uint8Array(width * height * 4)
   const dW = Number(bgDepth.width)
   const dH = Number(bgDepth.height)
-  const src = bgInpaint.data
   const dSrc = bgDepth.data
-  const dTotal = dW * dH
-  const dIsRgba = dSrc.length >= dTotal * 4
+  const dIsRgba = dSrc.length >= dW * dH * 4
+  const wM1 = dW - 1
+  const hM1 = dH - 1
+  const readD = (ix, iy) => {
+    const off = iy * dW + ix
+    return dIsRgba ? dSrc[off * 4] / 255 : (dSrc[off] > 1 ? dSrc[off] / 255 : dSrc[off])
+  }
   for (let y = 0; y < height; y += 1) {
-    const sy = Math.min(srcH - 1, Math.max(0, Math.floor(((y + 0.5) / height) * srcH)))
-    const dy = Math.min(dH - 1, Math.max(0, Math.floor(((y + 0.5) / height) * dH)))
+    const sy = Math.min(hM1, Math.max(0, ((y + 0.5) / height) * dH - 0.5))
+    const y0 = Math.floor(sy)
+    const y1 = Math.min(hM1, y0 + 1)
+    const wy = sy - y0
     for (let x = 0; x < width; x += 1) {
-      const sx = Math.min(srcW - 1, Math.max(0, Math.floor(((x + 0.5) / width) * srcW)))
-      const dx = Math.min(dW - 1, Math.max(0, Math.floor(((x + 0.5) / width) * dW)))
-      const sOff = (sy * srcW + sx) * 4
-      const dOff = dy * dW + dx
-      const dVal = dIsRgba ? dSrc[dOff * 4] / 255 : (dSrc[dOff] > 1 ? dSrc[dOff] / 255 : dSrc[dOff])
+      const sx = Math.min(wM1, Math.max(0, ((x + 0.5) / width) * dW - 0.5))
+      const x0 = Math.floor(sx)
+      const x1 = Math.min(wM1, x0 + 1)
+      const wx = sx - x0
+      const dTop = readD(x0, y0) * (1 - wx) + readD(x1, y0) * wx
+      const dBot = readD(x0, y1) * (1 - wx) + readD(x1, y1) * wx
+      const clamped = Math.max(0, Math.min(1, dTop * (1 - wy) + dBot * wy))
+      const q = Math.round(clamped * 65535)
       const dst = (y * width + x) * 4
-      out[dst] = src[sOff]
-      out[dst + 1] = src[sOff + 1]
-      out[dst + 2] = src[sOff + 2]
-      out[dst + 3] = Math.max(0, Math.min(255, Math.round(dVal * 255)))
+      out[dst] = (q >> 8) & 255
+      out[dst + 1] = q & 255
+      out[dst + 2] = 0
+      out[dst + 3] = 255
     }
   }
   return out
@@ -1043,12 +1346,25 @@ function packFgAlphaRgba(fgAlpha, width, height) {
   const src = fgAlpha.data
   const total = srcW * srcH
   const isRgba = src.length >= total * 4
+  const wM1 = srcW - 1
+  const hM1 = srcH - 1
+  const readA = (ix, iy) => {
+    const off = iy * srcW + ix
+    return isRgba ? src[off * 4] : (src[off] > 1 ? src[off] : src[off] * 255)
+  }
   for (let y = 0; y < height; y += 1) {
-    const sy = Math.min(srcH - 1, Math.max(0, Math.floor(((y + 0.5) / height) * srcH)))
+    const sy = Math.min(hM1, Math.max(0, ((y + 0.5) / height) * srcH - 0.5))
+    const y0 = Math.floor(sy)
+    const y1 = Math.min(hM1, y0 + 1)
+    const wy = sy - y0
     for (let x = 0; x < width; x += 1) {
-      const sx = Math.min(srcW - 1, Math.max(0, Math.floor(((x + 0.5) / width) * srcW)))
-      const sOff = sy * srcW + sx
-      const val = isRgba ? src[sOff * 4] : Math.max(0, Math.min(255, Math.round((src[sOff] > 1 ? src[sOff] : src[sOff] * 255))))
+      const sx = Math.min(wM1, Math.max(0, ((x + 0.5) / width) * srcW - 0.5))
+      const x0 = Math.floor(sx)
+      const x1 = Math.min(wM1, x0 + 1)
+      const wx = sx - x0
+      const top = readA(x0, y0) * (1 - wx) + readA(x1, y0) * wx
+      const bot = readA(x0, y1) * (1 - wx) + readA(x1, y1) * wx
+      const val = Math.max(0, Math.min(255, Math.round(top * (1 - wy) + bot * wy)))
       const dst = (y * width + x) * 4
       out[dst] = val
       out[dst + 1] = val
@@ -1108,10 +1424,7 @@ export function renderDepthFxWebGL(image, depth, options = {}) {
     }
 
     const scale = Math.max(1, Math.max(width, height) / 384)
-    const amp = Math.max(0, Number(options.amplitude ?? 18)) * scale
-    const vx = amp * (Number(options.shiftX) || 0)
-    const vy = amp * (Number(options.shiftY) || 0)
-    const shiftMag = Math.hypot(vx, vy)
+    const { vx, vy, shiftMag, overscanZoom } = computeParallaxMotion(width, height, options)
 
     if (modeStr === 'parallax') {
       const progs = ensureParallaxPipeline(state, width, height)
@@ -1119,6 +1432,7 @@ export function renderDepthFxWebGL(image, depth, options = {}) {
       const fbos = state.parallaxFbos
       const hasExtBg = Boolean(options.bgInpaint?.data && options.bgDepth?.data)
       const hasFgAlpha = hasExtBg && Boolean(options.fgAlpha?.data)
+      const isLdiFull = hasExtBg && hasFgAlpha
       const ldiMode = hasExtBg ? (hasFgAlpha ? 2 : 1) : 0
       if (hasFgAlpha) {
         const alphaSig = `${width}x${height}:${renderBufferKey(options.fgAlpha.data, options.fgAlpha.revision)}`
@@ -1130,9 +1444,19 @@ export function renderDepthFxWebGL(image, depth, options = {}) {
         uploadRgba(gl, textures[3], new Uint8Array([255, 255, 255, 255]), 1, 1, false)
         state.fgAlphaSig = 'white-1x1'
       }
+      if (hasExtBg) {
+        const bgDepthSig = `${width}x${height}:${renderBufferKey(options.bgDepth.data, options.bgDepth.revision)}`
+        if (state.bgDepthSig !== bgDepthSig) {
+          uploadRgba(gl, textures[4], packExternalBgDepth16Rgba(options.bgDepth, width, height), width, height, true)
+          state.bgDepthSig = bgDepthSig
+        }
+      } else if (state.bgDepthSig !== 'zero-1x1') {
+        uploadRgba(gl, textures[4], new Uint8Array([0, 0, 0, 255]), 1, 1, true)
+        state.bgDepthSig = 'zero-1x1'
+      }
       const extSig = hasExtBg
-        ? `ldi:${renderBufferKey(options.bgInpaint.data, options.bgInpaint.revision)}|${renderBufferKey(options.bgDepth.data, options.bgDepth.revision)}`
-        : 'jfa'
+        ? `dibr1:ldi${ldiMode}:${renderBufferKey(options.bgInpaint.data, options.bgInpaint.revision)}|${renderBufferKey(options.bgDepth.data, options.bgDepth.revision)}|${isLdiFull ? state.fgAlphaSig : ''}`
+        : 'dibr1:jfa'
       const pairSig = `${sourceSig}|${depthSig}|${extSig}`
       if (state.parallaxSig !== pairSig) {
         drawQuadPass(gl, progs.refine, buffer, fbos.refined.fbo, width, height, [
@@ -1141,6 +1465,7 @@ export function renderDepthFxWebGL(image, depth, options = {}) {
         ], () => {
           gl.uniform4f(gl.getUniformLocation(progs.refine, 'u_dims'), width, height, rawDepthW, rawDepthH)
         })
+        // 始终运行保边冲击滤波：新 DIBR 直接消费 crisp 深度与通用 alpha，不再走 LDI_PREP
         drawQuadPass(gl, progs.crisp, buffer, fbos.crispA.fbo, width, height, [
           ['u_source', textures[0]],
           ['u_depthTex', fbos.refined.tex],
@@ -1154,7 +1479,7 @@ export function renderDepthFxWebGL(image, depth, options = {}) {
           gl.uniform4f(gl.getUniformLocation(progs.crisp, 'u_dims'), width, height, rawDepthW, rawDepthH)
         })
         if (hasExtBg) {
-          uploadRgba(gl, fbos.bgOut.tex, packExternalBgRgba(options.bgInpaint, options.bgDepth, width, height), width, height, true)
+          uploadRgba(gl, fbos.bgOut.tex, packExternalBgRgba(options.bgInpaint, width, height), width, height, false)
         } else {
           drawQuadPass(gl, progs.bgInit, buffer, fbos.bgSrc.fbo, width, height, [
             ['u_source', textures[0]],
@@ -1170,6 +1495,13 @@ export function renderDepthFxWebGL(image, depth, options = {}) {
             gl.uniform4f(gl.getUniformLocation(progs.bgInit, 'u_dims'), width, height, rawDepthW, rawDepthH)
             gl.uniform1f(gl.getUniformLocation(progs.bgInit, 'u_outMode'), 1.0)
           })
+          drawQuadPass(gl, progs.bgInit, buffer, fbos.metaReq.fbo, width, height, [
+            ['u_source', textures[0]],
+            ['u_crisp', fbos.crispB.tex],
+          ], () => {
+            gl.uniform4f(gl.getUniformLocation(progs.bgInit, 'u_dims'), width, height, rawDepthW, rawDepthH)
+            gl.uniform1f(gl.getUniformLocation(progs.bgInit, 'u_outMode'), 2.0)
+          })
           const strides = [128, 64, 32, 16, 8, 4, 2, 1]
           for (let pass = 0; pass < strides.length; pass += 1) {
             const inMeta = pass % 2 === 0 ? fbos.metaA.tex : fbos.metaB.tex
@@ -1177,6 +1509,7 @@ export function renderDepthFxWebGL(image, depth, options = {}) {
             drawQuadPass(gl, progs.bgFlood, buffer, outFbo, width, height, [
               ['u_bgSrc', fbos.bgSrc.tex],
               ['u_inMeta', inMeta],
+              ['u_reqMeta', fbos.metaReq.tex],
             ], () => {
               gl.uniform4f(gl.getUniformLocation(progs.bgFlood, 'u_dims'), width, height, rawDepthW, rawDepthH)
               gl.uniform1f(gl.getUniformLocation(progs.bgFlood, 'u_stride'), strides[pass])
@@ -1185,9 +1518,13 @@ export function renderDepthFxWebGL(image, depth, options = {}) {
           drawQuadPass(gl, progs.bgResolve, buffer, fbos.bgOut.fbo, width, height, [
             ['u_bgSrc', fbos.bgSrc.tex],
             ['u_inMeta', fbos.metaA.tex],
+            ['u_reqMeta', fbos.metaReq.tex],
           ], () => {
             gl.uniform4f(gl.getUniformLocation(progs.bgResolve, 'u_dims'), width, height, rawDepthW, rawDepthH)
           })
+          gl.bindTexture(gl.TEXTURE_2D, fbos.bgOut.tex)
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
         }
         state.parallaxSig = pairSig
       }
@@ -1195,10 +1532,13 @@ export function renderDepthFxWebGL(image, depth, options = {}) {
         ['u_source', textures[0]],
         ['u_crisp', fbos.crispB.tex],
         ['u_bgInpaint', fbos.bgOut.tex],
+        ['u_bgDepth16', textures[4]],
         ['u_fgAlpha', textures[3]],
+        ['u_refined', fbos.refined.tex],
       ], () => {
         gl.uniform4f(gl.getUniformLocation(progs.ray, 'u_dims'), width, height, rawDepthW, rawDepthH)
-        gl.uniform4f(gl.getUniformLocation(progs.ray, 'u_parallax_a'), vx, vy, shiftMag, ldiMode)
+        gl.uniform4f(gl.getUniformLocation(progs.ray, 'u_parallax_a'), vx, vy, shiftMag, 0)
+        gl.uniform4f(gl.getUniformLocation(progs.ray, 'u_parallax_b'), overscanZoom, ldiMode, hasExtBg ? 1 : 0, 0)
       })
       gl.finish()
       if (!options.readPixels) return { canvas, pixels: null }

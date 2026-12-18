@@ -11,6 +11,7 @@
  * 无 WebGPU 或着色器不可用时返回 `null`，调用方无缝回退 `depthFxWebGL.js` / `depthFx.js`。
  */
 
+import { computeParallaxMotion } from './depthFx.js'
 import { renderBufferKey } from './renderBufferKey.js'
 import { colorTuple, createWebGpuContext, writeRgbaTexture } from './webgpuContext.js'
 
@@ -31,6 +32,7 @@ struct Params {
   atmosA: vec4<f32>,    // contrast, 0, 0, 0
   dofA: vec4<f32>,      // focusX, focusY, aperture, blurMaxRadius
   parallaxA: vec4<f32>, // vxPx, vyPx, shiftMagPx, 0
+  parallaxB: vec4<f32>, // overscanZoom, ldiMode (0/1/2), 0, 0
 };
 
 fn srgbToLinear(c: vec3<f32>) -> vec3<f32> {
@@ -175,6 +177,89 @@ fn sampleSourceCrispSafe(
   let iNear = clamp(vec2<i32>(round(c)), vec2<i32>(0), maxCoord);
   return srgbToLinear(textureLoad(uSource, iNear, 0).rgb);
 }
+
+fn sampleSourceBilinearLinear(
+  uSource: texture_2d<f32>,
+  uv: vec2<f32>,
+  dims: vec2<f32>
+) -> vec3<f32> {
+  let maxCoord = vec2<i32>(max(i32(dims.x) - 1, 0), max(i32(dims.y) - 1, 0));
+  let c = clamp(uv * dims - 0.5, vec2<f32>(0.0), vec2<f32>(maxCoord));
+  let i0 = vec2<i32>(floor(c));
+  let f = fract(c);
+  let c00 = clamp(i0, vec2<i32>(0), maxCoord);
+  let c10 = clamp(i0 + vec2<i32>(1, 0), vec2<i32>(0), maxCoord);
+  let c01 = clamp(i0 + vec2<i32>(0, 1), vec2<i32>(0), maxCoord);
+  let c11 = clamp(i0 + vec2<i32>(1, 1), vec2<i32>(0), maxCoord);
+  let col00 = srgbToLinear(textureLoad(uSource, c00, 0).rgb);
+  let col10 = srgbToLinear(textureLoad(uSource, c10, 0).rgb);
+  let col01 = srgbToLinear(textureLoad(uSource, c01, 0).rgb);
+  let col11 = srgbToLinear(textureLoad(uSource, c11, 0).rgb);
+  return mix(mix(col00, col10, f.x), mix(col01, col11, f.x), f.y);
+}
+
+fn sampleFieldSpan(uField: texture_2d<f32>, uv: vec2<f32>, dims: vec2<f32>, stepPx: i32) -> f32 {
+  let maxCoord = vec2<i32>(max(i32(dims.x) - 1, 0), max(i32(dims.y) - 1, 0));
+  let base = clamp(vec2<i32>(round(uv * dims - 0.5)), vec2<i32>(0), maxCoord);
+  let cVal = textureLoad(uField, base, 0).r;
+  var vMin = cVal;
+  var vMax = cVal;
+  for (var oy: i32 = -1; oy <= 1; oy = oy + 1) {
+    for (var ox: i32 = -1; ox <= 1; ox = ox + 1) {
+      if (ox == 0 && oy == 0) { continue; }
+      let sc = clamp(base + vec2<i32>(ox * stepPx, oy * stepPx), vec2<i32>(0), maxCoord);
+      let v = textureLoad(uField, sc, 0).r;
+      vMin = min(vMin, v);
+      vMax = max(vMax, v);
+    }
+  }
+  return vMax - vMin;
+}
+
+fn sampleFieldSpanB(uField: texture_2d<f32>, uv: vec2<f32>, dims: vec2<f32>, stepPx: i32) -> f32 {
+  let maxCoord = vec2<i32>(max(i32(dims.x) - 1, 0), max(i32(dims.y) - 1, 0));
+  let base = clamp(vec2<i32>(round(uv * dims - 0.5)), vec2<i32>(0), maxCoord);
+  let cVal = textureLoad(uField, base, 0).b;
+  var vMin = cVal;
+  var vMax = cVal;
+  for (var oy: i32 = -1; oy <= 1; oy = oy + 1) {
+    for (var ox: i32 = -1; ox <= 1; ox = ox + 1) {
+      if (ox == 0 && oy == 0) { continue; }
+      let sc = clamp(base + vec2<i32>(ox * stepPx, oy * stepPx), vec2<i32>(0), maxCoord);
+      let v = textureLoad(uField, sc, 0).b;
+      vMin = min(vMin, v);
+      vMax = max(vMax, v);
+    }
+  }
+  return vMax - vMin;
+}
+
+fn sampleBgColorLinear(uBg: texture_2d<f32>, uv: vec2<f32>, dims: vec2<f32>) -> vec3<f32> {
+  let maxCoord = vec2<i32>(max(i32(dims.x) - 1, 0), max(i32(dims.y) - 1, 0));
+  let c = clamp(uv * dims - 0.5, vec2<f32>(0.0), vec2<f32>(maxCoord));
+  let i0 = vec2<i32>(floor(c));
+  let f = fract(c);
+  let c00 = textureLoad(uBg, clamp(i0, vec2<i32>(0), maxCoord), 0).rgb;
+  let c10 = textureLoad(uBg, clamp(i0 + vec2<i32>(1, 0), vec2<i32>(0), maxCoord), 0).rgb;
+  let c01 = textureLoad(uBg, clamp(i0 + vec2<i32>(0, 1), vec2<i32>(0), maxCoord), 0).rgb;
+  let c11 = textureLoad(uBg, clamp(i0 + vec2<i32>(1, 1), vec2<i32>(0), maxCoord), 0).rgb;
+  return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
+fn wideDepthStep(dims: vec2<f32>) -> i32 {
+  return clamp(i32(round(max(dims.x, dims.y) / 96.0)), 4, 14);
+}
+
+fn resolveSafeFgAlpha(rawAlpha: f32, fgD: f32, bgD: f32, depthSpan: f32, wideDepthSpan: f32, alphaSpan: f32) -> f32 {
+  let lowAlpha = 1.0 - smoothstep(0.08, 0.32, rawAlpha);
+  let nearness = 1.0 - smoothstep(0.32, 0.52, fgD);
+  let sep = smoothstep(0.22, 0.40, bgD - fgD);
+  let interior = 1.0 - smoothstep(0.06, 0.16, depthSpan);
+  let wideInterior = 1.0 - smoothstep(0.08, 0.22, wideDepthSpan);
+  let notSoftEdge = 1.0 - smoothstep(0.06, 0.20, alphaSpan);
+  let protect = lowAlpha * nearness * sep * interior * wideInterior * notSoftEdge;
+  return max(rawAlpha, protect);
+}
 `
 
 /**
@@ -313,8 +398,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let wColor = clamp((eMax - eMin) / max(eMin + eMax, 0.006), -1.0, 1.0);
     let wDepth = clamp((0.5 - tRaw) * 2.0, -1.0, 1.0);
-    // 平衡前景抗锯齿混色阈值：保住暗发丝/胡须/头轮廓连续性，同时避免把背景侧暗缝像素拖到前景
-    let contaminatedFg = (tRaw < 0.72) && (eMax > 0.035) && (eMin < 0.28) && (eMax > eMin * 0.85);
+    // 收紧低对比场景（深发配暗景 / 亮发配亮墙）下的吸附阈值，要求前景颜色明显优于背景再强制吸附。
+    let contaminatedFg = (tRaw < 0.58) && (eMax > 0.05) && (eMin < 0.22) && (eMax > eMin * 1.25);
     let pickFg = contaminatedFg || ((wColor * 0.7 + wDepth * 0.3) >= -0.05);
     let snapD = select(dMax, dMin, pickFg);
     let effMix = select(max(snapMix, tailBgMix * select(0.0, 1.0, eMax <= eMin * 0.4)), snapMix, pickFg);
@@ -334,7 +419,7 @@ const COMPUTE_BG_MASK_WGSL = WGSL_COMMON + /* wgsl */ `
 @group(0) @binding(1) var uCrispDepth: texture_2d<f32>;
 @group(0) @binding(3) var<uniform> params: Params;
 @group(0) @binding(4) var outBg: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(5) var outMeta: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(5) var outMeta: texture_storage_2d<rgba16uint, write>;
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -343,14 +428,18 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let uv = (vec2<f32>(f32(gid.x) + 0.5, f32(gid.y) + 0.5)) / vec2<f32>(dstDims);
   let texel = vec2<f32>(1.0) / params.dims.xy;
+  let rScale = clamp(max(params.dims.x, params.dims.y) / 768.0, 0.35, 2.5);
+  let rMid = max(1.0, 11.0 * rScale);
+  let rRim = max(1.5, 14.0 * rScale);
   let centerD = sampleCrispDepthSafe(uCrispDepth, uv, params.dims.xy);
   let centerCol = sampleSourceCrispSafe(uSource, uCrispDepth, uv, centerD, params.dims.xy);
 
   var dMax5: f32 = centerD;
   var nearMin5: f32 = centerD;
+  let localStep = max(1.0, 1.8 * rScale);
   for (var oy: i32 = -2; oy <= 2; oy = oy + 1) {
     for (var ox: i32 = -2; ox <= 2; ox = ox + 1) {
-      let pUv = clamp(uv + vec2<f32>(f32(ox), f32(oy)) * texel * 1.8, vec2<f32>(0.0), vec2<f32>(1.0));
+      let pUv = clamp(uv + vec2<f32>(f32(ox), f32(oy)) * texel * localStep, vec2<f32>(0.0), vec2<f32>(1.0));
       let pd = sampleCrispDepthSafe(uCrispDepth, pUv, params.dims.xy);
       dMax5 = max(dMax5, pd);
       nearMin5 = min(nearMin5, pd);
@@ -358,51 +447,65 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   var dMaxFg: f32 = dMax5;
   var nearMinFg: f32 = nearMin5;
+  var dMaxRim: f32 = dMax5;
+  var nearMinRim: f32 = nearMin5;
+  let rContam = max(2.0, 5.5 * rScale);
+  let rMidContam = max(2.0, 7.0 * rScale);
   for (var d: i32 = 0; d < 8; d = d + 1) {
     let ang = (f32(d) / 8.0) * 6.2831853;
     let dir = vec2<f32>(cos(ang), sin(ang));
-    let rimMidUv = clamp(uv + dir * texel * 11.0, vec2<f32>(0.0), vec2<f32>(1.0));
+    let rimMidUv = clamp(uv + dir * texel * rMid, vec2<f32>(0.0), vec2<f32>(1.0));
     let rimMidD = sampleCrispDepthSafe(uCrispDepth, rimMidUv, params.dims.xy);
     nearMinFg = min(nearMinFg, rimMidD);
-    // 仅对真前景核（centerD < 0.26）执行外圈 14px + 84px 非对称向内侵蚀，严禁把紧邻远水的 0.35 木栈道尖角或中景黄盒当成前景抹掉
+    // 窄环（5.5px / 7px）清除中景人体轮廓（depth 0.26..0.65）边缘抗锯齿混色带，避免 JFA 把皮肤/发丝边缘拉丝到背景洞里。
+    if (centerD < 0.65) {
+      let cUv = clamp(uv + dir * texel * rContam, vec2<f32>(0.0), vec2<f32>(1.0));
+      dMaxRim = max(dMaxRim, sampleCrispDepthSafe(uCrispDepth, cUv, params.dims.xy));
+    }
+    let mUv = clamp(uv + dir * texel * rMidContam, vec2<f32>(0.0), vec2<f32>(1.0));
+    nearMinRim = min(nearMinRim, sampleCrispDepthSafe(uCrispDepth, mUv, params.dims.xy));
     if (centerD < 0.26) {
-      let rimUv = clamp(uv + dir * texel * 14.0, vec2<f32>(0.0), vec2<f32>(1.0));
+      let rimUv = clamp(uv + dir * texel * rRim, vec2<f32>(0.0), vec2<f32>(1.0));
       dMaxFg = max(dMaxFg, max(rimMidD, sampleCrispDepthSafe(uCrispDepth, rimUv, params.dims.xy)));
       for (var stepIdx: i32 = 1; stepIdx <= 6; stepIdx = stepIdx + 1) {
-        let fgR = f32(stepIdx) * 14.0;
+        let fgR = f32(stepIdx) * rRim;
         let fgUv = clamp(uv + dir * texel * fgR, vec2<f32>(0.0), vec2<f32>(1.0));
         dMaxFg = max(dMaxFg, sampleCrispDepthSafe(uCrispDepth, fgUv, params.dims.xy));
       }
     }
   }
+  dMaxFg = max(dMaxFg, dMaxRim);
 
   let fgThresh = mix(0.16, 0.25, smoothstep(0.22, 0.42, centerD));
-  let nearCheck = select(nearMin5, nearMinFg, nearMinFg < 0.22 && centerD < 0.40);
+  let nearCheck = select(
+    select(nearMin5, nearMinRim, nearMinRim < 0.45 && centerD < 0.92),
+    nearMinFg,
+    nearMinFg < 0.22 && centerD < 0.40,
+  );
   let bgThresh = mix(0.15, 0.25, smoothstep(0.22, 0.42, nearCheck));
   let isMasked = (dMaxFg - centerD > fgThresh) || (centerD - nearCheck > bgThresh);
   let dMax = dMaxFg;
   let nearMin = nearCheck;
-  let valid = select(1.0, 0.0, isMasked);
-  let seedX = select(-1.0, f32(gid.x), !isMasked);
-  // outMeta.w 编码阈值：未掩码像素存 centerD >= 0（需 > centerD + 0.32 才被更深背景覆写，保护 0.43 木栈道不被 0.72 远水覆盖）；
-  // 已掩码像素存 -(minBgD + 1.0) < 0：仅需大于近处前景高原 nearMin + 0.16，既能彻底屏蔽 0.03~0.09 前景核，
-  // 又绝不会误杀紧邻地平线的 0.75 路面或紧邻水面的 0.42 木栈道。
+  let seedXCode = select(gid.x + 1u, 0u, isMasked);
+  let seedYCode = select(gid.y + 1u, 0u, isMasked);
+  let maskedBit = select(0u, 1u, isMasked);
   let minBgD = clamp(nearMin + 0.16, 0.0, max(dMax - 0.02, 0.0));
-  let metaW = select(-(minBgD + 1.0), centerD, !isMasked);
+  let reqMinD = select(min(centerD + 0.32, 1.49), minBgD, isMasked);
+  let reqCode = u32(round(clamp(reqMinD, 0.0, 1.5) * 40000.0));
   textureStore(outBg, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(centerCol, centerD));
-  textureStore(outMeta, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(centerD, valid, seedX, metaW));
+  textureStore(outMeta, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<u32>(seedXCode, seedYCode, maskedBit, reqCode));
 }
 `
 
 /**
- * Pass 0b-2: 1D 水平跳跃传播（Jump Flooding Algorithm: 128, 64, 32, 16, 8, 4, 2），
- * 精确把洞边缘最近的有效背景像素水平延伸到洞内，彻底杜绝跨带条纹与远景水色越过木栈道盖洞。
+ * Pass 0b-2: 2D 8-邻域跳跃传播（Jump Flooding Algorithm: 128, 64, 32, 16, 8, 4, 2），
+ * 沿水平/垂直/对角全方位把洞边缘最近的有效背景像素传播进洞内，减轻竖向结构横向拉条。
  */
 const COMPUTE_BG_FLOOD_WGSL = /* wgsl */ `
 @group(0) @binding(0) var uInBg: texture_2d<f32>;
-@group(0) @binding(1) var uInMeta: texture_2d<f32>;
+@group(0) @binding(1) var uInMeta: texture_2d<u32>;
 @group(0) @binding(2) var outBg: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(3) var outMeta: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(3) var outMeta: texture_storage_2d<rgba16uint, write>;
 @group(0) @binding(4) var<uniform> jfaParams: vec4<i32>;
 
 @compute @workgroup_size(8, 8)
@@ -411,50 +514,52 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
   let c = vec2<i32>(i32(gid.x), i32(gid.y));
-  let maxX = i32(dims.x) - 1;
+  let maxC = vec2<i32>(i32(dims.x) - 1, i32(dims.y) - 1);
   let curBg = textureLoad(uInBg, c, 0);
   let curMeta = textureLoad(uInMeta, c, 0);
-  let metaW = curMeta.w;
-  let reqMinD = select(-(metaW + 1.0), metaW + 0.32, metaW >= 0.0);
+  let reqMinD = f32(curMeta.w) / 40000.0;
 
   var bestBg = curBg;
-  var bestD = curMeta.x;
-  var bestValid = curMeta.y;
-  var bestSeedX = curMeta.z;
-  var bestDist = select(1e9, abs(f32(c.x) - bestSeedX), bestValid > 0.5 && bestSeedX >= 0.0);
+  var bestSeedCode = curMeta.xy;
+  var bestValid = (curMeta.x > 0u) && (curMeta.y > 0u);
+  let curSeed = vec2<f32>(f32(curMeta.x) - 1.0, f32(curMeta.y) - 1.0);
+  let curDiff = vec2<f32>(c) - curSeed;
+  var bestDistSq = select(1e18, dot(curDiff, curDiff), bestValid);
 
   let stride = jfaParams.x;
-  for (var sign: i32 = -1; sign <= 1; sign = sign + 2) {
-    let sx = clamp(c.x + sign * stride, 0, maxX);
-    let sm = textureLoad(uInMeta, vec2<i32>(sx, c.y), 0);
-    if (sm.y < 0.5 || sm.z < 0.0) { continue; }
-    let candD = sm.x;
-    if (candD < reqMinD) { continue; }
-    let candSeedX = sm.z;
-    let candDist = abs(f32(c.x) - candSeedX);
-
-    if (bestValid < 0.5 || candDist < bestDist) {
-      bestBg = textureLoad(uInBg, vec2<i32>(sx, c.y), 0);
-      bestD = candD;
-      bestValid = 1.0;
-      bestSeedX = candSeedX;
-      bestDist = candDist;
+  for (var oy: i32 = -1; oy <= 1; oy = oy + 1) {
+    for (var ox: i32 = -1; ox <= 1; ox = ox + 1) {
+      if (ox == 0 && oy == 0) { continue; }
+      let sc = clamp(c + vec2<i32>(ox * stride, oy * stride), vec2<i32>(0), maxC);
+      let sm = textureLoad(uInMeta, sc, 0);
+      if (sm.x == 0u || sm.y == 0u) { continue; }
+      let candBg = textureLoad(uInBg, sc, 0);
+      if (candBg.a < reqMinD) { continue; }
+      let candSeed = vec2<f32>(f32(sm.x) - 1.0, f32(sm.y) - 1.0);
+      let dVec = vec2<f32>(c) - candSeed;
+      let distSq = dot(dVec, dVec);
+      if (!bestValid || distSq < bestDistSq) {
+        bestBg = candBg;
+        bestSeedCode = sm.xy;
+        bestValid = true;
+        bestDistSq = distSq;
+      }
     }
   }
 
   textureStore(outBg, c, bestBg);
-  textureStore(outMeta, c, vec4<f32>(bestD, bestValid, bestSeedX, metaW));
+  textureStore(outMeta, c, vec4<u32>(bestSeedCode.x, bestSeedCode.y, curMeta.z, curMeta.w));
 }
 `
 
 /**
- * Pass 0b-3: JFA 最后一跳（stride=1）+ 仅在整行无有效背景时执行的垂直兜底。
+ * Pass 0b-3: 2D JFA 最后一跳（stride=1）+ 各向同性保边柔和扩散，消除 1D 横条纹与接缝。
  */
 const COMPUTE_BG_FALLBACK_WGSL = /* wgsl */ `
 @group(0) @binding(0) var uInBg: texture_2d<f32>;
-@group(0) @binding(1) var uInMeta: texture_2d<f32>;
+@group(0) @binding(1) var uInMeta: texture_2d<u32>;
 @group(0) @binding(2) var outBg: texture_storage_2d<rgba16float, write>;
-@group(0) @binding(3) var outMeta: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(3) var outMeta: texture_storage_2d<rgba16uint, write>;
 
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -462,85 +567,96 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= dims.x || gid.y >= dims.y) { return; }
 
   let c = vec2<i32>(i32(gid.x), i32(gid.y));
-  let maxX = i32(dims.x) - 1;
-  let maxY = i32(dims.y) - 1;
+  let maxC = vec2<i32>(i32(dims.x) - 1, i32(dims.y) - 1);
   let curBg = textureLoad(uInBg, c, 0);
   let curMeta = textureLoad(uInMeta, c, 0);
-  let metaW = curMeta.w;
-  let reqMinD = select(-(metaW + 1.0), metaW + 0.32, metaW >= 0.0);
+  let reqMinD = f32(curMeta.w) / 40000.0;
 
   var bestBg = curBg;
-  var bestD = curMeta.x;
-  var bestValid = curMeta.y;
-  var bestSeedX = curMeta.z;
-  var bestDist = select(1e9, abs(f32(c.x) - bestSeedX), bestValid > 0.5 && bestSeedX >= 0.0);
+  var bestSeedCode = curMeta.xy;
+  var bestValid = (curMeta.x > 0u) && (curMeta.y > 0u);
+  let curSeed = vec2<f32>(f32(curMeta.x) - 1.0, f32(curMeta.y) - 1.0);
+  let curDiff = vec2<f32>(c) - curSeed;
+  var bestDistSq = select(1e18, dot(curDiff, curDiff), bestValid);
 
-  for (var sign: i32 = -1; sign <= 1; sign = sign + 2) {
-    let sx = clamp(c.x + sign, 0, maxX);
-    let sm = textureLoad(uInMeta, vec2<i32>(sx, c.y), 0);
-    if (sm.y < 0.5 || sm.z < 0.0) { continue; }
-    let candD = sm.x;
-    if (candD < reqMinD) { continue; }
-    let candSeedX = sm.z;
-    let candDist = abs(f32(c.x) - candSeedX);
-    if (bestValid < 0.5 || candDist < bestDist) {
-      bestBg = textureLoad(uInBg, vec2<i32>(sx, c.y), 0);
-      bestD = candD;
-      bestValid = 1.0;
-      bestSeedX = candSeedX;
-      bestDist = candDist;
+  for (var oy: i32 = -1; oy <= 1; oy = oy + 1) {
+    for (var ox: i32 = -1; ox <= 1; ox = ox + 1) {
+      if (ox == 0 && oy == 0) { continue; }
+      let sc = clamp(c + vec2<i32>(ox, oy), vec2<i32>(0), maxC);
+      let sm = textureLoad(uInMeta, sc, 0);
+      if (sm.x == 0u || sm.y == 0u) { continue; }
+      let candBg = textureLoad(uInBg, sc, 0);
+      if (candBg.a < reqMinD) { continue; }
+      let candSeed = vec2<f32>(f32(sm.x) - 1.0, f32(sm.y) - 1.0);
+      let dVec = vec2<f32>(c) - candSeed;
+      let distSq = dot(dVec, dVec);
+      if (!bestValid || distSq < bestDistSq) {
+        bestBg = candBg;
+        bestSeedCode = sm.xy;
+        bestValid = true;
+        bestDistSq = distSq;
+      }
     }
   }
 
-  if (bestValid < 0.5) {
+  if (!bestValid) {
     var sumCol = vec3<f32>(0.0);
     var sumD: f32 = 0.0;
     var sumW: f32 = 0.0;
-    for (var oy: i32 = -16; oy <= 16; oy = oy + 1) {
-      if (oy == 0) { continue; }
-      let sc = vec2<i32>(c.x, clamp(c.y + oy * 3, 0, maxY));
-      let sm = textureLoad(uInMeta, sc, 0);
-      if (sm.y > 0.5 && sm.x >= reqMinD) {
+    for (var d: i32 = 0; d < 8; d = d + 1) {
+      let ang = (f32(d) / 8.0) * 6.2831853;
+      let dir = vec2<f32>(cos(ang), sin(ang));
+      for (var stepIdx: i32 = 1; stepIdx <= 8; stepIdx = stepIdx + 1) {
+        let sc = clamp(vec2<i32>(round(vec2<f32>(c) + dir * f32(stepIdx * 12))), vec2<i32>(0), maxC);
+        let sm = textureLoad(uInMeta, sc, 0);
         let sBg = textureLoad(uInBg, sc, 0);
-        let wt = exp(-f32(abs(oy)) * 0.25);
-        sumCol = sumCol + sBg.rgb * wt;
-        sumD = sumD + sm.x * wt;
-        sumW = sumW + wt;
+        if (sm.x > 0u && sm.y > 0u && sBg.a >= reqMinD) {
+          let wt = exp(-f32(stepIdx) * 0.25);
+          sumCol = sumCol + sBg.rgb * wt;
+          sumD = sumD + sBg.a * wt;
+          sumW = sumW + wt;
+          break;
+        }
       }
     }
     if (sumW > 0.0001) {
       let avgD = sumD / sumW;
       textureStore(outBg, c, vec4<f32>(sumCol / sumW, avgD));
-      textureStore(outMeta, c, vec4<f32>(avgD, 1.0, f32(c.x), metaW));
+      textureStore(outMeta, c, vec4<u32>(gid.x + 1u, gid.y + 1u, curMeta.z, curMeta.w));
       return;
     }
   }
 
-  textureStore(outBg, c, bestBg);
-  textureStore(outMeta, c, vec4<f32>(bestD, bestValid, bestSeedX, metaW));
-  // 对被前景掩码的空洞区域，做色差严格受限的局部垂直柔和平滑，消除 1D 水平 JFA 复制单像素木栈道边缘产生的横条纹（绝不跨斑马线黑白边界混合）。
-  if (metaW < 0.0 && bestValid > 0.5) {
-    var sCol = bestBg.rgb * 1.4;
-    var sW: f32 = 1.4;
-    for (var oy: i32 = -4; oy <= 4; oy = oy + 1) {
-      if (oy == 0) { continue; }
-      let sc = vec2<i32>(c.x, clamp(c.y + oy, 0, maxY));
-      let sm = textureLoad(uInMeta, sc, 0);
-      if (sm.y > 0.5 && sm.w < 0.0 && abs(sm.x - bestD) < 0.04) {
-        let sBg = textureLoad(uInBg, sc, 0).rgb;
-        let dCol = sBg - bestBg.rgb;
-        let colDistSq = dot(dCol, dCol);
-        // 严格阻断斑马线等高对比边跨行混色，只融合同色平缓木纹接缝
-        let wCol = exp(-colDistSq * 64.0);
-        if (wCol > 0.08) {
-          let wt = wCol * exp(-f32(abs(oy)) * 0.42);
-          sCol = sCol + sBg * wt;
-          sW = sW + wt;
+  if (curMeta.z > 0u && bestValid) {
+    var sCol = bestBg.rgb * 1.1;
+    var sW: f32 = 1.1;
+    for (var ring: i32 = 1; ring <= 2; ring = ring + 1) {
+      let stepPx = select(4, 2, ring == 1);
+      for (var oy: i32 = -2; oy <= 2; oy = oy + 1) {
+        for (var ox: i32 = -2; ox <= 2; ox = ox + 1) {
+          if (ox == 0 && oy == 0) { continue; }
+          let sc = clamp(c + vec2<i32>(ox * stepPx, oy * stepPx), vec2<i32>(0), maxC);
+          let sm = textureLoad(uInMeta, sc, 0);
+          let sBg = textureLoad(uInBg, sc, 0);
+          if (sm.x > 0u && sm.y > 0u && sm.z > 0u && abs(sBg.a - bestBg.a) < 0.08) {
+            let dCol = sBg.rgb - bestBg.rgb;
+            let wCol = exp(-dot(dCol, dCol) * 12.0);
+            if (wCol > 0.04) {
+              let wt = wCol * exp(-f32(ox * ox + oy * oy) * 0.22);
+              sCol = sCol + sBg.rgb * wt;
+              sW = sW + wt;
+            }
+          }
         }
       }
     }
-    textureStore(outBg, c, vec4<f32>(sCol / max(sW, 1e-4), bestD));
+    textureStore(outBg, c, vec4<f32>(sCol / max(sW, 1e-4), bestBg.a));
+    textureStore(outMeta, c, vec4<u32>(bestSeedCode.x, bestSeedCode.y, curMeta.z, curMeta.w));
+    return;
   }
+
+  textureStore(outBg, c, bestBg);
+  textureStore(outMeta, c, vec4<u32>(bestSeedCode.x, bestSeedCode.y, curMeta.z, curMeta.w));
 }
 `
 
@@ -570,6 +686,103 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 `
 
 /**
+ * Pass 0d: LDI 双层前景深度精修（写入 texCrispDepth：R=cleanFgD, G=edgeFlag, B=rawRefinedD）。
+ * 把主体内部高置信深度（alpha >= 0.85）外推到半透明发丝/衣缘，消除斜坡拉丝与边缘重影；
+ * 非保护纯背景置 1.0 让前景射线穿透到 bgInpaint + bgDepth，消除深度发胖产生的塑料壳光晕。
+ */
+const COMPUTE_LDI_PREP_WGSL = WGSL_COMMON + /* wgsl */ `
+@group(0) @binding(0) var uRefinedDepth: texture_2d<f32>;
+@group(0) @binding(1) var uBgInpaint: texture_2d<f32>;
+@group(0) @binding(2) var uFgAlpha: texture_2d<f32>;
+@group(0) @binding(3) var<uniform> params: Params;
+@group(0) @binding(4) var outLdiCrisp: texture_storage_2d<rgba16float, write>;
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let w = u32(params.dims.x);
+  let h = u32(params.dims.y);
+  if (gid.x >= w || gid.y >= h) { return; }
+
+  let dims = params.dims.xy;
+  let maxC = vec2<i32>(max(i32(dims.x) - 1, 0), max(i32(dims.y) - 1, 0));
+  let c = vec2<i32>(i32(gid.x), i32(gid.y));
+  let uv = (vec2<f32>(f32(gid.x) + 0.5, f32(gid.y) + 0.5)) / dims;
+  let alphaDims = vec2<f32>(textureDimensions(uFgAlpha));
+  let a = clamp(sampleRawDepthBilinear(uFgAlpha, uv, alphaDims), 0.0, 1.0);
+  let cd = textureLoad(uRefinedDepth, c, 0).r;
+
+  if (a <= 0.01) {
+    let bgD = textureLoad(uBgInpaint, c, 0).a;
+    var cleanD: f32 = 1.0;
+    if (cd < 0.52 && bgD - cd > 0.22) {
+      let rWide = wideDepthStep(dims);
+      let dSpan = sampleFieldSpan(uRefinedDepth, uv, dims, 2);
+      let wideSpan = sampleFieldSpan(uRefinedDepth, uv, dims, rWide);
+      let aSpan = sampleFieldSpan(uFgAlpha, uv, alphaDims, 2);
+      let safe = resolveSafeFgAlpha(a, cd, bgD, dSpan, wideSpan, aSpan);
+      cleanD = select(1.0, cd, safe > 0.02);
+    }
+    textureStore(outLdiCrisp, c, vec4<f32>(cleanD, 0.0, cd, 1.0));
+    return;
+  }
+
+  let rScale = clamp(max(dims.x, dims.y) / 768.0, 0.5, 2.0);
+  let rProbe = max(2, i32(round(3.0 * rScale)));
+  var nearRim = a < 0.88;
+  if (!nearRim) {
+    let p0 = (vec2<f32>(clamp(c + vec2<i32>(rProbe, 0), vec2<i32>(0), maxC)) + 0.5) / dims;
+    let p1 = (vec2<f32>(clamp(c + vec2<i32>(-rProbe, 0), vec2<i32>(0), maxC)) + 0.5) / dims;
+    let p2 = (vec2<f32>(clamp(c + vec2<i32>(0, rProbe), vec2<i32>(0), maxC)) + 0.5) / dims;
+    let p3 = (vec2<f32>(clamp(c + vec2<i32>(0, -rProbe), vec2<i32>(0), maxC)) + 0.5) / dims;
+    if (
+      sampleRawDepthBilinear(uFgAlpha, p0, alphaDims) < 0.6
+      || sampleRawDepthBilinear(uFgAlpha, p1, alphaDims) < 0.6
+      || sampleRawDepthBilinear(uFgAlpha, p2, alphaDims) < 0.6
+      || sampleRawDepthBilinear(uFgAlpha, p3, alphaDims) < 0.6
+    ) {
+      nearRim = true;
+    }
+  }
+
+  if (!nearRim) {
+    textureStore(outLdiCrisp, c, vec4<f32>(cd, 0.0, cd, 1.0));
+    return;
+  }
+
+  var sumD: f32 = 0.0;
+  var sumW: f32 = 0.0;
+  for (var s: i32 = 0; s < 4; s = s + 1) {
+    var rF: f32 = max(1.0, round(1.0 * rScale));
+    if (s == 1) { rF = max(2.0, round(2.0 * rScale)); }
+    else if (s == 2) { rF = max(4.0, round(4.0 * rScale)); }
+    else if (s == 3) { rF = max(7.0, round(8.0 * rScale)); }
+    var ringFound = false;
+    for (var k: i32 = 0; k < 8; k = k + 1) {
+      let ang = f32(k) * 0.78539816;
+      let sc = clamp(vec2<i32>(round(vec2<f32>(c) + vec2<f32>(cos(ang), sin(ang)) * rF)), vec2<i32>(0), maxC);
+      let sUv = (vec2<f32>(sc) + 0.5) / dims;
+      let sa = sampleRawDepthBilinear(uFgAlpha, sUv, alphaDims);
+      if (sa >= 0.85) {
+        let wt = select(1.0, 1.5, sa >= 0.94) / (rF + 0.5);
+        sumD = sumD + textureLoad(uRefinedDepth, sc, 0).r * wt;
+        sumW = sumW + wt;
+        ringFound = true;
+      }
+    }
+    if (ringFound && s >= 1) { break; }
+  }
+
+  var cleanD = cd;
+  if (sumW > 0.0) {
+    let extD = sumD / sumW;
+    cleanD = select(min(cd, extD), extD, a < 0.88);
+  }
+  let edgeFlag = smoothstep(0.02, 0.98, a) * 0.6;
+  textureStore(outLdiCrisp, c, vec4<f32>(cleanD, edgeFlag, cd, 1.0));
+}
+`
+
+/**
  * Mode 3: 亚像素极线高度场光线追踪（Sub-Pixel Epipolar Raytrace）+ 背墙遮挡剔除 + LDI 双层软边缘合成。
  * 步长 <= 0.45px 确保细发丝/肩线零漏采；当传入外部补洞背景与前景软遮罩时，自动升级为真双层 Alpha 混合。
  */
@@ -582,122 +795,174 @@ const COMPUTE_PARALLAX_RAY_WGSL = WGSL_COMMON + /* wgsl */ `
 @group(0) @binding(5) var outImage: texture_storage_2d<rgba8unorm, write>;
 @group(0) @binding(6) var uFgAlpha: texture_2d<f32>;
 
-fn traceBgLayer(
-  rayUv: vec2<f32>,
-  shiftUv: vec2<f32>,
-  steps: i32,
-  dz: f32,
-  tol: f32
-) -> vec4<f32> {
-  let dims = params.dims.xy;
-  let bgMaxC = vec2<i32>(max(i32(dims.x) - 1, 0), max(i32(dims.y) - 1, 0));
-  var prevBgUv = clamp(rayUv - shiftUv, vec2<f32>(0.0), vec2<f32>(1.0));
-  var prevBgS = textureLoad(uBgInpaint, clamp(vec2<i32>(round(prevBgUv * dims - 0.5)), vec2<i32>(0), bgMaxC), 0);
-  var prevBgZ: f32 = 0.0;
-  for (var j: i32 = 1; j <= steps; j = j + 1) {
-    let z = f32(j) * dz;
-    let bUv = clamp(rayUv + shiftUv * ((z - 0.5) * 2.0), vec2<f32>(0.0), vec2<f32>(1.0));
-    let bIdx = clamp(vec2<i32>(round(bUv * dims - 0.5)), vec2<i32>(0), bgMaxC);
-    let bS = textureLoad(uBgInpaint, bIdx, 0);
-    let bd = bS.a;
-    if (z >= bd - 0.002) {
-      if ((z - bd) > tol && (prevBgS.a - bd) > 0.08) {
-        return vec4<f32>(prevBgS.rgb, 1.0);
-      }
-      if (abs(prevBgS.a - bd) <= 0.03) {
-        let denom = (prevBgS.a - bd) + (z - prevBgZ);
-        let frac = clamp((prevBgS.a - prevBgZ) / max(denom, 1e-4), 0.0, 1.0);
-        let finalBgUv = mix(prevBgUv, bUv, frac);
-        let c = clamp(finalBgUv * dims - 0.5, vec2<f32>(0.0), vec2<f32>(bgMaxC));
-        let i0 = vec2<i32>(floor(c));
-        let f = fract(c);
-        let s00 = textureLoad(uBgInpaint, clamp(i0, vec2<i32>(0), bgMaxC), 0);
-        let s10 = textureLoad(uBgInpaint, clamp(i0 + vec2<i32>(1, 0), vec2<i32>(0), bgMaxC), 0);
-        let s01 = textureLoad(uBgInpaint, clamp(i0 + vec2<i32>(0, 1), vec2<i32>(0), bgMaxC), 0);
-        let s11 = textureLoad(uBgInpaint, clamp(i0 + vec2<i32>(1, 1), vec2<i32>(0), bgMaxC), 0);
-        let dMin4 = min(min(s00.a, s10.a), min(s01.a, s11.a));
-        let dMax4 = max(max(s00.a, s10.a), max(s01.a, s11.a));
-        if (dMax4 - dMin4 > 0.12) {
-          return vec4<f32>(textureLoad(uBgInpaint, clamp(vec2<i32>(round(c)), vec2<i32>(0), bgMaxC), 0).rgb, 1.0);
-        }
-        let bCol = mix(mix(s00.rgb, s10.rgb, f.x), mix(s01.rgb, s11.rgb, f.x), f.y);
-        return vec4<f32>(bCol, 0.0);
-      }
-      return vec4<f32>(bS.rgb, 1.0);
-    }
-    prevBgZ = z;
-    prevBgS = bS;
-    prevBgUv = bUv;
+struct DibrHit {
+  found: bool,
+  u: f32,
+  d: f32,
+  a: f32,
+};
+
+fn sampleCrispChannel(uTex: texture_2d<f32>, uv: vec2<f32>, dims: vec2<f32>, channel: i32) -> f32 {
+  let maxCoord = vec2<i32>(max(i32(dims.x) - 1, 0), max(i32(dims.y) - 1, 0));
+  let c = clamp(uv * dims - 0.5, vec2<f32>(0.0), vec2<f32>(maxCoord));
+  let i0 = vec2<i32>(floor(c));
+  let f = fract(c);
+  let s00 = textureLoad(uTex, clamp(i0, vec2<i32>(0), maxCoord), 0);
+  let s10 = textureLoad(uTex, clamp(i0 + vec2<i32>(1, 0), vec2<i32>(0), maxCoord), 0);
+  let s01 = textureLoad(uTex, clamp(i0 + vec2<i32>(0, 1), vec2<i32>(0), maxCoord), 0);
+  let s11 = textureLoad(uTex, clamp(i0 + vec2<i32>(1, 1), vec2<i32>(0), maxCoord), 0);
+  let d00 = select(select(s00.r, s00.b, channel == 1), s00.a, channel == 2);
+  let d10 = select(select(s10.r, s10.b, channel == 1), s10.a, channel == 2);
+  let d01 = select(select(s01.r, s01.b, channel == 1), s01.a, channel == 2);
+  let d11 = select(select(s11.r, s11.b, channel == 1), s11.a, channel == 2);
+  let dMin = min(min(d00, d10), min(d01, d11));
+  let dMax = max(max(d00, d10), max(d01, d11));
+  if (dMax - dMin > 0.12) {
+    let iNear = clamp(vec2<i32>(round(c)), vec2<i32>(0), maxCoord);
+    let sn = textureLoad(uTex, iNear, 0);
+    return clamp(select(select(sn.r, sn.b, channel == 1), sn.a, channel == 2), 0.0, 1.0);
   }
-  return vec4<f32>(prevBgS.rgb, 1.0);
+  return clamp(mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y), 0.0, 1.0);
 }
 
-fn traceParallaxSample(
+fn fgSampleSurface(
+  uCrisp: texture_2d<f32>,
+  uAlpha: texture_2d<f32>,
+  uBg: texture_2d<f32>,
+  uv: vec2<f32>,
+  d: f32,
+  dims: vec2<f32>,
+  alphaDims: vec2<f32>,
+  useAlpha: bool,
+  rWide: i32
+) -> bool {
+  if (!useAlpha) { return true; }
+  if (clamp(sampleRawDepthBilinear(uAlpha, uv, alphaDims), 0.0, 1.0) >= 0.02) { return true; }
+  let bgD = sampleCrispChannel(uBg, uv, dims, 2);
+  let wideSpan = sampleFieldSpanB(uCrisp, uv, dims, rWide);
+  if (!(d < 0.52 && (bgD - d) > 0.25 && wideSpan < 0.22)) { return false; }
+  let alphaSpanWide = sampleFieldSpan(uAlpha, uv, alphaDims, rWide);
+  return alphaSpanWide < 0.06;
+}
+
+fn solveDibrFg(
   rayUv: vec2<f32>,
   shiftUv: vec2<f32>,
   steps: i32,
-  dz: f32,
-  tol: f32
+  useAlpha: bool,
+  alphaDims: vec2<f32>
+) -> DibrHit {
+  let dims = params.dims.xy;
+  var best = DibrHit(false, 0.0, 2.0, 1.0);
+  var prevU: f32 = -1.0;
+  var prevUv = clamp(rayUv + shiftUv * prevU, vec2<f32>(0.0), vec2<f32>(1.0));
+  var prevD = sampleCrispChannel(uCrispDepth, prevUv, dims, 0);
+  var prevR = prevU - (2.0 * prevD - 1.0);
+  let rWide = wideDepthStep(dims);
+  var prevValid = fgSampleSurface(uCrispDepth, uFgAlpha, uBgInpaint, prevUv, prevD, dims, alphaDims, useAlpha, rWide);
+  for (var k: i32 = 1; k <= steps; k = k + 1) {
+    let u = -1.0 + (2.0 * f32(k)) / f32(steps);
+    let sUv = clamp(rayUv + shiftUv * u, vec2<f32>(0.0), vec2<f32>(1.0));
+    let d = sampleCrispChannel(uCrispDepth, sUv, dims, 0);
+    let valid = fgSampleSurface(uCrispDepth, uFgAlpha, uBgInpaint, sUv, d, dims, alphaDims, useAlpha, rWide);
+    let r = u - (2.0 * d - 1.0);
+    let continuous = abs(d - prevD) <= 0.08;
+    if (prevValid && valid && continuous && ((prevR <= 0.0 && r >= 0.0) || (prevR >= 0.0 && r <= 0.0))) {
+      let denom = r - prevR;
+      let frac = select(0.0, clamp(-prevR / denom, 0.0, 1.0), abs(denom) > 1e-6);
+      let rootU = prevU + (u - prevU) * frac;
+      let rootD = prevD + (d - prevD) * frac;
+      let rootUv = clamp(rayUv + shiftUv * rootU, vec2<f32>(0.0), vec2<f32>(1.0));
+      var rootA: f32 = 1.0;
+      if (useAlpha) {
+        let rawA = clamp(sampleRawDepthBilinear(uFgAlpha, rootUv, alphaDims), 0.0, 1.0);
+        rootA = select(1.0, rawA, rawA >= 0.02);
+      }
+      if (!best.found || rootD < best.d) {
+        best.found = true;
+        best.u = rootU;
+        best.d = rootD;
+        best.a = rootA;
+      }
+    }
+    prevU = u;
+    prevD = d;
+    prevR = r;
+    prevValid = valid;
+  }
+  return best;
+}
+
+fn solveDibrBg(rayUv: vec2<f32>, shiftUv: vec2<f32>, steps: i32) -> DibrHit {
+  let dims = params.dims.xy;
+  var best = DibrHit(false, 0.0, 2.0, 1.0);
+  var prevU: f32 = -1.0;
+  var prevUv = clamp(rayUv + shiftUv * prevU, vec2<f32>(0.0), vec2<f32>(1.0));
+  var prevD = sampleCrispChannel(uBgInpaint, prevUv, dims, 2);
+  var prevR = prevU - (2.0 * prevD - 1.0);
+  for (var k: i32 = 1; k <= steps; k = k + 1) {
+    let u = -1.0 + (2.0 * f32(k)) / f32(steps);
+    let sUv = clamp(rayUv + shiftUv * u, vec2<f32>(0.0), vec2<f32>(1.0));
+    let d = sampleCrispChannel(uBgInpaint, sUv, dims, 2);
+    let r = u - (2.0 * d - 1.0);
+    if ((prevR <= 0.0 && r >= 0.0) || (prevR >= 0.0 && r <= 0.0)) {
+      let denom = r - prevR;
+      let frac = select(0.0, clamp(-prevR / denom, 0.0, 1.0), abs(denom) > 1e-6);
+      let rootU = prevU + (u - prevU) * frac;
+      let rootD = prevD + (d - prevD) * frac;
+      if (!best.found || rootD < best.d) {
+        best.found = true;
+        best.u = rootU;
+        best.d = rootD;
+        best.a = 1.0;
+      }
+    }
+    prevU = u;
+    prevD = d;
+    prevR = r;
+  }
+  return best;
+}
+
+fn bgColorAt(rayUv: vec2<f32>, shiftUv: vec2<f32>, steps: i32) -> vec3<f32> {
+  let dims = params.dims.xy;
+  let bg = solveDibrBg(rayUv, shiftUv, steps);
+  let bgUv = select(rayUv, clamp(rayUv + shiftUv * bg.u, vec2<f32>(0.0), vec2<f32>(1.0)), bg.found);
+  return sampleBgColorLinear(uBgInpaint, bgUv, dims);
+}
+
+fn dibrSample(
+  rayUv: vec2<f32>,
+  shiftUv: vec2<f32>,
+  steps: i32,
+  useAlpha: bool,
+  alphaDims: vec2<f32>
 ) -> vec4<f32> {
   let dims = params.dims.xy;
-  var prevUv = clamp(rayUv - shiftUv, vec2<f32>(0.0), vec2<f32>(1.0));
-  var prevD = sampleCrispDepthSafe(uCrispDepth, prevUv, dims);
-  var prevZ: f32 = 0.0;
-
-  var hitValid = false;
-  var hitUv = prevUv;
-  var hitD = prevD;
-
-  if (prevD <= 0.005) {
-    hitValid = true;
-    hitUv = prevUv;
-    hitD = prevD;
-  } else {
-    for (var i: i32 = 1; i <= steps; i = i + 1) {
-      let z = f32(i) * dz;
-      let pUv = clamp(rayUv + shiftUv * ((z - 0.5) * 2.0), vec2<f32>(0.0), vec2<f32>(1.0));
-      let d = sampleCrispDepthSafe(uCrispDepth, pUv, dims);
-      if (z >= d - 0.002) {
-        if ((z - d) > tol && (prevD - d) > 0.08) {
-          hitValid = false;
-          break;
-        }
-        if (abs(prevD - d) > 0.10) {
-          hitUv = pUv;
-          hitD = d;
-        } else {
-          let denom = (prevD - d) + (z - prevZ);
-          let frac = clamp((prevD - prevZ) / max(denom, 1e-4), 0.0, 1.0);
-          hitUv = mix(prevUv, pUv, frac);
-          hitD = mix(prevD, d, frac);
-        }
-        hitValid = true;
-        break;
-      }
-      prevZ = z;
-      prevD = d;
-      prevUv = pUv;
-    }
+  let fg = solveDibrFg(rayUv, shiftUv, steps, useAlpha, alphaDims);
+  if (!fg.found) {
+    return vec4<f32>(bgColorAt(rayUv, shiftUv, steps), 1.0);
   }
-
-  if (hitValid) {
-    let maxCoord = vec2<i32>(max(i32(dims.x) - 1, 0), max(i32(dims.y) - 1, 0));
-    let cIdx = clamp(vec2<i32>(round(hitUv * dims - 0.5)), vec2<i32>(0), maxCoord);
-    let snapFlag = textureLoad(uCrispDepth, cIdx, 0).g;
-    let col = sampleSourceCrispSafe(uSource, uCrispDepth, hitUv, hitD, dims);
-    if (params.parallaxA.w > 1.5) {
-      let alphaDims = vec2<f32>(textureDimensions(uFgAlpha));
-      let fgAlpha = clamp(sampleRawDepthBilinear(uFgAlpha, hitUv, alphaDims), 0.0, 1.0);
-      if (fgAlpha < 0.995) {
-        let bgHit = traceBgLayer(rayUv, shiftUv, steps, dz, tol);
-        let blended = mix(bgHit.rgb, col, fgAlpha);
-        let edgeFlag = max(snapFlag, smoothstep(0.02, 0.98, fgAlpha) * 0.5);
-        return vec4<f32>(blended, edgeFlag);
-      }
-    }
-    return vec4<f32>(col, snapFlag);
+  let fgUv = clamp(rayUv + shiftUv * fg.u, vec2<f32>(0.0), vec2<f32>(1.0));
+  let a = select(1.0, fg.a, useAlpha);
+  var edgeFlag: f32 = select(0.0, 1.0, useAlpha && a > 0.02 && a < 0.98);
+  if (a >= 0.995) {
+    let col = sampleSourceCrispSafe(uSource, uCrispDepth, fgUv, fg.d, dims);
+    let span = sampleFieldSpanB(uCrispDepth, fgUv, dims, 2);
+    edgeFlag = max(edgeFlag, select(0.0, 1.0, span > 0.12));
+    return vec4<f32>(col, edgeFlag);
   }
-  return traceBgLayer(rayUv, shiftUv, steps, dz, tol);
+  let rawFgCol = sampleSourceBilinearLinear(uSource, fgUv, dims);
+  let bgLin = bgColorAt(rayUv, shiftUv, steps);
+  var fgCol = rawFgCol;
+  if (a > 0.02 && a < 0.98) {
+    let origBg = sampleBgColorLinear(uBgInpaint, fgUv, dims);
+    let denom = max(a, 0.18);
+    let decontam = clamp((rawFgCol - (1.0 - a) * origBg) / denom, vec3<f32>(0.0), vec3<f32>(1.0));
+    let deconW = smoothstep(0.02, 0.22, a) * (1.0 - smoothstep(0.86, 0.98, a)) * 0.82;
+    fgCol = mix(rawFgCol, decontam, deconW);
+  }
+  return vec4<f32>(mix(bgLin, fgCol, a), 1.0);
 }
 
 @compute @workgroup_size(8, 8)
@@ -707,32 +972,34 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= w || gid.y >= h) { return; }
 
   let uv = (vec2<f32>(f32(gid.x) + 0.5, f32(gid.y) + 0.5)) / params.dims.xy;
+  let overscanZoom = max(params.parallaxB.x, 1.0);
+  let baseUv = vec2<f32>(0.5) + (uv - vec2<f32>(0.5)) / overscanZoom;
   let texel = vec2<f32>(1.0) / params.dims.xy;
   let shiftMag = params.parallaxA.z;
 
   if (shiftMag < 0.05) {
-    textureStore(outImage, vec2<i32>(i32(gid.x), i32(gid.y)), textureSampleLevel(uSource, uSamp, uv, 0.0));
+    let sampleUv = select(uv, baseUv, overscanZoom > 1.0001);
+    textureStore(outImage, vec2<i32>(i32(gid.x), i32(gid.y)), textureSampleLevel(uSource, uSamp, sampleUv, 0.0));
     return;
   }
 
   let shiftUv = params.parallaxA.xy * texel;
-  let maxDispPx = max(shiftMag * 2.0, 0.0);
-  let steps = clamp(i32(ceil(max(maxDispPx * 2.3, 56.0))), 56, 192);
-  let dz = 1.0 / f32(steps);
-  let tol = max(dz * 1.45, 0.022);
+  let steps = clamp(i32(ceil(4.0 * shiftMag)), 32, 192);
+  let useAlpha = params.parallaxB.y > 1.5;
+  let alphaDims = vec2<f32>(textureDimensions(uFgAlpha));
+  let aaStep = texel / overscanZoom;
 
-  let r0 = traceParallaxSample(uv, shiftUv, steps, dz, tol);
+  let r0 = dibrSample(baseUv, shiftUv, steps, useAlpha, alphaDims);
   var linCol = r0.rgb;
-  // 在断崖边界与遮挡补洞边缘（snapFlag > 0.25）开启 4x RGSS 亚像素抗锯齿，消除弯曲轮廓锯齿与接缝
   if (r0.a > 0.25) {
-    let r1 = traceParallaxSample(uv + vec2<f32>(0.375, 0.125) * texel, shiftUv, steps, dz, tol);
-    let r2 = traceParallaxSample(uv + vec2<f32>(-0.125, 0.375) * texel, shiftUv, steps, dz, tol);
-    let r3 = traceParallaxSample(uv + vec2<f32>(-0.375, -0.125) * texel, shiftUv, steps, dz, tol);
-    let r4 = traceParallaxSample(uv + vec2<f32>(0.125, -0.375) * texel, shiftUv, steps, dz, tol);
+    let r1 = dibrSample(baseUv + vec2<f32>(0.375, 0.125) * aaStep, shiftUv, steps, useAlpha, alphaDims);
+    let r2 = dibrSample(baseUv + vec2<f32>(-0.125, 0.375) * aaStep, shiftUv, steps, useAlpha, alphaDims);
+    let r3 = dibrSample(baseUv + vec2<f32>(-0.375, -0.125) * aaStep, shiftUv, steps, useAlpha, alphaDims);
+    let r4 = dibrSample(baseUv + vec2<f32>(0.125, -0.375) * aaStep, shiftUv, steps, useAlpha, alphaDims);
     linCol = mix(linCol, (r1.rgb + r2.rgb + r3.rgb + r4.rgb) * 0.25, smoothstep(0.25, 0.65, r0.a));
   }
 
-  let srcAlpha = textureSampleLevel(uSource, uSamp, uv, 0.0).a;
+  let srcAlpha = textureSampleLevel(uSource, uSamp, baseUv, 0.0).a;
   textureStore(outImage, vec2<i32>(i32(gid.x), i32(gid.y)), vec4<f32>(linearToSrgb(linCol), srcAlpha));
 }
 `
@@ -1137,6 +1404,10 @@ const gpu = createWebGpuContext({
       layout: 'auto',
       compute: { module: device.createShaderModule({ code: COMPUTE_PACK_LDI_WGSL }), entryPoint: 'main' },
     })
+    const ldiPrepPipeline = device.createComputePipeline({
+      layout: 'auto',
+      compute: { module: device.createShaderModule({ code: COMPUTE_LDI_PREP_WGSL }), entryPoint: 'main' },
+    })
     const parallaxMpiPipeline = device.createComputePipeline({
       layout: 'auto',
       compute: { module: device.createShaderModule({ code: COMPUTE_PARALLAX_RAY_WGSL }), entryPoint: 'main' },
@@ -1166,7 +1437,7 @@ const gpu = createWebGpuContext({
 
     const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear' })
     const uniformBuffer = device.createBuffer({
-      size: 128,
+      size: 160,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     })
     const pointsBuffer = device.createBuffer({
@@ -1191,6 +1462,7 @@ const gpu = createWebGpuContext({
       bgFloodPipeline,
       bgFallbackPipeline,
       packLdiPipeline,
+      ldiPrepPipeline,
       parallaxMpiPipeline,
       fogAtmosPipeline,
       dofCocPipeline,
@@ -1256,8 +1528,8 @@ function ensureSurfaceResources(state, width, height, rawDepthW, rawDepthH) {
   const texCrispDepth = device.createTexture({ size: [width, height, 1], format: 'rgba16float', usage: storageUsage })
   const texBgA = device.createTexture({ size: [bgW, bgH, 1], format: 'rgba16float', usage: storageUsage })
   const texBgB = device.createTexture({ size: [bgW, bgH, 1], format: 'rgba16float', usage: storageUsage })
-  const texMetaA = device.createTexture({ size: [bgW, bgH, 1], format: 'rgba16float', usage: storageUsage })
-  const texMetaB = device.createTexture({ size: [bgW, bgH, 1], format: 'rgba16float', usage: storageUsage })
+  const texMetaA = device.createTexture({ size: [bgW, bgH, 1], format: 'rgba16uint', usage: storageUsage })
+  const texMetaB = device.createTexture({ size: [bgW, bgH, 1], format: 'rgba16uint', usage: storageUsage })
   const texCoc = device.createTexture({ size: [width, height, 1], format: 'rgba16float', usage: storageUsage })
   const texFarBokeh = device.createTexture({ size: [width, height, 1], format: 'rgba16float', usage: storageUsage })
   const texNearBokeh = device.createTexture({ size: [width, height, 1], format: 'rgba16float', usage: storageUsage })
@@ -1356,7 +1628,30 @@ function ensureSurfaceResources(state, width, height, rawDepthW, rawDepthH) {
         { binding: 4, resource: texBgA.createView() },
       ],
     }),
+    bgLdiPrep: device.createBindGroup({
+      layout: state.ldiPrepPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: texRefinedDepth.createView() },
+        { binding: 1, resource: texBgA.createView() },
+        { binding: 2, resource: texExtFgAlpha.createView() },
+        { binding: 3, resource: { buffer: state.uniformBuffer } },
+        { binding: 4, resource: texCrispDepth.createView() },
+      ],
+    }),
     bgParallaxMpi: device.createBindGroup({
+      layout: state.parallaxMpiPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: texSource.createView() },
+        { binding: 1, resource: texCrispDepth.createView() },
+        { binding: 2, resource: texBgA.createView() },
+        { binding: 3, resource: state.sampler },
+        { binding: 4, resource: { buffer: state.uniformBuffer } },
+        { binding: 5, resource: texOutput.createView() },
+        { binding: 6, resource: texExtFgAlpha.createView() },
+      ],
+    }),
+    // LDI 双层模式同样消费 texCrispDepth（由 bgLdiPrep 写入外推前景深度、edgeFlag 与原始精修深度）。
+    bgParallaxLdi: device.createBindGroup({
       layout: state.parallaxMpiPipeline.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: texSource.createView() },
@@ -1611,10 +1906,8 @@ export async function renderDepthFxWebGPU(image, depth, options = {}) {
         ? (options.color || '#BFD5DC')
         : (options.color || options.fog?.color || '#EDE9DF'),
     )
-    const amp = Math.max(0, Number(options.amplitude ?? 18)) * scale
-    const vx = amp * (Number(options.shiftX) || 0)
-    const vy = amp * (Number(options.shiftY) || 0)
-    const shiftMag = Math.hypot(vx, vy)
+    const motion = computeParallaxMotion(width, height, options)
+    const { vx, vy, shiftMag, overscanZoom } = motion
     const blurMaxRadius = Math.max(0, Number(options.blur ?? 7)) * scale
 
     const gridW = Math.min(width, 640)
@@ -1669,7 +1962,8 @@ export async function renderDepthFxWebGPU(image, depth, options = {}) {
       Math.max(0, Math.min(1, Number(options.focusY ?? 0.5))),
       Number(options.aperture ?? 0.18),
       blurMaxRadius,
-      vx, vy, shiftMag, ldiMode,
+      vx, vy, shiftMag, 0,
+      overscanZoom, ldiMode, 0, 0,
     ])
     device.queue.writeBuffer(uniformBuffer, 0, uData)
 
@@ -1686,13 +1980,15 @@ export async function renderDepthFxWebGPU(image, depth, options = {}) {
     }
 
     if (modeStr === 'parallax') {
-      if (shiftMag < 0.05) {
+      if (shiftMag < 0.05 && overscanZoom <= 1.0001) {
         encoder.copyTextureToTexture({ texture: textures.texSource }, { texture: textures.texOutput }, [width, height, 1])
       } else {
+        const isLdiFull = hasExtBg && hasFgAlpha
         const pairSig = hasExtBg
-          ? `ldi:${sourceSig}|${depthSig}|${state.extLdiSig}`
-          : `jfa:${sourceSig}|${depthSig}`
+          ? `dibr1:ldi${ldiMode}:${sourceSig}|${depthSig}|${state.extLdiSig}|${isLdiFull ? state.fgAlphaSig : ''}`
+          : `dibr1:jfa:${sourceSig}|${depthSig}`
         if (state.bgInpaintedSig !== pairSig) {
+          // 边缘感知精修深度（refine 已在源/深度变化时执行），两种模式统一走保边冲击滤波
           const pCrisp = encoder.beginComputePass()
           pCrisp.setPipeline(state.crispDepthPipeline)
           pCrisp.setBindGroup(0, bindGroups.bgCrispDepth)

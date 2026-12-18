@@ -1197,6 +1197,7 @@ export function Workshop(props) {
         bgInpaint: ldiResult?.bgInpaint || null,
         bgDepth: ldiResult?.bgDepth || null,
         fgAlpha: ldiResult?.fgAlpha || null,
+        quality: ldiResult?.quality || null,
         source: 'local',
         modelId: nextModelId,
         elapsedMs: nextElapsed,
