@@ -586,7 +586,7 @@ export function createAppConfig(options = {}) {
       return { ...state.compute }
     },
 
-    /** 更新配置（updateCheck / updateSource / updateMirrorUrl）。 */
+    /** 更新配置（updateCheck / autoHotUpdate / updateSource / updateMirrorUrl）。 */
     getUpdate() {
       return { ...state.update }
     },

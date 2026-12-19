@@ -15,6 +15,7 @@ import { createLogger } from './logger.mjs'
 import { createHotUpdater } from './updater/hot-updater.mjs'
 import { resolveInstallForm } from './updater/policy.mjs'
 import { SHELL_ABI } from './updater/shell-abi.mjs'
+import { hasActiveJobs, isQueueBusy } from '../shared/session-activity.js'
 import {
   canInstallNow,
   classifyUpdateError,
@@ -27,6 +28,13 @@ import { isNewerVersion } from '../shared/version.js'
 export const FIRST_CHECK_DELAY_MS = 10_000
 /** 自动复查周期（规格 §3.3）。 */
 export const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000
+/** 发现兼容热更后的后台预下载短延迟：不阻塞 check() 即刻返回 available。 */
+export const AUTO_DOWNLOAD_DELAY_MS = 1_500
+/** 队列/任务繁忙时延迟重试后台预下载。 */
+export const AUTO_DOWNLOAD_BUSY_RETRY_MS = 60_000
+/** 后台预下载失败退避基数与上限（按版本指数退避，不把 UI 标红）。 */
+export const AUTO_DOWNLOAD_BACKOFF_BASE_MS = 5 * 60_000
+export const AUTO_DOWNLOAD_BACKOFF_MAX_MS = 6 * 60 * 60_000
 /** 下载进度节流：1% 或 500ms，避免 IPC 风暴。 */
 export const PROGRESS_MIN_PERCENT_DELTA = 1
 export const PROGRESS_MIN_INTERVAL_MS = 500
@@ -122,6 +130,18 @@ export async function createUpdater(options = {}) {
   const onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : null
   const onInstallReady = typeof options.onInstallReady === 'function' ? options.onInstallReady : null
   const onHotInstallReady = typeof options.onHotInstallReady === 'function' ? options.onHotInstallReady : null
+  const autoDownloadDelayMs =
+    Number.isFinite(options.autoDownloadDelayMs) && options.autoDownloadDelayMs >= 0
+      ? options.autoDownloadDelayMs
+      : AUTO_DOWNLOAD_DELAY_MS
+  const autoDownloadBusyRetryMs =
+    Number.isFinite(options.autoDownloadBusyRetryMs) && options.autoDownloadBusyRetryMs >= 0
+      ? options.autoDownloadBusyRetryMs
+      : AUTO_DOWNLOAD_BUSY_RETRY_MS
+  const autoDownloadBackoffBaseMs =
+    Number.isFinite(options.autoDownloadBackoffBaseMs) && options.autoDownloadBackoffBaseMs >= 0
+      ? options.autoDownloadBackoffBaseMs
+      : AUTO_DOWNLOAD_BACKOFF_BASE_MS
 
   const autoUpdater = options.autoUpdater ?? (canColdUpdate ? await loadAutoUpdater() : null)
   const hotUpdater =
@@ -149,14 +169,92 @@ export async function createUpdater(options = {}) {
   let source = policy.forcedDev ? 'custom' : 'github'
   let mirrorUrl = policy.feedUrl || ''
   let autoCheck = true
+  let autoHotUpdate = true
   let disposed = false
   let checkInFlight = null
   let downloadInFlight = null
+  let activeDownloadBackground = false
   let firstTimer = null
   let intervalTimer = null
+  let autoDownloadTimer = null
+  let declinedQuitKey = null
+  let autoDownloadBackoff = { version: null, failures: 0, nextRetryAt: 0 }
   let lastProgress = { percent: -1, at: 0 }
   let lastErrorFingerprint = ''
   let activeHotManifest = null
+
+  function clearAutoDownloadTimer() {
+    if (autoDownloadTimer) {
+      clearTimeout(autoDownloadTimer)
+      autoDownloadTimer = null
+    }
+  }
+
+  function resetAutoDownloadBackoff() {
+    autoDownloadBackoff = { version: null, failures: 0, nextRetryAt: 0 }
+  }
+
+  function quitKeyOf(kind, version) {
+    return kind && version ? `${kind}:${version}` : null
+  }
+
+  function shouldAutoEnableQuit(kind, version) {
+    const key = quitKeyOf(kind, version)
+    return Boolean(key && autoCheck && autoHotUpdate && declinedQuitKey !== key)
+  }
+
+  function canAutoDownloadKind(kind) {
+    if (kind === 'hot') return Boolean(canHotUpdate && hotUpdater)
+    if (kind === 'cold') return Boolean(canColdUpdate && autoUpdater)
+    return false
+  }
+
+  function scheduleAutoDownload(kind, version, delayMs = autoDownloadDelayMs) {
+    clearAutoDownloadTimer()
+    if (disposed || !canAutoDownloadKind(kind) || !autoCheck || !autoHotUpdate) return
+    if (!version) return
+    if (kind === 'hot' && activeHotManifest?.version !== version) return
+    if (kind === 'cold' && state.latest !== version) return
+    if (autoDownloadBackoff.version === version && now() < autoDownloadBackoff.nextRetryAt) {
+      return
+    }
+    autoDownloadTimer = setTimeout(() => {
+      autoDownloadTimer = null
+      void runScheduledAutoDownload(kind, version)
+    }, delayMs)
+    autoDownloadTimer.unref?.()
+  }
+
+  async function runScheduledAutoDownload(targetKind, targetVersion) {
+    if (disposed || !canAutoDownloadKind(targetKind)) return
+    await syncSettings()
+    if (disposed || !autoCheck || !autoHotUpdate) return
+    if (
+      state.status !== 'available' ||
+      state.updateKind !== targetKind ||
+      state.latest !== targetVersion
+    ) {
+      return
+    }
+    if (targetKind === 'hot' && activeHotManifest?.version !== targetVersion) return
+    let serverState = null
+    try {
+      serverState = await getServerState()
+    } catch {
+      serverState = null
+    }
+    if (
+      serverState &&
+      typeof serverState === 'object' &&
+      serverState.ok !== false &&
+      (isQueueBusy(serverState) || hasActiveJobs(serverState))
+    ) {
+      log.info(`update_auto_download_deferred kind=${targetKind} version=${targetVersion} reason=busy`)
+      scheduleAutoDownload(targetKind, targetVersion, autoDownloadBusyRetryMs)
+      return
+    }
+    await download({ background: true })
+  }
 
   function emit() {
     try {
@@ -261,6 +359,10 @@ export async function createUpdater(options = {}) {
     autoUpdater.on('update-available', (info) => {
       activeHotManifest = null
       const latest = typeof info?.version === 'string' ? info.version : state.latest
+      const key = quitKeyOf('cold', latest)
+      if (declinedQuitKey && declinedQuitKey !== key) {
+        declinedQuitKey = null
+      }
       // 若当前正运行比冷包更新的热更业务包，不应提示倒退冷包（但通常冷包版本 >= 热更版本）。
       patch({
         latest,
@@ -274,6 +376,9 @@ export async function createUpdater(options = {}) {
         error: null,
       })
       transition('available', ` latest=${latest ?? ''}`)
+      if (latest && autoCheck && autoHotUpdate) {
+        scheduleAutoDownload('cold', latest)
+      }
     })
 
     autoUpdater.on('update-not-available', (info) => {
@@ -295,20 +400,24 @@ export async function createUpdater(options = {}) {
 
     autoUpdater.on('update-downloaded', (info) => {
       const latest = typeof info?.version === 'string' ? info.version : state.latest
+      resetAutoDownloadBackoff()
+      const autoQuit = shouldAutoEnableQuit('cold', latest)
       patch({
         latest,
         updateKind: 'cold',
         status: 'downloaded',
+        installOnQuit: autoQuit,
         checkedAt: state.checkedAt ?? new Date(now()).toISOString(),
         releaseName: typeof info?.releaseName === 'string' ? info.releaseName : state.releaseName,
         releaseNotes: info?.releaseNotes ?? state.releaseNotes,
         progress: null,
         error: null,
       })
-      transition('downloaded', ` latest=${latest ?? ''}`)
+      transition('downloaded', ` latest=${latest ?? ''}${autoQuit ? ' installOnQuit=true' : ''}`)
     })
 
     autoUpdater.on('error', (error) => {
+      if (activeDownloadBackground) return
       applyError(error, 'error')
     })
   }
@@ -324,6 +433,9 @@ export async function createUpdater(options = {}) {
     source = normalizedSource
     mirrorUrl = normalizedMirror
     if (!changed) return
+    clearAutoDownloadTimer()
+    resetAutoDownloadBackoff()
+    declinedQuitKey = null
     activeHotManifest = null
     if (autoUpdater) {
       try {
@@ -362,6 +474,8 @@ export async function createUpdater(options = {}) {
     }
     if (settings && typeof settings === 'object') {
       autoCheck = settings.updateCheck !== false
+      autoHotUpdate = settings.autoHotUpdate !== false
+      if (!autoCheck || !autoHotUpdate) clearAutoDownloadTimer()
       applySource(settings.updateSource, settings.updateMirrorUrl)
     }
     return autoCheck
@@ -461,11 +575,18 @@ export async function createUpdater(options = {}) {
           if (hotOutcome?.status === 'available' && hotOutcome.manifest) {
             const manifest = hotOutcome.manifest
             activeHotManifest = manifest
+            const hotQuitKey = quitKeyOf('hot', manifest.version)
+            if (declinedQuitKey && declinedQuitKey !== hotQuitKey) {
+              declinedQuitKey = null
+            }
             const alreadyReady = bundleManager?.isBundleReady?.(manifest.version) === true
+            if (alreadyReady) clearAutoDownloadTimer()
+            const autoQuit = alreadyReady && shouldAutoEnableQuit('hot', manifest.version)
             patch({
               latest: manifest.version,
               updateKind: 'hot',
               status: alreadyReady ? 'downloaded' : 'available',
+              installOnQuit: autoQuit,
               checkedAt: new Date(now()).toISOString(),
               releaseName: manifest.releaseName || manifest.bundle.tag,
               releaseNotes: manifest.releaseNotes ?? null,
@@ -473,10 +594,17 @@ export async function createUpdater(options = {}) {
               progress: null,
               error: null,
             })
-            transition(alreadyReady ? 'downloaded' : 'available', ` latest=${manifest.version}`)
+            transition(
+              alreadyReady ? 'downloaded' : 'available',
+              ` latest=${manifest.version}${autoQuit ? ' installOnQuit=true' : ''}`,
+            )
+            if (!alreadyReady && autoCheck && autoHotUpdate) {
+              scheduleAutoDownload('hot', manifest.version)
+            }
             return state
           }
 
+          clearAutoDownloadTimer()
           activeHotManifest = null
           return runColdCheck(hotOutcome)
         }
@@ -497,63 +625,119 @@ export async function createUpdater(options = {}) {
     return state
   }
 
-  async function download() {
+  async function download({ background = false } = {}) {
     if (disposed || !updaterEnabled) return state
-    if (downloadInFlight) return downloadInFlight
+    if (downloadInFlight) {
+      if (!background) activeDownloadBackground = false
+      return downloadInFlight
+    }
     if (state.status === 'downloading' || state.status === 'applying') return state
     // 下载失败后允许直接从 error 重试；检查失败（没有待下载版本）仍拒绝。
+    // 后台预下载绝不自动从 error 状态重试。
     const retryAfterError =
+      !background &&
       state.status === 'error' &&
       state.hasUpdate === true &&
       typeof state.latest === 'string' &&
       state.latest.length > 0
     if (state.status !== 'available' && !retryAfterError) return state
 
-    lastProgress = { percent: -1, at: 0 }
-
     const isHot = state.updateKind === 'hot' && activeHotManifest && hotUpdater && canHotUpdate
     if (!isHot && (!autoUpdater || !canColdUpdate)) return state
 
+    clearAutoDownloadTimer()
+    lastProgress = { percent: -1, at: 0 }
+    activeDownloadBackground = Boolean(background)
+    const targetManifest = isHot ? activeHotManifest : null
+    const targetKind = isHot ? 'hot' : 'cold'
+    const targetVersion = isHot ? targetManifest.version : state.latest
+
     const task = Promise.resolve()
       .then(async () => {
-        if (isHot) {
+        if (isHot && targetManifest) {
           patch({
             status: 'downloading',
-            progress: { percent: 0, transferred: 0, total: activeHotManifest.bundle.size, bytesPerSecond: 0 },
+            progress: { percent: 0, transferred: 0, total: targetManifest.bundle.size, bytesPerSecond: 0 },
             error: null,
           })
           await hotUpdater.download({
-            manifest: activeHotManifest,
+            manifest: targetManifest,
             source,
             mirrorUrl,
             allowInsecure: Boolean(policy.forcedDev),
             onProgress: emitProgress,
           })
+          if (disposed || activeHotManifest?.version !== targetManifest.version) {
+            return state
+          }
+          resetAutoDownloadBackoff()
+          const autoQuit = shouldAutoEnableQuit('hot', targetManifest.version)
           patch({
-            latest: activeHotManifest.version,
+            latest: targetManifest.version,
             updateKind: 'hot',
             status: 'downloaded',
+            installOnQuit: autoQuit,
             progress: null,
             error: null,
           })
-          transition('downloaded', ` latest=${activeHotManifest.version}`)
+          transition('downloaded', ` latest=${targetManifest.version}${autoQuit ? ' installOnQuit=true' : ''}`)
           return state
         }
         await autoUpdater.downloadUpdate()
         return state
       })
       .catch((error) => {
+        if (activeDownloadBackground && targetVersion) {
+          const code = classifyUpdateError(error, 'unknown')
+          const failures =
+            autoDownloadBackoff.version === targetVersion
+              ? autoDownloadBackoff.failures + 1
+              : 1
+          const delay = Math.min(
+            AUTO_DOWNLOAD_BACKOFF_MAX_MS,
+            autoDownloadBackoffBaseMs * 3 ** (failures - 1),
+          )
+          autoDownloadBackoff = {
+            version: targetVersion,
+            failures,
+            nextRetryAt: now() + delay,
+          }
+          log.warn(
+            `update_auto_download_failed kind=${targetKind} version=${targetVersion} code=${code} ` +
+              `failures=${failures} retryInMs=${delay} msg=${sanitizeUpdaterLog(error?.message ?? error)}`,
+          )
+          if (
+            !disposed &&
+            state.updateKind === targetKind &&
+            state.latest === targetVersion &&
+            (!isHot || activeHotManifest?.version === targetVersion)
+          ) {
+            patch({
+              status: 'available',
+              progress: null,
+              error: null,
+            })
+            transition('auto_download_deferred', ` kind=${targetKind} code=${code}`)
+          }
+          return state
+        }
         applyError(error, 'download_failed')
         return state
       })
       .finally(() => {
-        if (downloadInFlight === task) downloadInFlight = null
+        if (downloadInFlight === task) {
+          downloadInFlight = null
+          activeDownloadBackground = false
+        }
       })
     downloadInFlight = task
     try {
       await task
     } finally {
-      if (downloadInFlight === task) downloadInFlight = null
+      if (downloadInFlight === task) {
+        downloadInFlight = null
+        activeDownloadBackground = false
+      }
     }
     return state
   }
@@ -588,6 +772,9 @@ export async function createUpdater(options = {}) {
       try {
         const res = await onHotInstallReady(targetVersion)
         if (res?.ok) {
+          clearAutoDownloadTimer()
+          resetAutoDownloadBackoff()
+          declinedQuitKey = null
           activeHotManifest = null
           patch({
             current: targetVersion,
@@ -632,6 +819,14 @@ export async function createUpdater(options = {}) {
   function setInstallOnQuit(value) {
     const next = value === true
     if (next && state.status !== 'downloaded') return state
+    const key = quitKeyOf(state.updateKind, state.latest)
+    if (key) {
+      if (!next) {
+        declinedQuitKey = key
+      } else if (declinedQuitKey === key) {
+        declinedQuitKey = null
+      }
+    }
     patch({ installOnQuit: next })
     log.info(`update_install_on_quit value=${next} kind=${state.updateKind ?? 'cold'}`)
     return state
@@ -651,6 +846,8 @@ export async function createUpdater(options = {}) {
 
   /** 主进程发生热更自动回滚时刷新更新器状态并向渲染进程广播回滚提示。 */
   function onHotRollback(rollbackNotice) {
+    clearAutoDownloadTimer()
+    resetAutoDownloadBackoff()
     activeHotManifest = null
     patch({
       latest: activeBundleVersion(),
@@ -699,6 +896,7 @@ export async function createUpdater(options = {}) {
 
   function dispose() {
     disposed = true
+    clearAutoDownloadTimer()
     if (firstTimer) clearTimeout(firstTimer)
     if (intervalTimer) clearInterval(intervalTimer)
     firstTimer = null
@@ -710,6 +908,7 @@ export async function createUpdater(options = {}) {
     const settings = await getSettings()
     if (settings && typeof settings === 'object') {
       autoCheck = settings.updateCheck !== false
+      autoHotUpdate = settings.autoHotUpdate !== false
       applySource(settings.updateSource, settings.updateMirrorUrl)
     }
   } catch {
@@ -720,6 +919,7 @@ export async function createUpdater(options = {}) {
     policy,
     getState: () => state,
     isAutoCheckEnabled: () => autoCheck,
+    isAutoHotUpdateEnabled: () => autoHotUpdate,
     check,
     download,
     install,

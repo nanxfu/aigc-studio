@@ -11,7 +11,7 @@
  *  - LLM Key 永不回传原文，只回 `hasApiKey` / `apiKeySource`；
  *  - 日志只记字段名与结果，不记请求体原文；
  *  - 工作区字段（若用户显式提交）委托 WorkspaceManager，与 `/api/workspace` 同一套校验；
- *  - `update` 段（updateCheck / updateSource / updateMirrorUrl）由 app-config 严格校验后落盘，
+ *  - `update` 段（updateCheck / autoHotUpdate / updateSource / updateMirrorUrl）由 app-config 严格校验后落盘，
  *    保存成功后回调 `onUpdateChanged`，让服务端只读检查器立即按新源排期。
  */
 

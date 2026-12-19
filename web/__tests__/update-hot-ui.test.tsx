@@ -31,9 +31,30 @@ describe('UpdateEntry hot & cold UI', () => {
       status: 'downloaded',
     })
 
+    expect(screen.getByRole('button', { name: '应用 v0.25.1' })).toBeInTheDocument()
+    expect(screen.getByText('热更新已就绪，可立即应用')).toBeInTheDocument()
+    expect(screen.getByText('退出后自动应用（下次打开生效）')).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: '快速应用更新（约 2 秒）' })).toBeInTheDocument()
     expect(screen.getByText('仅重启本地服务并重载界面，无需退出或运行安装程序。')).toBeInTheDocument()
     expect(screen.queryByText(/便携版不支持应用内更新/)).not.toBeInTheDocument()
+  })
+
+  it('shows auto-apply-on-quit status when hot update is queued for next launch', () => {
+    renderEntry(tZh, {
+      mode: 'readonly',
+      form: 'portable',
+      canAutoUpdate: false,
+      canHotUpdate: true,
+      updateKind: 'hot',
+      current: '0.25.0',
+      latest: '0.25.2',
+      status: 'downloaded',
+      installOnQuit: true,
+    })
+
+    expect(screen.getByRole('button', { name: '应用 v0.25.2' })).toBeInTheDocument()
+    expect(screen.getByText('热更新已就绪，将在下次退出后自动应用')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox')).toBeChecked()
   })
 
   it('keeps readonly release-page CTA when portable receives a cold ABI update', () => {

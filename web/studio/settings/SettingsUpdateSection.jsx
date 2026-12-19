@@ -48,7 +48,12 @@ function lastCheckedText(checkedAt, language) {
 export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStateChange = null }) {
   const update = useUpdate()
   const saveSettingsMutation = useSaveAppSettingsMutation()
-  const settings = view?.update ?? { updateCheck: false, updateSource: 'github', updateMirrorUrl: '' }
+  const settings = view?.update ?? {
+    updateCheck: false,
+    autoHotUpdate: true,
+    updateSource: 'github',
+    updateMirrorUrl: '',
+  }
   const saving = saveSettingsMutation.isPending
   const [error, setError] = React.useState(null)
   const [sourceDraft, setSourceDraft] = React.useState(settings.updateSource || 'github')
@@ -101,6 +106,20 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
 
   function toggleAutoCheck() {
     void saveUpdatePatch({ updateCheck: !settings.updateCheck })
+  }
+
+  async function toggleAutoHotUpdate() {
+    const next = settings.autoHotUpdate === false
+    const ok = await saveUpdatePatch({ autoHotUpdate: next })
+    if (
+      ok &&
+      !next &&
+      state?.updateKind === 'hot' &&
+      state?.status === 'downloaded' &&
+      state?.installOnQuit === true
+    ) {
+      await update.setInstallOnQuit(false)
+    }
   }
 
   function chooseSource(nextSource) {
@@ -215,6 +234,21 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
       </div>
 
       <div className="ofs-settings-row">
+        <div className="ofs-settings-label-row">
+          <span className="ofs-settings-label">{t('settings.update.autoHot.label')}</span>
+          <SettingsSwitch
+            label={t('settings.update.autoHot.label')}
+            checked={settings.autoHotUpdate !== false}
+            disabled={saving || !settings.updateCheck}
+            onChange={toggleAutoHotUpdate}
+            onText={t('settings.update.autoHot.on')}
+            offText={t('settings.update.autoHot.off')}
+          />
+        </div>
+        <p className="ofs-settings-hint">{t('settings.update.autoHot.hint')}</p>
+      </div>
+
+      <div className="ofs-settings-row">
         <span className="ofs-settings-label">{t('settings.update.source.label')}</span>
         <div className="ofs-settings-options" role="radiogroup" aria-label={t('settings.update.source.label')}>
           {['github', 'custom'].map((id) => (
@@ -293,7 +327,11 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
               disabled={update.busy}
               onChange={() => update.setInstallOnQuit(!(state.installOnQuit === true))}
             />
-            <span>{t('studio.update.action.installOnQuit')}</span>
+            <span>
+              {t(state.updateKind === 'hot'
+                ? 'studio.update.action.applyHotOnQuit'
+                : 'studio.update.action.installOnQuit')}
+            </span>
           </label>
         </div>
       ) : null}

@@ -536,6 +536,21 @@
   background: color-mix(in oklab, var(--ofs-warn) 24%, var(--ofs-surface));
 }
 
+.ofs-update-ready-pill {
+  padding: 2px 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  border-color: color-mix(in oklab, var(--ofs-accent) 55%, var(--ofs-line));
+  background: color-mix(in oklab, var(--ofs-accent) 14%, var(--ofs-surface));
+  color: var(--ofs-text);
+  white-space: nowrap;
+}
+
+.ofs-update-ready-pill:hover:not(:disabled) {
+  border-color: var(--ofs-accent);
+  background: color-mix(in oklab, var(--ofs-accent) 24%, var(--ofs-surface));
+}
+
 .ofs-update-entry-dot {
   position: absolute;
   top: 5px;

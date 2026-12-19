@@ -21,6 +21,7 @@ import { createUpdater } from '../electron/updater.mjs'
 import { createBundleManager } from '../electron/updater/bundle-manager.mjs'
 import { createHotUpdater } from '../electron/updater/hot-updater.mjs'
 import { resolveInstallForm } from '../electron/updater/policy.mjs'
+import { SHELL_ABI } from '../electron/updater/shell-abi.mjs'
 import { signHotManifest } from '../electron/updater/signing-keys.mjs'
 import { createTarGz } from '../electron/updater/tar.mjs'
 import { canInstallNow, normalizeUpdateState } from '../shared/update-state.js'
@@ -147,8 +148,8 @@ await check('Portable 热更双轨全链路：检查 → 下载 → 护栏拦截
       schema: 1,
       channel: 'stable',
       version: '0.25.1',
-      minShellAbi: 1,
-      maxShellAbi: 1,
+      minShellAbi: SHELL_ABI,
+      maxShellAbi: SHELL_ABI,
       releaseDate: '2026-12-20T00:00:00.000Z',
       releaseName: 'hot-v0.25.1',
       releaseNotes: '- 快速热更新验证',
@@ -253,8 +254,8 @@ await check('安全拦截：篡改 hot-manifest 签名立即报 signature 且绝
       schema: 1,
       channel: 'stable',
       version: '0.25.2',
-      minShellAbi: 1,
-      maxShellAbi: 1,
+      minShellAbi: SHELL_ABI,
+      maxShellAbi: SHELL_ABI,
       releaseDate: '2026-12-20T00:00:00.000Z',
       releaseName: 'hot-v0.25.2',
       releaseNotes: null,
@@ -494,6 +495,238 @@ await check('web/logic/update 动作派生与状态归一扩展（applying / hot
     status: 'downloaded',
   })
   assert.equal(installActionKey(coldState), 'studio.update.action.installNow')
+})
+
+await check('热更新后台静默预下载：默认开启自动准备与退出应用、取消保留、关闭开关、失败退避、繁忙延后与 dispose', async () => {
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  const makeManifest = (version, shellAbi = 1) => ({
+    schema: 1,
+    channel: 'stable',
+    version,
+    minShellAbi: shellAbi,
+    maxShellAbi: shellAbi,
+    releaseDate: '2026-12-20T00:00:00.000Z',
+    releaseName: `hot-v${version}`,
+    releaseNotes: `- 自动预下载 ${version}`,
+    bundle: {
+      tag: `hot-v${version}`,
+      fileName: `aigc-studio-bundle-${version}.tar.gz`,
+      size: 1024,
+      sha512: 'a'.repeat(86) + '==',
+    },
+  })
+
+  const makePortablePolicy = () => ({
+    form: 'portable',
+    mode: 'readonly',
+    canAutoUpdate: false,
+    canColdUpdate: false,
+    canHotUpdate: true,
+    forcedDev: false,
+    feedUrl: '',
+  })
+
+  // 1) 默认 autoHotUpdate=true：check() 立即返回 available，随后后台预下载并置 installOnQuit=true；
+  //    用户取消退出应用后，同一版本再次 check() 不覆盖用户决定；出现更高版本时重新开启。
+  {
+    let currentManifest = makeManifest('0.25.2')
+    const readyVersions = new Set()
+    let downloadCalls = 0
+    const fakeBm = {
+      getActiveVersion: () => '0.25.0',
+      getShellAbi: () => 1,
+      getLastRollbackNotice: () => null,
+      isBundleReady: (v) => readyVersions.has(v),
+    }
+    const fakeHot = {
+      check: async () => ({ status: 'available', manifest: currentManifest }),
+      download: async ({ manifest }) => {
+        downloadCalls += 1
+        readyVersions.add(manifest.version)
+        return { version: manifest.version }
+      },
+    }
+    const updater = await createUpdater({
+      policy: makePortablePolicy(),
+      bundleManager: fakeBm,
+      hotUpdater: fakeHot,
+      currentVersion: '0.25.0',
+      log: silentLog,
+      autoDownloadDelayMs: 20,
+      getSettings: async () => ({ updateCheck: true, updateSource: 'github', updateMirrorUrl: '' }),
+      getServerState: async () => ({ ok: true, at: Date.now(), session: { state: 'absent' }, queue: { running: false, pending: 0 }, jobs: [] }),
+    })
+    try {
+      const checked = await updater.check()
+      assert.equal(checked.status, 'available')
+      assert.equal(updater.isAutoHotUpdateEnabled(), true)
+
+      await sleep(80)
+      assert.equal(downloadCalls, 1)
+      assert.equal(updater.getState().status, 'downloaded')
+      assert.equal(updater.getState().installOnQuit, true)
+
+      // 用户手动取消退出应用，再 check 同版本必须保留 false
+      updater.setInstallOnQuit(false)
+      assert.equal(updater.getState().installOnQuit, false)
+      const recheckedSame = await updater.check({ manual: true })
+      assert.equal(recheckedSame.status, 'downloaded')
+      assert.equal(recheckedSame.installOnQuit, false)
+
+      // 新版本已就绪时应重新启用退出应用
+      currentManifest = makeManifest('0.25.3')
+      readyVersions.add('0.25.3')
+      const recheckedNew = await updater.check({ manual: true })
+      assert.equal(recheckedNew.status, 'downloaded')
+      assert.equal(recheckedNew.latest, '0.25.3')
+      assert.equal(recheckedNew.installOnQuit, true)
+    } finally {
+      updater.dispose()
+    }
+  }
+
+  // 2) autoHotUpdate=false：不发起后台预下载
+  {
+    let downloadCalls = 0
+    const updater = await createUpdater({
+      policy: makePortablePolicy(),
+      bundleManager: {
+        getActiveVersion: () => '0.25.0',
+        getShellAbi: () => 1,
+        getLastRollbackNotice: () => null,
+        isBundleReady: () => false,
+      },
+      hotUpdater: {
+        check: async () => ({ status: 'available', manifest: makeManifest('0.25.4') }),
+        download: async () => { downloadCalls += 1 },
+      },
+      currentVersion: '0.25.0',
+      log: silentLog,
+      autoDownloadDelayMs: 20,
+      getSettings: async () => ({ updateCheck: true, autoHotUpdate: false, updateSource: 'github', updateMirrorUrl: '' }),
+    })
+    try {
+      const checked = await updater.check()
+      assert.equal(checked.status, 'available')
+      assert.equal(updater.isAutoHotUpdateEnabled(), false)
+      await sleep(80)
+      assert.equal(downloadCalls, 0)
+    } finally {
+      updater.dispose()
+    }
+  }
+
+  // 3) 后台下载失败：不标红（回到 available），退避窗口内不重触发，手动下载可绕过退避并报错
+  {
+    let nowMs = 100_000
+    let downloadCalls = 0
+    const updater = await createUpdater({
+      policy: makePortablePolicy(),
+      bundleManager: {
+        getActiveVersion: () => '0.25.0',
+        getShellAbi: () => 1,
+        getLastRollbackNotice: () => null,
+        isBundleReady: () => false,
+      },
+      hotUpdater: {
+        check: async () => ({ status: 'available', manifest: makeManifest('0.25.5') }),
+        download: async () => {
+          downloadCalls += 1
+          throw Object.assign(new Error('HTTP 503'), { status: 503 })
+        },
+      },
+      currentVersion: '0.25.0',
+      log: silentLog,
+      now: () => nowMs,
+      autoDownloadDelayMs: 15,
+      autoDownloadBackoffBaseMs: 60_000,
+      getSettings: async () => ({ updateCheck: true, autoHotUpdate: true, updateSource: 'github', updateMirrorUrl: '' }),
+      getServerState: async () => ({ ok: true, at: nowMs, session: { state: 'absent' }, queue: { running: false, pending: 0 }, jobs: [] }),
+    })
+    try {
+      await updater.check()
+      await sleep(60)
+      assert.equal(downloadCalls, 1)
+      assert.equal(updater.getState().status, 'available')
+      assert.equal(updater.getState().error, null)
+
+      // 退避窗口内再 check 不应立即重下
+      nowMs += 10_000
+      await updater.check()
+      await sleep(60)
+      assert.equal(downloadCalls, 1)
+
+      // 手动下载绕过退避并如实暴露错误
+      const manualRes = await updater.download()
+      assert.equal(downloadCalls, 2)
+      assert.equal(manualRes.status, 'error')
+      assert.equal(manualRes.error.code, 'http_5xx')
+    } finally {
+      updater.dispose()
+    }
+  }
+
+  // 4) 队列繁忙时延后预下载；空闲后正常完成；dispose() 取消未触发定时器
+  {
+    let queueBusy = true
+    let downloadCalls = 0
+    const updater = await createUpdater({
+      policy: makePortablePolicy(),
+      bundleManager: {
+        getActiveVersion: () => '0.25.0',
+        getShellAbi: () => 1,
+        getLastRollbackNotice: () => null,
+        isBundleReady: () => false,
+      },
+      hotUpdater: {
+        check: async () => ({ status: 'available', manifest: makeManifest('0.25.6') }),
+        download: async () => { downloadCalls += 1 },
+      },
+      currentVersion: '0.25.0',
+      log: silentLog,
+      autoDownloadDelayMs: 15,
+      autoDownloadBusyRetryMs: 35,
+      getSettings: async () => ({ updateCheck: true, autoHotUpdate: true, updateSource: 'github', updateMirrorUrl: '' }),
+      getServerState: async () => ({ ok: true, at: Date.now(), session: { state: 'absent' }, queue: { running: queueBusy, pending: queueBusy ? 1 : 0 }, jobs: [] }),
+    })
+    try {
+      await updater.check()
+      await sleep(50)
+      assert.equal(downloadCalls, 0, '队列繁忙时应延后预下载')
+
+      queueBusy = false
+      await sleep(80)
+      assert.equal(downloadCalls, 1, '队列空闲后应自动完成预下载')
+      assert.equal(updater.getState().status, 'downloaded')
+      assert.equal(updater.getState().installOnQuit, true)
+    } finally {
+      updater.dispose()
+    }
+
+    let disposedCalls = 0
+    const disposedUpdater = await createUpdater({
+      policy: makePortablePolicy(),
+      bundleManager: {
+        getActiveVersion: () => '0.25.0',
+        getShellAbi: () => 1,
+        getLastRollbackNotice: () => null,
+        isBundleReady: () => false,
+      },
+      hotUpdater: {
+        check: async () => ({ status: 'available', manifest: makeManifest('0.25.7') }),
+        download: async () => { disposedCalls += 1 },
+      },
+      currentVersion: '0.25.0',
+      log: silentLog,
+      autoDownloadDelayMs: 40,
+      getSettings: async () => ({ updateCheck: true, autoHotUpdate: true, updateSource: 'github', updateMirrorUrl: '' }),
+    })
+    await disposedUpdater.check()
+    disposedUpdater.dispose()
+    await sleep(80)
+    assert.equal(disposedCalls, 0, 'dispose 后不应再触发后台预下载')
+  }
 })
 
 await check('buildDiagnosticArchive 包含 shellVersion / bundleVersion / shellAbi / hotUpdateActive / blacklistedBundles', async () => {

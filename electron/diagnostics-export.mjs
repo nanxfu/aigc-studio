@@ -121,6 +121,7 @@ function summarizeAppConfig(raw) {
     update: raw.update
       ? {
           updateCheck: raw.update.updateCheck ?? null,
+          autoHotUpdate: raw.update.autoHotUpdate ?? null,
           updateSource: raw.update.updateSource ?? '',
           hasMirrorUrl: Boolean(raw.update.updateMirrorUrl),
         }

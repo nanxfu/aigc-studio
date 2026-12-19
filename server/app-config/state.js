@@ -57,6 +57,7 @@ export const COMPUTE_KEYS = Object.freeze([
  */
 export const DEFAULT_UPDATE = Object.freeze({
   updateCheck: true,
+  autoHotUpdate: true,
   updateSource: 'github',
   updateMirrorUrl: '',
 })
@@ -232,6 +233,9 @@ export function normalizeUpdateSettings(raw, legacyUpdateCheck) {
     updateCheck: typeof value.updateCheck === 'boolean'
       ? value.updateCheck
       : typeof legacyUpdateCheck === 'boolean' ? legacyUpdateCheck : DEFAULT_UPDATE.updateCheck,
+    autoHotUpdate: typeof value.autoHotUpdate === 'boolean'
+      ? value.autoHotUpdate
+      : DEFAULT_UPDATE.autoHotUpdate,
     updateSource: fallbackSource,
     updateMirrorUrl: mirror ?? '',
   }
@@ -250,6 +254,12 @@ export function validateUpdatePatch(current, patch, options = {}) {
       return { ok: false, message: 'updateCheck 必须是布尔值' }
     }
     next.updateCheck = patch.updateCheck
+  }
+  if (hasOwn(patch, 'autoHotUpdate')) {
+    if (typeof patch.autoHotUpdate !== 'boolean') {
+      return { ok: false, message: 'autoHotUpdate 必须是布尔值' }
+    }
+    next.autoHotUpdate = patch.autoHotUpdate
   }
   if (hasOwn(patch, 'updateSource')) {
     if (!UPDATE_SOURCES.includes(patch.updateSource)) {

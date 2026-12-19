@@ -117,6 +117,7 @@ export function normalizeAppSettingsView(view) {
     },
     update: {
       updateCheck: update.updateCheck === true,
+      autoHotUpdate: update.autoHotUpdate !== false,
       updateSource: update.updateSource === 'custom' ? 'custom' : 'github',
       updateMirrorUrl: textOf(update.updateMirrorUrl),
     },

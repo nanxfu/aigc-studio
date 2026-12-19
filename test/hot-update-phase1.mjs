@@ -169,7 +169,8 @@ await check('下载地址拼接与 shellAbi 兼容性判断', () => {
     null,
   )
 
-  assert.equal(isShellAbiCompatible(1, 1, SHELL_ABI), true)
+  assert.equal(isShellAbiCompatible(SHELL_ABI, SHELL_ABI, SHELL_ABI), true)
+  assert.equal(isShellAbiCompatible(1, 1, 1), true)
   assert.equal(isShellAbiCompatible(1, 2, 1), true)
   assert.equal(isShellAbiCompatible(2, 2, 1), false)
   assert.equal(isShellAbiCompatible(2, 1, 1), false)

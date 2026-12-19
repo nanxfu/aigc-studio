@@ -95,7 +95,7 @@ export function applyPreferencesPatch(state, apiKey, patch) {
     if (!validated.ok) {
       return { ok: false, code: 'invalid_request', message: validated.message }
     }
-    for (const field of ['updateCheck', 'updateSource', 'updateMirrorUrl']) {
+    for (const field of ['updateCheck', 'autoHotUpdate', 'updateSource', 'updateMirrorUrl']) {
       if (validated.value[field] !== next.update[field]) {
         next.update[field] = validated.value[field]
         configDirty = true

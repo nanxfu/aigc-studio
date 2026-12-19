@@ -102,7 +102,14 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
     if (status === 'checking') return t('studio.update.status.checking')
     if (status === 'downloading') return t('studio.update.status.downloading')
     if (status === 'applying') return t('studio.update.status.applying')
-    if (status === 'downloaded') return t('studio.update.status.downloaded')
+    if (status === 'downloaded') {
+      if (state.updateKind === 'hot') {
+        return state.installOnQuit
+          ? t('studio.update.status.hotReadyOnQuit')
+          : t('studio.update.status.hotReady')
+      }
+      return t('studio.update.status.downloaded')
+    }
     if (state.hasUpdate) return updateAvailableText(t, state)
     if (status === 'up-to-date') {
       return formatText(t('studio.update.status.upToDate'), { version: state.latest || state.current || '—' })
@@ -147,6 +154,20 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
         <Icon name="download" size={16} className={checking || downloading || applying ? 'ofs-spin' : ''} />
         {state?.hasUpdate ? <span className="ofs-update-dot ofs-update-entry-dot" aria-hidden="true" /> : null}
       </button>
+      {!readonly && state?.updateKind === 'hot' && status === 'downloaded' && state?.latest ? (
+        <button
+          type="button"
+          className="ofs-chip ofs-update-ready-pill"
+          disabled={busy}
+          onClick={async () => {
+            const res = await update.install()
+            if (!res?.ok) setOpen(true)
+          }}
+          title={t('studio.update.action.applyHotNow')}
+        >
+          {formatText(t('studio.update.action.applyHotPill'), { version: state.latest })}
+        </button>
+      ) : null}
       {state?.hasUpdate && readonly && state?.releaseUrl ? (
         <button
           type="button"
@@ -213,7 +234,11 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
                   onChange={toggleInstallOnQuit}
                   disabled={busy}
                 />
-                <span>{t('studio.update.action.installOnQuit')}</span>
+                <span>
+                  {t(state.updateKind === 'hot'
+                    ? 'studio.update.action.applyHotOnQuit'
+                    : 'studio.update.action.installOnQuit')}
+                </span>
               </label>
             ) : null}
 

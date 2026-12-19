@@ -144,6 +144,11 @@ export function updateStatusKey(state) {
   if (state.status === 'error') return 'studio.update.status.error'
   // `up-to-date` 在词典里按驼峰命名（与其它状态统一由 t() 读取）。
   if (state.status === 'up-to-date') return 'studio.update.status.upToDate'
+  if (state.status === 'downloaded' && state.updateKind === 'hot') {
+    return state.installOnQuit
+      ? 'studio.update.status.hotReadyOnQuit'
+      : 'studio.update.status.hotReady'
+  }
   return `studio.update.status.${state.status}`
 }
 

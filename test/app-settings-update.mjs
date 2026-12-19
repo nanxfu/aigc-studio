@@ -4,7 +4,7 @@
  *
  * 覆盖（docs/M2_8_RELEASE_AND_UPDATER_SPEC.md §3.5/§3.7）：
  *  - GET /api/app-settings 返回 update 段（默认关闭、GitHub 源）；
- *  - POST 可持久化 updateCheck / updateSource / updateMirrorUrl，保存后重启进程仍能读回；
+ *  - POST 可持久化 updateCheck / autoHotUpdate / updateSource / updateMirrorUrl，保存后重启进程仍能读回；
  *  - 非法枚举 / 非 https / userinfo / query / 超长 URL / custom 缺镜像 → 400；
  *  - 旧 compute.updateCheck 一次性迁移到 update.updateCheck（写回后 compute 不再保留）；
  *  - 保存 update 后触发 onUpdateChanged 回调（服务端只读检查器立即按新源排期）。
@@ -59,13 +59,14 @@ function postUpdate(origin, update) {
 }
 
 try {
-  await check('GET：默认 update 段为「开启自动检查 + GitHub 源 + 空镜像」', async () => {
+  await check('GET：默认 update 段为「开启自动检查 + 开启自动热更新 + GitHub 源 + 空镜像」', async () => {
     const { host } = await makeHost()
     try {
       const res = await json(host.origin, '/api/app-settings')
       assert.equal(res.status, 200)
       assert.deepEqual(res.body.settings.update, {
         updateCheck: true,
+        autoHotUpdate: true,
         updateSource: 'github',
         updateMirrorUrl: '',
       })
@@ -74,23 +75,26 @@ try {
     }
   })
 
-  await check('POST：开启自动检查 + 自定义镜像，地址去尾斜杠并持久化', async () => {
+  await check('POST：开启自动检查 + 关闭自动热更 + 自定义镜像，地址去尾斜杠并持久化', async () => {
     const { host, appConfig, dataDir, calls } = await makeHost()
     try {
       const saved = await postUpdate(host.origin, {
         updateCheck: true,
+        autoHotUpdate: false,
         updateSource: 'custom',
         updateMirrorUrl: ' https://mirror.example.com/aigc-studio/ ',
       })
       assert.equal(saved.status, 200)
       assert.deepEqual(saved.body.settings.update, {
         updateCheck: true,
+        autoHotUpdate: false,
         updateSource: 'custom',
         updateMirrorUrl: 'https://mirror.example.com/aigc-studio',
       })
       assert.equal(calls.updateChanged, 1, '保存 update 后应通知检查器刷新')
       assert.deepEqual(appConfig.getUpdate(), {
         updateCheck: true,
+        autoHotUpdate: false,
         updateSource: 'custom',
         updateMirrorUrl: 'https://mirror.example.com/aigc-studio',
       })
@@ -100,11 +104,13 @@ try {
       await reopened.whenReady()
       assert.deepEqual(reopened.getUpdate(), {
         updateCheck: true,
+        autoHotUpdate: false,
         updateSource: 'custom',
         updateMirrorUrl: 'https://mirror.example.com/aigc-studio',
       })
       const raw = JSON.parse(await readFile(join(dataDir, 'app-config.json'), 'utf8'))
       assert.equal(raw.update.updateCheck, true)
+      assert.equal(raw.update.autoHotUpdate, false)
       assert.equal(raw.update.updateSource, 'custom')
       assert.equal(Object.hasOwn(raw.compute ?? {}, 'updateCheck'), false, 'compute 不应再保留 updateCheck')
     } finally {
@@ -117,6 +123,7 @@ try {
     try {
       const cases = [
         { updateCheck: 'yes' },
+        { autoHotUpdate: 'yes' },
         { updateSource: 'ftp' },
         { updateMirrorUrl: 'http://mirror.example.com' },
         { updateMirrorUrl: 'https://user:pass@mirror.example.com' },
@@ -132,6 +139,7 @@ try {
       // 失败请求不能改动已落盘配置。
       assert.deepEqual(appConfig.getUpdate(), {
         updateCheck: true,
+        autoHotUpdate: true,
         updateSource: 'github',
         updateMirrorUrl: '',
       })
@@ -155,6 +163,7 @@ try {
     await appConfig.whenReady()
     assert.deepEqual(appConfig.getUpdate(), {
       updateCheck: true,
+      autoHotUpdate: true,
       updateSource: 'github',
       updateMirrorUrl: '',
     })
@@ -167,6 +176,7 @@ try {
     const migrated = JSON.parse(await readFile(join(dataDir, 'app-config.json'), 'utf8'))
     assert.deepEqual(migrated.update, {
       updateCheck: true,
+      autoHotUpdate: true,
       updateSource: 'github',
       updateMirrorUrl: '',
     })
