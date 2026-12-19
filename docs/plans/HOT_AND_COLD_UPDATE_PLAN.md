@@ -1,10 +1,10 @@
 # 热更新 + 冷更新混合架构设计方案
 
 > **定位**：在现有 M2.8 `electron-updater`（NSIS + `.blockmap` 差分冷更新）基础上，引入独立的轻量热更新通道，形成「**业务变更走独立热更通道、壳层/原生变更走 GitHub 冷更通道**」的双轨更新体系。本文作为 coding agent 分阶段执行的唯一权威设计规格；现有冷更新基线见 [`M2_8_RELEASE_AND_UPDATER_SPEC.md`](./M2_8_RELEASE_AND_UPDATER_SPEC.md)。
-> **基线**：`0.24.1`；Electron 44 / electron-builder 26；`asar: false`；`ServerHost` 独立子进程架构（`ELECTRON_RUN_AS_NODE=1`）；Windows NSIS + Portable；GitHub Releases + Cloudflare Pages（`https://aigc-studio-8rj.pages.dev`）+ 自定义 HTTPS 镜像源。
-> **规划日期**：2026-12-15（已定稿：采用**独立纯热更通道**方案）。
-> **实施状态**：核心代码、Ed25519 验签工具链、离线单测与 `.github/workflows/hot-release.yml` 已在提交 `088efca` 落地；当前待发出首个包含 `SHELL_ABI = 1` 的冷更 `v*` 基线包，并完成 GitHub Secrets（`HOT_UPDATE_SIGNING_PRIVATE_KEY` 及可选 `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`）配置与干净 Windows 环境双轨 E2E 验收。
-> **一句话结论**：采用**清单与冷包彻底隔离的独立热更通道**——热更清单 `hot-manifest.json` 托管在现有 Cloudflare Pages（`https://aigc-studio-8rj.pages.dev/updates/hot-manifest.json`），热更包 `aigc-studio-bundle-<version>.tar.gz` 托管在 GitHub 独立 Tag（`hot-v<version>`，且显式 `--latest=false` 不污染 `releases/latest`）。客户端用内置 Ed25519 公钥验签后落盘至 `<userData>/bundles/`，通过目录联接（Junction）复用壳层 `node_modules`，实现**不退壳、不跑 NSIS、可原子回滚、便携版同样可用**的秒级热更新；涉及 Electron 壳层、原生依赖或内置引擎的变更则通过 `shellAbi` 强门禁走原有冷更新。
+> **基线**：`0.24.1` 立项；`v0.25.0`（2026-12-17）发出首个 `SHELL_ABI = 1` 冷更基线；`hot-v0.25.1`（2026-12-17，`444d4a9`）验证独立热更通道；本轮（2026-12-18）落地热更新后台静默预下载与退出后自动应用（`update.autoHotUpdate`），并将 `SHELL_ABI` 递增至 **`2`**。Electron 44 / electron-builder 26；`asar: false`；`ServerHost` 独立子进程架构（`ELECTRON_RUN_AS_NODE=1`）；Windows NSIS + Portable；GitHub Releases + Cloudflare Pages（`https://aigc-studio-8rj.pages.dev`）+ 自定义 HTTPS 镜像源。
+> **规划日期**：2026-12-15（2026-12-18 更新：`autoHotUpdate` 默认开启 + `SHELL_ABI = 2`）。
+> **实施状态**：核心代码、Ed25519 验签工具链、离线单测、`.github/workflows/hot-release.yml` 与 3 项 GitHub Secrets（`HOT_UPDATE_SIGNING_PRIVATE_KEY`、`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`）均已就绪，`v0.25.0`（冷基线）与 `hot-v0.25.1`（热更 Tag）已推送。当前工作区已完成「热更新后台静默预下载 + 退出后自动应用」（`update.autoHotUpdate`）及 `SHELL_ABI = 2` 递增，**待提交并走下一轮冷更 `v*` 发版 + 干净 Windows 环境双轨 E2E 验收**。
+> **一句话结论**：采用**清单与冷包彻底隔离的独立热更通道**——热更清单 `hot-manifest.json` 托管在现有 Cloudflare Pages（`https://aigc-studio-8rj.pages.dev/updates/hot-manifest.json`），热更包 `aigc-studio-bundle-<version>.tar.gz` 托管在 GitHub 独立 Tag（`hot-v<version>`，且显式 `--latest=false` 不污染 `releases/latest`）。客户端用内置 Ed25519 公钥验签后落盘至 `<userData>/bundles/`，通过目录联接（Junction）复用壳层 `node_modules`，自 `SHELL_ABI = 2` 起**默认后台静默预下载热更包并在下次退出后自动生效**（顶栏同步露出「应用 vX.Y.Z」快捷胶囊）；涉及 Electron 壳层、原生依赖或内置引擎的变更则通过 `shellAbi` 强门禁走原有冷更新。
 
 ---
 
@@ -18,7 +18,7 @@
 
 ### 0.2 明确不做
 
-- **不做静默下载、静默热切**：延续 M2.8 原则——自动检查可开启，但下载与生效必须由用户显式确认（或用户明确选择「退出时生效」），且必须通过现有 `canInstallNow` 防烧额度护栏。
+- **不做冷安装包静默下载、不做运行期静默热切**：冷安装包（`electron-updater` NSIS）延续 M2.8 原则，下载与安装均需用户确认。业务热更新自 `SHELL_ABI = 2` 起默认开启后台静默预下载与「下次退出后自动应用」（可通过 `update.autoHotUpdate = false` 关闭），但**绝不在运行期间强杀 `ServerHost` 或突然重载窗口**；无论是手动点击立即应用还是退出时激活，都必须通过现有 `canInstallNow` / `isSessionActive` 防烧额度护栏。
 - **不做前端与后端拆分热更**：`dist/web/` 与 `server/`、`shared/`、`worker/`、`models/`、`mcp/` 必须作为同一份原子业务包一起切换，杜绝前后端 API / 协议版本错配。
 - **不做原地覆盖 `resources/app/`**：安装目录视为只读基线，永不原地覆写，避免 Windows 权限/文件锁问题并保证随时可回退至基线。
 - **不引入外部运行时依赖**：解压、哈希、Ed25519 验签全部基于 Node 内置 `node:crypto`、`node:zlib`（或现有轻量依赖）实现，不增加原生编译模块。
@@ -46,7 +46,12 @@
 
 ### 1.2 `SHELL_ABI` 门禁契约
 
-在 `electron/updater/shell-abi.mjs`（以及打包产物元信息）中维护单调递增整数 `SHELL_ABI`（初始值 `1`），并在 CI 中由校验脚本自动守护：
+在 `electron/updater/shell-abi.mjs`（以及打包产物元信息）中维护单调递增整数 `SHELL_ABI`（初始值 `1`，当前 **`2`**），并在 CI 中由校验脚本自动守护：
+
+| `SHELL_ABI` | 对应版本 / 节点 | 变更说明 |
+| :--- | :--- | :--- |
+| `1` | `v0.25.0`（2026-12-17） | 首个冷/热双轨壳层基线，引入 `electron/updater/**` 与环境变量注入 |
+| `2` | 待发冷更 `v*`（2026-12-18 合入工作区） | `electron/updater.mjs` 支持热更后台静默预下载、退避与退出自动应用，`electron/diagnostics-export.mjs` 透出 `autoHotUpdate` |
 
 **必须递增 `SHELL_ABI`（即必须发冷更新）的场景**：
 1. `electron/**` 下任意文件发生行为或 IPC 契约变更（尤其是 `preload.cjs`、`native-bridge.mjs`、`server-host.mjs`、`main.mjs` 环境变量契约）；
@@ -232,7 +237,12 @@ if (activeBundle && activeBundle.shellAbi === CURRENT_SHELL_ABI && isNewerVersio
 9. 新服务稳定运行满 30 秒（复用 RESTART_COUNTER_RESET_MS 思路）后，提交 state.active = version、清空 state.pending、保留最多 1 个 previous 供回滚，并清理更老目录。
 ```
 
-> **关于「退出时更新」**：若用户选择了 `installOnQuit`，对于热更包无需拉起 NSIS，只需在 `before-quit` 阶段将 `state.pending` 写入磁盘（标记 `activateOnNextLaunch: true`），下次打开应用时自动以新热更包冷启动并走同样的健康确认与回滚护栏。
+> **关于「退出时更新」与后台静默预下载（`SHELL_ABI = 2`）**：
+> - `update.autoHotUpdate` 默认 `true`：当 `check()` 验签、ABI 与黑名单校验通过后，若本地包未就绪，仍先返回 `available`（不阻塞检查调用），并在 `AUTO_DOWNLOAD_DELAY_MS`（`1.5s`）后调度后台预下载；
+> - 后台任务触发前重新 `syncSettings()`；若 `getServerState()` 表明 `isQueueBusy || hasActiveJobs`，则延后 `AUTO_DOWNLOAD_BUSY_RETRY_MS`（`60s`）重试；
+> - 后台下载失败不标红 UI，而是回落 `available` 并按版本指数退避（基数 `5 min`、倍数 `3`、上限 `6 h`）；用户手动点击下载会绕过退避，并将并发中的后台下载提升为前台错误回报语义；
+> - 下载完成（或 `check()` 发现 `bundleManager.isBundleReady(version)` 为 `true`）且未被用户手动取消当前版本时，自动置 `installOnQuit = true`；退出时由 `electron/main.mjs` 的 `finishQuitFlow()` 实时核验 `/api/state` 与 `isSessionActive()` 后调用 `scheduleActivateOnNextLaunch(version)`，下次打开自动冷启动新包并走 30 秒健康期与回滚护栏；
+> - 用户调用 `setInstallOnQuit(false)` 时通过 `declinedQuitHotVersion` 记住该版本，同一版本后续 `check()` 不会重新开启 `installOnQuit`（发现更高版本、切换更新源或热更应用成功后清除）。
 
 ---
 
@@ -302,18 +312,24 @@ if (activeBundle && activeBundle.shellAbi === CURRENT_SHELL_ABI && isNewerVersio
 - **双轨调度逻辑（`electron/updater.mjs`）**：
   1. `check()`：
      - 先请求热更清单（`DEFAULT_HOT_MANIFEST_URL` 或 `${mirrorUrl}/hot-manifest.json`，带 `Cache-Control: no-cache` 请求头与 8 秒超时）；
-     - 若清单合法、Ed25519 验签通过、`minShellAbi <= CURRENT_SHELL_ABI <= maxShellAbi`、`isNewerVersion(manifest.version, activeVersion)` 且不在 `blacklisted` → 进入 `available`（`updateKind: 'hot'`）；
+     - 若清单合法、Ed25519 验签通过、`minShellAbi <= CURRENT_SHELL_ABI <= maxShellAbi`、`isNewerVersion(manifest.version, activeVersion)` 且不在 `blacklisted`：
+       - 若本地目录已就绪（`bundleManager.isBundleReady(version)`）→ 直接进入 `downloaded`（`updateKind: 'hot'`），且在 `autoCheck && autoHotUpdate && declinedQuitHotVersion !== version` 时置 `installOnQuit: true`；
+       - 否则先进入 `available`（`updateKind: 'hot'`）并立即返回，同时在 `autoCheck && autoHotUpdate` 时延迟 `1.5s` 触发 `download({ background: true })`（队列/任务繁忙延后 `60s`、失败静默回落 `available` 并按版本指数退避 `5 min` → `6 h`）；
      - 若热更清单不可用（404/离线）、或热更版本更高但 `shellAbi` 不兼容、或当前已是最新热更 → 再检查冷更新：若 `canColdUpdate` 则调用 `autoUpdater.checkForUpdates()` 进入冷更新流程（`updateKind: 'cold'`）；否则回落只读提示（`updateKind: 'cold'`，引导打开下载页）。
-  2. `download()`：按 `state.updateKind` 分发给 `HotUpdater.download()`（按 §2.2 规则拼出 GitHub Release 独立 Tag 或镜像下载 URL，并按 1% / 500ms 节流推 `download-progress`）或 `autoUpdater.downloadUpdate()`。
+  2. `download({ background = false })`：按 `state.updateKind` 分发给 `HotUpdater.download()`（按 §2.2 规则拼出 GitHub Release 独立 Tag 或镜像下载 URL，并按 1% / 500ms 节流推 `download-progress`）或 `autoUpdater.downloadUpdate()`。热更完成后在 `shouldAutoEnableQuit(version)` 成立时自动置 `installOnQuit: true`；后台模式只适用于热更，失败不置 `error`。
   3. `install()`：统一过 `canInstallNow` 护栏，再按 `updateKind` 调用 `applyHotUpdate()` 或原有的 `shutdown() → quitAndInstall()`。
+- **配置项（`server/app-config` `update` 段，经 `/api/app-settings` 读写）**：
+  - 新增 `autoHotUpdate: boolean`（默认 `true`，老配置缺省自动视为 `true`），仅作用于热更新的后台预下载与退出后自动应用；冷安装包不受影响。
 
 ### 5.4 UI 与可观测性
 
-- **前端 UI（`web/logic/update.js`、`web/studio/hooks/useUpdate.js` 及设置页/顶栏提示）**：
-  - 当 `updateKind === 'hot'` 时，安装按钮文案从「重启并安装」细化为「快速应用更新（约 2 秒）」，提示无需运行安装程序；
+- **前端 UI（`web/logic/update.js`、`web/studio/hooks/useUpdate.js`、`UpdateEntry.jsx`、`SettingsUpdateSection.jsx`）**：
+  - 当 `updateKind === 'hot'` 时，安装按钮文案从「重启并安装」细化为「快速应用更新（约 2 秒）」，状态区分 `hotReadyOnQuit`（「热更新已就绪，将在下次退出后自动应用」）与 `hotReady`（「热更新已就绪，可立即应用」），退出勾选项使用「退出后自动应用（下次打开生效）」；
+  - 热更就绪且当前可应用时，顶栏展示克制的「应用 v{version}」快捷胶囊（`.ofs-update-ready-pill`），点击直接调用 `update.install()`，若被会话/任务护栏拦截则自动展开弹层说明原因与出口；
+  - 设置页「自动检查」下新增「自动准备热更新」开关（`settings.update.autoHot.*`，`updateCheck` 关闭时禁用）；关闭且当前热更已设退出应用时同步调用 `update.setInstallOnQuit(false)`；
   - 当 `updateKind === 'cold'` 时，保持现有「重启并安装更新」（NSIS）或「前往下载页」（Portable）。
 - **诊断包（`electron/diagnostics-export.mjs`）与 D1 遥测**：
-  - 诊断快照增加 `shellVersion`、`bundleVersion`、`shellAbi`、`hotUpdateActive`、`blacklistedBundles`；
+  - 诊断快照增加 `shellVersion`、`bundleVersion`、`shellAbi`、`hotUpdateActive`、`blacklistedBundles`，并在配置摘要中透出 `update.autoHotUpdate`；
   - 遥测版本字段保留 `appVersion = bundleVersion`，并补充 `shellVersion`（或在字段不扩表时仅在诊断与日志区分，按届时 `site/functions/schema.sql` 约束决定）。
 
 ---
@@ -362,7 +378,8 @@ if (activeBundle && activeBundle.shellAbi === CURRENT_SHELL_ABI && isNewerVersio
 | **Phase 1：契约与打包签名** | 纯 Node 工具链，不改运行态 | `electron/updater/shell-abi.mjs`、`signing-keys.mjs`、`tools/build-hot-bundle.mjs`、`tools/check-shell-abi.mjs`、`verify-release.mjs` 扩展 | 单测覆盖 canonical 签名、篡改拦截、`shellAbi` 门禁；本地生成可验签热更包 |
 | **Phase 2：BundleManager 与回滚** | 落盘、Junction、健康检查与回滚 | `electron/updater/bundle-manager.mjs`、`electron/main.mjs` 路径与热重启接线 | 纯 Node 单测 + `mock-update-feed.mjs` 本地联调：验证正常热切、启动超时回滚、崩溃拉黑、冷包覆盖清理 |
 | **Phase 3：双轨编排与 UI** | 统一状态机、Portable 解锁、UI/诊断 | `shared/update-state.js`、`electron/updater/policy.mjs`、`electron/updater.mjs`、`web/logic/update.js`、`electron/diagnostics-export.mjs` | `test/update-policy.mjs`、`test/updater-main.mjs` 全绿；Portable 形态实测热更新与防烧额度护栏 |
-| **Phase 4：CI 与真实环境 E2E** | 独立热更流水线与双轨真机验证 | `.github/workflows/hot-release.yml`、`site/public/_headers`、`site/public/updates/` 托管配置 | `workflow_dispatch` dry-run 全绿；干净 Windows 环境完成 3 组实测：同 ABI 热更（NSIS + Portable）、跨 ABI 冷更、坏包自动回滚 |
+| **Phase 4：CI 与真实环境 E2E** | 独立热更流水线与双轨真机验证 | `.github/workflows/hot-release.yml`、`site/public/_headers`、3 项 Secrets、`v0.25.0` 冷基线、`hot-v0.25.1` 热更推送 | 流水线与 Secrets 已就绪；干净 Windows 环境 3 组实测（同 ABI 热更、跨 ABI 冷更、坏包回滚）待补 |
+| **Phase 5：无感预下载与 `SHELL_ABI=2`** | 热更静默预下载 + 退出自动应用 + UI 胶囊 | `update.autoHotUpdate`、`electron/updater.mjs` 退避/繁忙延后/取消记忆、`UpdateEntry` / `SettingsUpdateSection`、递增 `SHELL_ABI=2` | 离线单测与前端构建已全绿；待随下一冷包 `v*` 发布并完成真机往返验证 |
 
 > **Coding Agent 执行守则**：
 > - 严格按 Phase 1 → Phase 2 → Phase 3 → Phase 4 顺序推进，每个 Phase 结束必须跑通 `npm run test:contract`、`npm run test:client`、`npm run lint` 与对应新增单测，再进入下一阶段；
@@ -379,4 +396,5 @@ if (activeBundle && activeBundle.shellAbi === CURRENT_SHELL_ABI && isNewerVersio
 | **冷更新层漏升 `SHELL_ABI`** | 新业务代码调用了旧壳层不存在的 IPC 或依赖，导致启动崩溃 | 双重防线：CI `check-shell-abi.mjs` 静态拦截 + 客户端 30 秒健康窗口崩溃自动回滚并拉黑 |
 | **镜像源劫持或中间人攻击** | 恶意代码注入业务包 | 壳层硬编码 Ed25519 公钥强制验签 + SHA-512 完整性校验，仅允许 `https://` |
 | **仅热更 Release 污染 `releases/latest`** | 旧客户端 `electron-updater` 拉不到 `latest.yml` | 严格采用 §6.2 方案 A/B，热更清单通道与 `latest.yml` 通道隔离，或每次发版同步产出完整资产 |
+| **全自动预下载扩大坏包触达半径** | 若坏包未触发启动崩溃但有业务缺陷，可能在数小时内铺给大部分活跃用户 | 30 秒健康期自动回滚拉黑；发版前优先跑 `workflow_dispatch` dry-run 与真机验收；线上出事立即更新 Pages 清单阻止新用户下载，并发更高 `hot-v*` 补丁包覆盖已激活客户端；用户侧可关闭 `update.autoHotUpdate` 或设 `AIGC_STUDIO_DISABLE_HOT_UPDATE=1`；后续按需补充 `rollout` 灰度字段 |
 | **线上突发未知故障需紧急停用** | 需要一键绕过热更逻辑 | 壳层预留应急环境变量 `AIGC_STUDIO_DISABLE_HOT_UPDATE=1`，设置后强制回退内置 `resources/app` 基线并仅走冷更新 |

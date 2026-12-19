@@ -57,7 +57,7 @@
 | **M2.5** | **LLM 能力扩容 & 助手单轨化（AGUI）** | **12 家 Provider 接入 + 模糊搜索 + 模型自动获取；废除快卡/Agent 双轨；提案卡 / 澄清卡 / 方案选项卡 / 作业卡成为标准交互** | ✅ 已完成 |
 | **M2.6** | **导入图焦点隔离与左栏锁定** | **移除 `is-unlinked` 临时分流条；裸导入图及其无参数放大产物锁定左栏表单/助手，仅保留舞台加工、「设为参考图」自动切新画布与「新建创作」出口（[`SPEC.md §5.23`](SPEC.md#523-第十九批交互补充无参数导入图焦点隔离与左栏锁定已完成)）** | ✅ 已完成 |
 | **M2.7** | **助手显式参考图与多后端智能调度** | **助手输入区外露共用参考图槽；补全模型参考能力与多后端凭据/热机实时上下文（非僵化 Prompt）；支持提案卡跨模型与跨后端「切换并生成」一步到位（[`SPEC.md §5.24`](SPEC.md#524-第二十批交互补充助手显式参考图多后端上下文与一步到位调度已完成)）** | ✅ 已完成 |
-| **M2.8** | **发布通道与应用内更新** | **阶段 A：打 Tag → GitHub Actions → Release 资产（`latest.yml` / `sha512` / `.blockmap`）；阶段 B：`electron-updater` NSIS 差分更新、无签名构建的完整性校验、防烧额度安装护栏、弱网/镜像源（[`M2_8_RELEASE_AND_UPDATER_SPEC.md`](plans/M2_8_RELEASE_AND_UPDATER_SPEC.md)）** | 🚧 A/B 代码已落地；真实 Tag 升级演练待版本收口 |
+| **M2.8** | **发布通道与应用内更新** | **阶段 A：打 Tag → GitHub Actions → Release 资产（`latest.yml` / `sha512` / `.blockmap`）；阶段 B：`electron-updater` NSIS 差分更新、无签名构建的完整性校验、防烧额度安装护栏、弱网/镜像源；后续演进：冷/热双轨通道（`HOT_AND_COLD_UPDATE_PLAN.md`）、`autoHotUpdate` 静默预下载与退出自动应用（`SHELL_ABI=2`）** | 🚧 `v0.25.0` 冷基线与 `hot-v0.25.1` 已发布；`autoHotUpdate` + `SHELL_ABI=2` 待下一冷包发布与双轨 E2E 验收 |
 | **M3.0** | **协议与 Provider 底座** | **产品版本 / 协议版本分离；Provider 注册表；会话记录 v1/v2 兼容；不动 Kaggle/Colab 行为** | ✅ 已完成 |
 | **M3.1** | **私有 GPU Worker** | **长驻 `worker_server` + Docker/systemd；`private-worker` provider；原生 binary 产物 + SSE；Token 加密与连接探测** | 🚧 M3.1-a/b 已完成；AutoDL 冻结，M3.1-c 转向 RunPod / Vast.ai（[`GPU_RUNTIME_BASELINE_PLAN.md`](plans/GPU_RUNTIME_BASELINE_PLAN.md) **阶段 0 已完成**，待阶段 1 真机 MVP） |
 | **M3.2** | **云端协议 v2** | **Kaggle/Colab daemon 跟进 binary/SSE；扩散步数进度；断流续传；旧 Host 兼容回退** | ✅ 已完成（2026-11-22） |
@@ -319,6 +319,7 @@
 - [x] **弱网/镜像**：`updateSource`（github/custom）+ `updateMirrorUrl`（仅 `https://`，禁 userinfo/query/fragment）；只读检查器解析自定义 `latest.yml`；错误分类 `offline/dns/timeout/http_*/checksum/signature/feed_invalid/disk_full/...`；不静默吞错。
 - [x] **UI 与测试**：顶栏独立更新入口 + 设置抽屉「版本与更新」区；`useUpdate` 优先订阅桥接、回退轮询；补齐形态判定/安装护栏/双源解析/客户端状态流单测。
 - [ ] **真实 Tag 升级 E2E**：等待 Gate 0（`0.15.0` 收口 + `0.15.1` 正式 Release）后执行；本地可用 `tools/mock-update-feed.mjs` 做 UI 联调。
+- **双轨热更新演进（2026-12-15 ～ 2026-12-18）**：详见 [`HOT_AND_COLD_UPDATE_PLAN.md`](plans/HOT_AND_COLD_UPDATE_PLAN.md)。`v0.25.0`（`SHELL_ABI=1`）已作为冷更基线发布，`hot-v0.25.1` 已验证独立热更通道（Cloudflare Pages 清单 + GitHub `--latest=false` Release + Ed25519 验签）；本轮工作区已新增 `update.autoHotUpdate`（默认 `true`，仅热更新后台静默预下载并在退出后自动应用、失败退避不标红、顶栏「应用 v{version}」胶囊、保留用户取消决定）并将 `SHELL_ABI` 递增至 `2`，待随下一冷包 `v*` 发布并完成干净 Windows 环境双轨验收。
 
 ---
 

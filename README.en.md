@@ -272,7 +272,7 @@ npm run dist         # Windows installer & portable exe (release/)
 
 ### Updates & prerequisites
 
-- **Dual-track hot & cold updates**: installed builds support lightweight UI hot-patches without reinstalling, and full installer updates when Electron/native layers change. Updates always ask before downloading or installing, and immediate restarts are blocked while cloud jobs are active.
+- **Dual-track hot & cold updates**: app-layer updates (UI, local server, model catalog, etc. across installed, portable, and unsigned macOS builds) ship through a separate signed hot-bundle channel without reinstalling; Electron/native-layer changes use full installers. Starting with the next cold release (`SHELL_ABI=2`), compatible hot updates pre-download quietly in the background and apply on next quit by default (with a top-bar **Apply** pill and a toggle in **Settings → Version & Updates**), while full installers still ask before downloading or installing. Immediate restarts are blocked while cloud jobs are active.
 - **Windows SmartScreen**: open-source builds are not code-signed yet, so an "Unknown publisher" prompt is expected; click **More info → Run anyway** after verifying the release source.
 - **Checksum verification**: releases include `SHA256SUMS.txt` (`certutil -hashfile <exe> SHA256` on Windows, `shasum -a 256 <exe>` on macOS/Linux).
 

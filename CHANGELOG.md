@@ -1,5 +1,23 @@
 # 更新日志 (CHANGELOG)
 
+## 未发布（Unreleased）
+
+### 热更新后台静默预下载与退出后自动应用（`SHELL_ABI=2`，2026-12-18）
+
+- **配置契约与壳层 ABI 递增**：`electron/updater/shell-abi.mjs` 将 `SHELL_ABI` 由 `1` 递增至 `2`；`server/app-config/{state,preferences}.js`、`server/app-config.js`、`web/logic/appSettings.js`、`electron/diagnostics-export.mjs` 与 `docs/SPEC.md` 新增独立更新配置 `update.autoHotUpdate`（默认 `true`，仅作用于热更新，冷安装包保持手动确认）。
+- **主进程静默预下载、退避与取消记忆**：`electron/updater.mjs` 在 `check()` 验签与 ABI/黑名单校验通过后，本地包已就绪时直接进入 `downloaded` 并按规则置 `installOnQuit: true`，否则先返回 `available` 并在 `1.5s` 后调度后台预下载；触发前重读配置与 `/api/state`（队列/任务繁忙延后 `60s`），后台下载失败不标红 UI，按版本指数退避（`5 min` → `6 h`），手动下载绕过退避并升级并发态为前台报错；通过 `declinedQuitHotVersion` 记忆用户显式取消，同一版本不反复开启 `installOnQuit`。
+- **界面、样式与双语同步**：`web/logic/update.js`、`web/studio/UpdateEntry.jsx`、`web/styles/shell.css`、`web/studio/settings/SettingsUpdateSection.jsx` 与 `web/dict/{zh,en}.js` 新增「自动准备热更新」开关、热更就绪/退出应用状态文案及顶栏「应用 v{version}」快捷胶囊（点击直调 `install()`，受阻时展开弹层展示出口）。
+- **文档与发版提示**：同步更新 `docs/plans/{HOT_AND_COLD_UPDATE_PLAN,M2_8_RELEASE_AND_UPDATER_SPEC}.md`、`docs/ROADMAP.md`、`docs/ARCHITECTURE.md`、`docs/README.md`、`README{,.en}.md` 并预置 `docs/releases/UNRELEASED.md`。**注意**：本轮改动触及 `electron/**` 冷更新层，下一正式版本必须走完整冷更新 `v*` 标签（禁止 `hot-v*`）。
+- 验证：`test/hot-update-phase1.mjs`（7/7）、`test/hot-update-phase2.mjs`（6/6）、`test/hot-update-phase3.mjs`（7/7）、`test/update-policy.mjs`（13/13）、`test/updater-main.mjs`（13/13）、`test/app-settings-update.mjs`（5/5）、`test/diagnostics-export.mjs`（3/3）、`test/update-check.mjs`（18/18）、`test/settings-host.mjs`（28/28）、`test:contract`（11/11）、`lint:electron`、`typecheck`、`build:web`、`update-hot-ui.test.tsx`（4/4）与 `navigation-and-i18n.test.tsx`（9/9）通过。
+
+## 0.25.1 (2026-12-17) · `hot-v0.25.1`
+
+### 深度视差稳定性收口与热更新通道首验（2026-12-17）
+
+- **2.5D 视差斜向限幅与 LDI 失败回退**：`web/studio/workshop/spatialPreview.js` 新增 `normalizeParallaxShift()` 将斜向拖拽与循环预览统一收敛到单位圆内，避免斜向幅度高于横/纵方向；`web/studio/workshop/Workshop.jsx` 在 LDI 背景补全模型准备或推理失败时自动回退至基础深度模式（JFA 几何补洞）并给出状态提示。
+- **本机模型分片下载容错**：`server/local-models.js` 在分片下载后出现 SHA-256 不一致时清理 `.part` 与分片元信息并自动重试一次。
+- **独立热更 Tag**：推送 `hot-v0.25.1`（`444d4a9`），一并包含 `v0.25.0` 之后的工坊 LDI / PlayCanvas WebGPU 3DGS（`9f032fe`、`2dd52cd`）、首次引导与自定义模型导入打磨（`9206a10`、`3a49581`）以及灵感墙 AND/OR 筛选与 AllTime 补全（`5dfe85e`）。
+
 ## 0.25.0 (2026-12-17)
 
 ### 灵感墙筛选 AND/OR 切换与时间范围优先补全（2026-12-17）

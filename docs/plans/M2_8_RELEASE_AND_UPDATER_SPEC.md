@@ -7,7 +7,7 @@
 >
 > **实施进度（2026-11-22）**：阶段 A 与阶段 B 的代码/配置已落地，离线回归全绿；Gate 0 的版本收口（`0.15.0`）与「`0.15.0` → `0.15.1` 真实升级 E2E」尚未执行，因此本轮**不改 `package.json.version`、不打 Tag、不创建 Release**。本地联调：`npm run update:mock` + `AIGC_STUDIO_UPDATE_DEV=1 AIGC_STUDIO_UPDATE_FEED=http://127.0.0.1:8787 npm run dev`。
 >
-> **后续演进（2026-12-15）**：本文记录的是 M2.8 纯冷更新基线。仓库现已在 [`HOT_AND_COLD_UPDATE_PLAN.md`](HOT_AND_COLD_UPDATE_PLAN.md) 中实现独立的 `hot-v*` 业务热更新通道（与 `v*` 冷更并存），双轨发版清单见根目录 `AGENTS.md` 与 `CONTRIBUTING.md`。
+> **后续演进（2026-12-15 / 2026-12-18）**：本文记录的是 M2.8 纯冷更新基线。仓库现已在 [`HOT_AND_COLD_UPDATE_PLAN.md`](HOT_AND_COLD_UPDATE_PLAN.md) 中实现独立的 `hot-v*` 业务热更新通道（`v0.25.0` 为首个 `SHELL_ABI=1` 冷基线，`hot-v0.25.1` 已推送）；2026-12-18 起新增 `update.autoHotUpdate`（默认 `true`，仅热更新后台静默预下载并在退出后自动应用）并将 `SHELL_ABI` 递增至 `2`（待随下一冷包 `v*` 发布），冷安装包规则不变。双轨发版清单见根目录 `AGENTS.md` 与 `CONTRIBUTING.md`。
 
 ---
 
@@ -25,7 +25,7 @@
 - **不购买代码签名证书**：Windows 安装包保持未签名；macOS 只出包、不启用自动更新；Linux AppImage 在本阶段只保留「只读提示」，不承诺自动更新（现有 `AUTO_UPDATE_PLAN.md` 中 AppImage 可自动更新的说法在本阶段收窄，等有 Linux 构建与实测后再放开）。
 - **不做热更新**（历史基线；2026-12-15 起已由 [`HOT_AND_COLD_UPDATE_PLAN.md`](HOT_AND_COLD_UPDATE_PLAN.md) 引入独立的 `hot-v*` 热更新通道）：模型清单、前端静态包、`server/` 路由、`worker/` 协议当时随整包升级，跨协议改动走 `.blockmap` 差分。
 - **不做灰度/分渠道**：只保留 `stable`。需要内测时用 Draft / Pre-release 手工验证，不在客户端做 beta 通道切换。
-- **不做静默下载、静默安装**：检查可以自动，下载必须用户确认，安装必须用户确认或在用户明确选择「退出时安装」后执行。
+- **不做冷包静默下载、不做运行期静默安装**：冷安装包仍需用户确认下载与安装（或在用户明确选择「退出时安装」后执行）；业务热更新自 `SHELL_ABI=2`（2026-12-18）起默认后台静默预下载并在下次退出后自动应用，仍不打断运行中任务且受防烧额度护栏约束（可通过 `update.autoHotUpdate: false` 关闭）。
 
 ### 0.3 完成定义
 
@@ -205,8 +205,8 @@ type UpdateState = {
 | `shared/update-state.js` | 状态常量、`normalizeUpdateState`、`canInstallNow`、`errorMessageKey` |
 | `server/update-check.js` | 只读检查器扩展：读取 `update.updateCheck / update.updateSource / update.updateMirrorUrl`；自定义 `latest.yml`、错误分类、缓存按源失效 |
 | `server/update-source.js` | 新增：`parseLatestYml`、`normalizeMirrorUrl`、`resolveDownloadUrl` |
-| `server/app-config.js` | 新增独立 `update` 段 `{ updateCheck, updateSource, updateMirrorUrl }`，**不要继续往 `COMPUTE_KEYS` 里塞**；`saveSettings` 接受 `update` patch 并归一；`publicSettingsView()` 返回 `update`；加载旧 `compute.updateCheck` 时一次性迁移到 `update.updateCheck`，`getCompute()` 仅为兼容 `createApp` 派生 `updateCheck` |
-| `server/routes/app-settings.js` | `KNOWN_FIELDS` 增加 `update`；`GET /api/app-settings` 返回 `settings.update`；`POST` 接受 `{ update: { updateCheck?, updateSource?, updateMirrorUrl? } }`，校验布尔 / 枚举 / `https://` 后交给 `appConfig.saveSettings`；安装包、便携版、浏览器态统一走这条路由，不依赖工作区设置 |
+| `server/app-config.js` | 独立 `update` 段（M2.8 为 `{ updateCheck, updateSource, updateMirrorUrl }`；2026-12-18 增 `autoHotUpdate` 默认 `true`），**不要继续往 `COMPUTE_KEYS` 里塞**；`saveSettings` 接受 `update` patch 并归一；`publicSettingsView()` 返回 `update`；加载旧 `compute.updateCheck` 时一次性迁移到 `update.updateCheck`，`getCompute()` 仅为兼容 `createApp` 派生 `updateCheck` |
+| `server/routes/app-settings.js` | `KNOWN_FIELDS` 增加 `update`；`GET /api/app-settings` 返回 `settings.update`；`POST` 接受 `{ update: { updateCheck?, autoHotUpdate?, updateSource?, updateMirrorUrl? } }`，校验布尔 / 枚举 / `https://` 后交给 `appConfig.saveSettings`；安装包、便携版、浏览器态统一走这条路由，不依赖工作区设置 |
 | `server/settings.js` | 保持工作区运行设置，不接管 `updateCheck`；不要把它加进 `KNOWN_FIELDS`，否则更新配置会跟随工作区漂移 |
 | `server/app.js` | 从 `appConfig` 的 `update` 段构造 `createApp` 的 `updateCheck` 与检查器源；Electron 托管时禁用只读检查器 |
 | `web/logic/update.js` | 从「只派生提示」升级为「归一完整状态 + 可执行动作」；保留旧 `updateOf` 兼容 |
@@ -289,7 +289,7 @@ type UpdateState = {
 ### 3.6 UI 与文案
 
 - **顶栏**：新增独立更新入口（下载图标 + 红点），不再把更新提示塞进「算力」胶囊。弹层状态：检查中 / 已是最新 / 有新版本（版本号 + 发布页）/ 下载中（百分比 + 速度）/ 已下载（立即重启安装 / 退出时安装）/ 错误（错误码 + 重试 + 换源）。
-- **设置抽屉 → 版本与更新**：当前版本、自动检查开关（首个正式 Release 后默认开启）、更新源（GitHub / 自定义）、镜像 URL、立即检查、上次检查时间、清除缓存、打开发布页。读写统一走 `/api/app-settings` 的 `update` 段（`updateCheck / updateSource / updateMirrorUrl`），不要落到工作区 `settings.json`。
+- **设置抽屉 → 版本与更新**：当前版本、自动检查开关（首个正式 Release 后默认开启）、自动准备热更新开关（2026-12-18 新增，默认开启）、更新源（GitHub / 自定义）、镜像 URL、立即检查、上次检查时间、清除缓存、打开发布页。读写统一走 `/api/app-settings` 的 `update` 段，不要落到工作区 `settings.json`。
 - **文案**：中英文词典严格同构；错误文案用「用户能做什么」而不是堆错误码；`check-client-locale` 必须通过。
 - **可访问性**：进度条有 `aria-valuenow`；按钮在下载/安装期间正确禁用；不要用 toast 承载需要用户决策的安装动作。
 

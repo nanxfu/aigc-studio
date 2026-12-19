@@ -375,6 +375,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | GET | `/api/inspirations` | 代理拉取公开生图 / 视频灵感作品流与提示词元数据（按 `type=image\|video`、`rating=sfw\|nsfw`、`includeMode=and\|or` 及排序后的词表隔离缓存；有筛选时按当前 `period` 优先、`AllTime` 去重补全；上游不可达回 `502 inspirations_upstream_failed`） |
 | GET / POST / DELETE | `/api/inspirations/bookmarks` | 全局灵感收藏（书签）：按 `appConfig.root/cache/inspiration-bookmarks.json` 持久化完整作品快照并触发后台缩略图预热，支持按媒体类型 / 分级 / 关键词（含 `includeMode=and\|or`）过滤 |
 | GET | `/api/inspirations/bookmarks/thumb` | 读取本地缓存的灵感收藏缩略图（`appConfig.root/cache/inspiration-thumbs/`）；未命中时按需回源并落盘 |
+| GET | `/api/inspirations/resource` | 按 `versionId`（可选 `rating=sfw\|nsfw`）代理并缓存 Civitai 模型/LoRA 版本详情（触发词、基础架构、预览图与下载信息），用于灵感墙海报微卡片与详情弹窗 |
 | GET | `/api/poses/catalog` | 代理并缓存姿势库中文索引（按姿势组聚合，默认 SFW 过滤；上游不可达回 `502 poses_upstream_failed`） |
 | GET | `/api/poses/asset` | 按姿势 ID 按需拉取并缓存素体白模缩略图（`thumb`）或高清深度图（`depth`）；上游不可达回 `502 poses_upstream_failed` |
 | POST | `/api/reveal` | 在文件管理器中打开产物目录 |
@@ -558,6 +559,8 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 >
 > `queuePolicy` 是排队分级阈值（毫秒）：客户端据此决定「排队比平时久」提示与「换新实例重排」横幅的出现时机。
 > 旧 Host 不下发该字段时，客户端回落到契约 `TIMEOUTS.queueSlowMs` / `queueStalledMs`。
+>
+> **历史说明**：以下 `update` 说明为 DSH 插件时期行为；独立桌面端已切至 `GET/POST /api/app-settings` 的 `update` 段（`updateCheck / autoHotUpdate / updateSource / updateMirrorUrl`）与双轨热/冷更新体系（见 [`HOT_AND_COLD_UPDATE_PLAN.md`](plans/HOT_AND_COLD_UPDATE_PLAN.md)）。
 >
 > `update` 是插件**自身**的版本检查快照，与云端会话版本无关：Host 只读查询 npm 注册表的
 > `aigc-studio/latest`（npmjs 失败回退 npmmirror，单次 4 秒超时），成功结果缓存在
@@ -1576,6 +1579,16 @@ SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高�
   每条 `item` 包含 `id / source / mediaType / rating / thumbUrl / previewUrl / posterUrl / videoUrl / originalUrl / width / height / prompt / negativePrompt / tags / baseModel / modelName / steps / cfgScale / sampler / seed / author / reactions / postUrl`（可选 `resources` 与 `periodScope: "period" | "alltime"`，当 `period !== "AllTime"` 且启用筛选时标注条目来源阶段）。
 - **错误**：上游超时或非 2xx 时回 `502 inspirations_upstream_failed`。
 
+#### `GET /api/inspirations/resource`
+
+灵感墙资源详情代理接口：按 `versionId` 拉取并缓存 Civitai 模型 / LoRA 版本元数据，供灵感墙海报微卡片与详情弹窗展示。支持上游域名（`.com` / `.red`）回退。
+
+- **查询参数**：
+  - `versionId`：必填，Civitai 模型版本 ID
+  - `rating`（可选）：`sfw` / `nsfw`，决定首选上游域名
+- **响应**：`{ "ok": true, ...resource }`
+- **错误**：上游超时或非 2xx 时回 `502 inspirations_upstream_failed`（或其他上游错误码）。
+
 #### `GET /api/poses/catalog`
 
 姿势库目录接口：代理拉取并本地缓存 `ai-pose-gallery-zh` 的 `pose-zh.json`（7 天 TTL，超时或断网时降级复用过期本地缓存），按姿势组聚合返回供工作台「姿势」弹窗检索。
@@ -1766,10 +1779,12 @@ SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高�
   `salad` 的字段为 `org / project / tier / apiKey / clearApiKey`：org / project 只接受小写字母、
   数字与连字符，project 留空回退 `default`；tier 为 `high / medium / low / batch`，默认 `medium`；
   API Key 留空保持不变，`clearApiKey: true` 删除加密凭据。
-- `update` 是独立于工作区的更新配置：`{ updateCheck: boolean, updateSource: 'github' | 'custom',
-  updateMirrorUrl: string }`。镜像地址只接受 `https://`（开发联调允许回环 `http://127.0.0.1`），
-  禁止用户名/密码、query、fragment，长度 ≤ 512；`updateSource=custom` 时不能为空。
-  旧版写在 `compute.updateCheck` 的值在启动时一次性迁移到 `update.updateCheck`。
+- `update` 是独立于工作区的更新配置：`{ updateCheck: boolean, autoHotUpdate: boolean,
+  updateSource: 'github' | 'custom', updateMirrorUrl: string }`。`autoHotUpdate` 默认 `true`，
+  仅控制热更新的后台预下载与退出后自动应用（冷安装包仍需用户确认）。镜像地址只接受 `https://`
+  （开发联调允许回环 `http://127.0.0.1`），禁止用户名/密码、query、fragment，长度 ≤ 512；
+  `updateSource=custom` 时不能为空。旧版写在 `compute.updateCheck` 的值在启动时一次性迁移到
+  `update.updateCheck`。
 
 支持的 Provider（顺序与分组即设置界面展示顺序）：
 
@@ -1897,7 +1912,7 @@ SDXL 家族的 CLIP 文本编码器按 75 token 分块，第一块权重最高�
 手动触发一次只读版本检查（设置抽屉「立即检查」；自动检查关闭时也可用）。
 
 - **响应**：`{ ok: true, mode: 'readonly', update: UpdateStateSnapshot }`；
-  NSIS 安装态由主进程 `electron-updater` 独占更新，返回 `{ ok: true, mode: 'electron', update: null }` 占位。
+  NSIS 安装态由主进程 `electron-updater` 与热更新器双轨托管（热更默认受 `update.autoHotUpdate` 控制进行后台预下载与退出后自动应用），返回 `{ ok: true, mode: 'electron', update: null }` 占位。
 - **快照字段**：`{ current, latest, hasUpdate, source: 'github' | 'custom', releaseUrl, releaseName, checkedAt, stale, error }`。
   自定义镜像的 `releaseUrl` 指向同源安装包；`error` 为 `shared/contract.js` 登记的错误码
   （`offline / dns / timeout / http_404 / feed_invalid / ...`），由客户端翻译成「用户能做什么」。

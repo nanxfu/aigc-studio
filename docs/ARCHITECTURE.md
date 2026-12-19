@@ -1,6 +1,6 @@
 # 架构设计与工程约束（ARCHITECTURE）
 
-> 更新日期：2026-12-08。本文描述**当前代码**，不再保留 DSH 插件时代的过时描述。
+> 更新日期：2026-12-18。本文描述**当前代码**，不再保留 DSH 插件时代的过时描述。
 > 契约字段的权威说明仍是 [`docs/SPEC.md`](SPEC.md)；本文件说明模块边界、数据流与避坑点。
 
 ## 1. 系统拓扑
@@ -212,7 +212,7 @@ Host 将其写入作品 `meta.json.executionReport` 并在 `/history` 透传，�
 
 - `server-host.mjs` 以 `port=0` 启动服务并等待就绪握手；停止宽限期大于服务端 10s 关机预算；
 - `refreshServerState()` 每 tick 只发一次 `/api/state`，慢请求不会叠加；
-- `updater/` 管理检查 / 下载 / 安装状态机；`main.mjs` 只保留窗口、托盘、生命周期；
+- `updater/` 管理冷/热双轨检查、下载与安装状态机（`SHELL_ABI=2`；冷包由 `electron-updater` 手动确认，热包支持 Ed25519 验签、默认 `autoHotUpdate` 后台静默预下载、退出后自动激活与 30 秒健康期回滚拉黑）；`main.mjs` 只保留窗口、托盘与生命周期编排；
 - 冒烟自检在 `smoke-runner.mjs`，失败时清理整个子进程树；
 - `logger.mjs` 使用异步缓冲写入 + 运行期按大小轮转，热路径不再 `appendFileSync`。
 
