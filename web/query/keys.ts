@@ -41,6 +41,7 @@ export const studioQueryKeys = {
   inspirations: (params: Record<string, unknown>) => ['studio', 'inspirations', params] as const,
   inspirationTags: (params: Record<string, unknown>) => ['studio', 'inspirationTags', params] as const,
   inspirationBookmarks: () => ['studio', 'inspirationBookmarks'] as const,
+  inspirationResource: (params: { versionId: string; rating: string }) => ['studio', 'inspirationResource', params] as const,
   // 左栏姿势库与 ControlNet 权重：按 presetId 缓存，切模型才回源。
   poses: (sfw: boolean) => ['studio', 'poses', sfw ? 'sfw' : 'all'] as const,
   controlNet: (presetId: string) => ['studio', 'control-net', presetId] as const,

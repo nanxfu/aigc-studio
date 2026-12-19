@@ -45,6 +45,7 @@ import { Icon } from '../icons.jsx'
 import { useFocusTrap } from '../hooks/useFocusTrap.js'
 import { motionAllowed } from '../workMotion.js'
 import { InspirationPicker } from './InspirationPicker.jsx'
+import { InspirationResourceCard, InspirationResourceDetailView } from './InspirationResourceCard.jsx'
 import { CustomModelModal } from '../modelPicker/CustomModelModal.jsx'
 
 const SORT_OPTIONS = [
@@ -373,10 +374,12 @@ function InspirationPreviewModal({
     downloadedVersionId: '',
     activeLora: null,
   })
+  const [detailResource, setDetailResource] = React.useState(null)
   const inspectLoraMutation = useInspectLoraUrlMutation()
   const importLoraMutation = useImportLoraFromUrlMutation()
 
   React.useEffect(() => {
+    setDetailResource(null)
     setLoraState({
       busyId: '',
       message: '',
@@ -963,6 +966,93 @@ function InspirationPreviewModal({
         </div>
 
         <aside className="ofs-inspire-modal-side">
+          {detailResource ? (() => {
+            const targetRes = detailResource.resource || {}
+            const targetVersionId = String(targetRes.modelVersionId || '')
+            const isLoraDetail = detailResource.kind === 'lora'
+            const isBusy = loraState.busyId === targetVersionId
+            const isDownloading = loraState.busyId === `dl:${targetVersionId}`
+            const isApplied = loraState.appliedVersionId === targetVersionId
+            const isDownloaded = loraState.downloadedVersionId === targetVersionId
+            const modelUrl = buildCivitaiDownloadUrl(targetVersionId, { nsfw: item.rating === 'nsfw' })
+            const alreadyRegistered = registeredVersionIds.has(targetVersionId)
+            return (
+              <InspirationResourceDetailView
+                target={detailResource}
+                rating={item.rating === 'nsfw' ? 'nsfw' : 'sfw'}
+                t={t}
+                onBack={() => setDetailResource(null)}
+                statusNode={
+                  isLoraDetail && loraState.message ? (
+                    <p
+                      className={`ofs-inspire-lora-status${loraState.error ? ' is-error' : ''}`}
+                      role="status"
+                    >
+                      {loraState.message}
+                    </p>
+                  ) : null
+                }
+                actions={
+                  isLoraDetail ? (
+                    <>
+                      <button
+                        type="button"
+                        className="ofs-inspire-cta-primary"
+                        disabled={Boolean(loraState.busyId) || loraApplyBlocked}
+                        onClick={() => void handleApplyLoraResource(targetRes)}
+                      >
+                        <Icon name={isApplied ? 'check' : 'sparkles'} size={14} />
+                        <span>
+                          {t(
+                            isBusy
+                              ? 'studio.inspire.applyingLora'
+                              : isApplied
+                                ? 'studio.inspire.loraAppliedBtn'
+                                : 'studio.inspire.applyLora',
+                          )}
+                        </span>
+                      </button>
+                      {provider === 'local-gpu' && isApplied && !isDownloaded ? (
+                        <button
+                          type="button"
+                          className="ofs-inspire-cta-secondary"
+                          disabled={Boolean(loraState.busyId)}
+                          onClick={() => void handleDownloadLoraResource(targetRes)}
+                        >
+                          <Icon name="download" size={14} />
+                          <span>
+                            {t(
+                              isDownloading
+                                ? 'studio.style.downloadingToLocal'
+                                : 'studio.inspire.downloadLoraLocal',
+                            )}
+                          </span>
+                        </button>
+                      ) : null}
+                    </>
+                  ) : (
+                    <>
+                      {alreadyRegistered ? (
+                        <span className="ofs-inspire-lora-badge">
+                          <Icon name="check" size={11} />
+                          <span>{t('studio.customModels.alreadyRegistered')}</span>
+                        </span>
+                      ) : null}
+                      <button
+                        type="button"
+                        className="ofs-inspire-cta-primary"
+                        onClick={() => setRegisterModelUrl(modelUrl)}
+                      >
+                        <Icon name="plus" size={14} />
+                        <span>{t('studio.customModels.registerFromInspiration')}</span>
+                      </button>
+                    </>
+                  )
+                }
+              />
+            )
+          })() : (
+          <>
           <div className="ofs-inspire-modal-content" ref={contentRef}>
             <div className="ofs-inspire-modal-head">
               <h2 className="ofs-inspire-detail-heading">
@@ -1091,55 +1181,67 @@ function InspirationPreviewModal({
                     const isApplied = loraState.appliedVersionId === versionId
                     const isDownloaded = loraState.downloadedVersionId === versionId
                     return (
-                      <div key={versionId} className="ofs-inspire-lora-row">
-                        <span className="ofs-inspire-lora-name">
-                          {res.modelName || res.name || `LoRA #${versionId}`}
-                          {Number.isFinite(Number(res.weight)) ? ` · ${Number(res.weight)}` : ''}
-                        </span>
-                        <div className="ofs-inspire-lora-actions">
-                          <button
-                            type="button"
-                            className={`ofs-chip${isApplied ? ' is-on' : ''}`}
-                            disabled={Boolean(loraState.busyId) || loraApplyBlocked}
-                            title={
-                              loraApplyBlocked && targetPresetForLora
-                                ? formatText(t('studio.inspire.loraUnsupportedOnModel'), {
-                                    model: targetPresetForLora.short || targetPresetForLora.label || targetPresetForLora.id,
-                                  })
-                                : undefined
-                            }
-                            onClick={() => void handleApplyLoraResource(res)}
-                          >
-                            <Icon name={isApplied ? 'check' : 'sparkles'} size={12} />
-                            <span>
-                              {t(
-                                isBusy
-                                  ? 'studio.inspire.applyingLora'
-                                  : isApplied
-                                    ? 'studio.inspire.loraAppliedBtn'
-                                    : 'studio.inspire.applyLora',
-                              )}
+                      <InspirationResourceCard
+                        key={versionId}
+                        resource={res}
+                        kind="lora"
+                        rating={item.rating === 'nsfw' ? 'nsfw' : 'sfw'}
+                        t={t}
+                        onOpenDetail={setDetailResource}
+                        badge={
+                          isApplied ? (
+                            <span className="ofs-inspire-lora-badge">
+                              <Icon name="check" size={10} />
+                              <span>{t('studio.inspire.loraAppliedBtn')}</span>
                             </span>
-                          </button>
-                          {provider === 'local-gpu' && isApplied && !isDownloaded ? (
+                          ) : null
+                        }
+                        actions={
+                          <>
                             <button
                               type="button"
-                              className="ofs-chip"
-                              disabled={Boolean(loraState.busyId)}
-                              onClick={() => void handleDownloadLoraResource(res)}
+                              className={`ofs-chip${isApplied ? ' is-on' : ''}`}
+                              disabled={Boolean(loraState.busyId) || loraApplyBlocked}
+                              title={
+                                loraApplyBlocked && targetPresetForLora
+                                  ? formatText(t('studio.inspire.loraUnsupportedOnModel'), {
+                                      model: targetPresetForLora.short || targetPresetForLora.label || targetPresetForLora.id,
+                                    })
+                                  : undefined
+                              }
+                              onClick={() => void handleApplyLoraResource(res)}
                             >
-                              <Icon name="download" size={12} />
+                              <Icon name={isApplied ? 'check' : 'sparkles'} size={12} />
                               <span>
                                 {t(
-                                  isDownloading
-                                    ? 'studio.style.downloadingToLocal'
-                                    : 'studio.inspire.downloadLoraLocal',
+                                  isBusy
+                                    ? 'studio.inspire.applyingLora'
+                                    : isApplied
+                                      ? 'studio.inspire.loraAppliedBtn'
+                                      : 'studio.inspire.applyLora',
                                 )}
                               </span>
                             </button>
-                          ) : null}
-                        </div>
-                      </div>
+                            {provider === 'local-gpu' && isApplied && !isDownloaded ? (
+                              <button
+                                type="button"
+                                className="ofs-chip"
+                                disabled={Boolean(loraState.busyId)}
+                                onClick={() => void handleDownloadLoraResource(res)}
+                              >
+                                <Icon name="download" size={12} />
+                                <span>
+                                  {t(
+                                    isDownloading
+                                      ? 'studio.style.downloadingToLocal'
+                                      : 'studio.inspire.downloadLoraLocal',
+                                  )}
+                                </span>
+                              </button>
+                            ) : null}
+                          </>
+                        }
+                      />
                     )
                   })}
                 </div>
@@ -1175,17 +1277,22 @@ function InspirationPreviewModal({
                     const modelUrl = buildCivitaiDownloadUrl(versionId, { nsfw: item.rating === 'nsfw' })
                     const alreadyRegistered = registeredVersionIds.has(versionId)
                     return (
-                      <div key={versionId} className="ofs-inspire-lora-row">
-                        <span className="ofs-inspire-lora-name">
-                          {res.modelName || res.name || `Checkpoint #${versionId}`}
-                        </span>
-                        <div className="ofs-inspire-lora-actions">
-                          {alreadyRegistered ? (
+                      <InspirationResourceCard
+                        key={versionId}
+                        resource={res}
+                        kind="checkpoint"
+                        rating={item.rating === 'nsfw' ? 'nsfw' : 'sfw'}
+                        t={t}
+                        onOpenDetail={setDetailResource}
+                        badge={
+                          alreadyRegistered ? (
                             <span className="ofs-inspire-lora-badge">
-                              <Icon name="check" size={11} />
+                              <Icon name="check" size={10} />
                               <span>{t('studio.customModels.alreadyRegistered')}</span>
                             </span>
-                          ) : null}
+                          ) : null
+                        }
+                        actions={
                           <button
                             type="button"
                             className="ofs-chip"
@@ -1194,51 +1301,13 @@ function InspirationPreviewModal({
                             <Icon name="plus" size={12} />
                             <span>{t('studio.customModels.registerFromInspiration')}</span>
                           </button>
-                        </div>
-                      </div>
+                        }
+                      />
                     )
                   })}
                 </div>
               </div>
             ) : null}
-
-            <CustomModelModal
-              open={Boolean(registerModelUrl)}
-              t={t}
-              provider={provider}
-              initialUrl={registerModelUrl}
-              onClose={() => setRegisterModelUrl('')}
-              onSaved={async (savedModel, meta = {}) => {
-                const customPreset = savedModel?.id ? customModelToPreset(savedModel) : null
-                if (customPreset) onCustomPresetRegistered?.(customPreset)
-                await onCatalogChanged?.()
-                let switched = false
-                if (customPreset && typeof onSelectPreset === 'function') {
-                  onSelectPreset(customPreset)
-                  switched = true
-                }
-                if (savedModel?.name || savedModel?.id) {
-                  const messageKey = meta?.downloadStarted && switched
-                    ? 'studio.customModels.registeredAndDownloading'
-                    : switched
-                      ? 'studio.customModels.registeredAndSwitched'
-                      : 'studio.customModels.registeredHint'
-                  setLoraState((prev) => ({
-                    ...prev,
-                    error: false,
-                    message: formatText(
-                      t(messageKey),
-                      { model: savedModel.name || savedModel.id },
-                    ),
-                  }))
-                }
-              }}
-              onOpenSettings={
-                typeof onOpenSettings === 'function'
-                  ? (_target, tab, meta) => onOpenSettings(null, tab || 'compute', meta || { field: 'civitaiApiKey' })
-                  : null
-              }
-            />
 
             <div className={`ofs-inspire-modal-match${matchResult.crossArchitecture ? ' is-cross-arch' : matchResult.isCustom ? ' is-custom' : ''}`}>
               <Icon name="sparkles" size={13} />
@@ -1326,6 +1395,45 @@ function InspirationPreviewModal({
               ) : null}
             </div>
           </div>
+          </>
+          )}
+          <CustomModelModal
+            open={Boolean(registerModelUrl)}
+            t={t}
+            provider={provider}
+            initialUrl={registerModelUrl}
+            onClose={() => setRegisterModelUrl('')}
+            onSaved={async (savedModel, meta = {}) => {
+              const customPreset = savedModel?.id ? customModelToPreset(savedModel) : null
+              if (customPreset) onCustomPresetRegistered?.(customPreset)
+              await onCatalogChanged?.()
+              let switched = false
+              if (customPreset && typeof onSelectPreset === 'function') {
+                onSelectPreset(customPreset)
+                switched = true
+              }
+              if (savedModel?.name || savedModel?.id) {
+                const messageKey = meta?.downloadStarted && switched
+                  ? 'studio.customModels.registeredAndDownloading'
+                  : switched
+                    ? 'studio.customModels.registeredAndSwitched'
+                    : 'studio.customModels.registeredHint'
+                setLoraState((prev) => ({
+                  ...prev,
+                  error: false,
+                  message: formatText(
+                    t(messageKey),
+                    { model: savedModel.name || savedModel.id },
+                  ),
+                }))
+              }
+            }}
+            onOpenSettings={
+              typeof onOpenSettings === 'function'
+                ? (_target, tab, meta) => onOpenSettings(null, tab || 'compute', meta || { field: 'civitaiApiKey' })
+                : null
+            }
+          />
         </aside>
       </div>
     </dialog>

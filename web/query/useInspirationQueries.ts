@@ -9,6 +9,7 @@ import { ApiError, unwrapApi } from '../api.ts'
 import {
   deleteInspirationBookmark,
   fetchInspirationBookmarks,
+  fetchInspirationResource,
   fetchInspirations,
   fetchInspirationTagSuggestions,
   saveInspirationBookmark,
@@ -292,6 +293,72 @@ export function useToggleInspirationBookmarkMutation() {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: key })
+    },
+  })
+}
+
+export interface InspirationResourceImage {
+  thumbUrl: string
+  previewUrl: string
+  width: number
+  height: number
+  sampler?: string
+  cfgScale?: number | null
+  steps?: number | null
+}
+
+export interface InspirationResourceDetail {
+  modelVersionId: string
+  modelId: string
+  modelName: string
+  versionName: string
+  type: string
+  baseModel: string
+  posterUrl: string
+  gallery: InspirationResourceImage[]
+  trainedWords: string[]
+  description: string
+  author: string
+  publishedAt: string
+  stats: {
+    downloads: number | null
+    favorites: number | null
+    thumbsUp: number | null
+    rating: number | null
+  }
+  pageUrl: string
+}
+
+/**
+ * 懒加载 Civitai 资源（LoRA / Checkpoint）详情（海报、示例图画廊、触发词、简介、统计）。
+ * 仅在详情弹窗打开后按 versionId 触发，24h 内存缓存避免重复请求。
+ */
+export function useInspirationResourceQuery({
+  versionId,
+  rating = 'sfw',
+  enabled = true,
+}: {
+  versionId: string
+  rating?: 'sfw' | 'nsfw'
+  enabled?: boolean
+}) {
+  const normalizedId = String(versionId ?? '').trim()
+  const normalizedRating = rating === 'nsfw' ? 'nsfw' : 'sfw'
+  return useQuery<InspirationResourceDetail | null, ApiError>({
+    queryKey: studioQueryKeys.inspirationResource({ versionId: normalizedId, rating: normalizedRating }),
+    enabled: enabled && /^\d+$/.test(normalizedId),
+    staleTime: 24 * 60 * 60 * 1000,
+    gcTime: 24 * 60 * 60 * 1000,
+    retry: 1,
+    queryFn: async ({ signal }) => {
+      const result = await fetchInspirationResource({
+        versionId: normalizedId,
+        rating: normalizedRating,
+        signal,
+      })
+      const data = unwrapApi(result) as { resource?: unknown } | null
+      if (!data?.resource || typeof data.resource !== 'object') return null
+      return data.resource as InspirationResourceDetail
     },
   })
 }

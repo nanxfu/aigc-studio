@@ -1024,3 +1024,206 @@ async function fetchUpstream(options = {}) {
     periodFallbackUsed,
   }
 }
+
+const RESOURCE_CACHE_TTL_MS = 24 * 60 * 60 * 1000
+const RESOURCE_CACHE_MAX_ENTRIES = 300
+const RESOURCE_FETCH_TIMEOUT_MS = 12_000
+
+function stripHtmlText(raw, maxLen = 640) {
+  if (typeof raw !== 'string' || !raw.trim()) return ''
+  const cleaned = raw
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim()
+  if (cleaned.length <= maxLen) return cleaned
+  return `${cleaned.slice(0, maxLen).trimEnd()}…`
+}
+
+function isResourceImageAllowed(img, rating) {
+  if (!img || typeof img !== 'object') return false
+  const url = typeof img.url === 'string' ? img.url.trim() : ''
+  if (!url) return false
+  if (img.type && String(img.type).toLowerCase() !== 'image') return false
+  if (rating === 'nsfw') return true
+  if (img.nsfw === true) return false
+  const level = img.nsfwLevel
+  if (typeof level === 'number') return level <= 1
+  if (typeof level === 'string' && level.trim()) {
+    return level.trim().toLowerCase() === 'none'
+  }
+  return true
+}
+
+function normalizeCivitaiResourceDetail(versionData, modelData, { versionId, rating }) {
+  const origin = rating === 'nsfw' ? 'https://civitai.red' : 'https://civitai.com'
+  const modelId = versionData?.modelId ?? modelData?.id ?? ''
+  const modelName = typeof versionData?.model?.name === 'string'
+    ? versionData.model.name.trim()
+    : (typeof modelData?.name === 'string' ? modelData.name.trim() : '')
+  const versionName = typeof versionData?.name === 'string' ? versionData.name.trim() : ''
+  const type = typeof versionData?.model?.type === 'string'
+    ? versionData.model.type.trim()
+    : (typeof modelData?.type === 'string' ? modelData.type.trim() : '')
+  const baseModel = typeof versionData?.baseModel === 'string' ? versionData.baseModel.trim() : ''
+  const trainedWords = Array.isArray(versionData?.trainedWords)
+    ? versionData.trainedWords
+        .map((w) => (typeof w === 'string' ? w.trim() : ''))
+        .filter(Boolean)
+        .slice(0, 16)
+    : []
+
+  const rawImages = Array.isArray(versionData?.images) ? versionData.images : []
+  const gallery = []
+  for (const img of rawImages) {
+    if (!isResourceImageAllowed(img, rating)) continue
+    const originalUrl = img.url.trim()
+    const meta = img.meta && typeof img.meta === 'object' ? img.meta : null
+    gallery.push({
+      thumbUrl: buildCivitaiSizedUrl(originalUrl, 240),
+      previewUrl: buildCivitaiSizedUrl(originalUrl, 640),
+      width: readPositiveNumber(img.width) || 512,
+      height: readPositiveNumber(img.height) || 512,
+      sampler: typeof meta?.sampler === 'string' ? meta.sampler.trim() : '',
+      cfgScale: readFiniteNumber(meta?.cfgScale),
+      steps: readPositiveNumber(meta?.steps),
+    })
+    if (gallery.length >= 6) break
+  }
+
+  const versionStats = versionData?.stats && typeof versionData.stats === 'object' ? versionData.stats : {}
+  const modelStats = modelData?.stats && typeof modelData.stats === 'object' ? modelData.stats : {}
+  const downloads = readFiniteNumber(modelStats.downloadCount ?? versionStats.downloadCount)
+  const favorites = readFiniteNumber(modelStats.favoriteCount ?? versionStats.favoriteCount)
+  const thumbsUp = readFiniteNumber(modelStats.thumbsUpCount ?? versionStats.thumbsUpCount)
+  const score = readFiniteNumber(modelStats.rating ?? versionStats.rating)
+
+  const description = stripHtmlText(versionData?.description || modelData?.description || '')
+  const author = typeof modelData?.creator?.username === 'string' ? modelData.creator.username.trim() : ''
+  const publishedAt = typeof versionData?.publishedAt === 'string' ? versionData.publishedAt.trim() : ''
+  const pageUrl = modelId
+    ? `${origin}/models/${encodeURIComponent(String(modelId))}?modelVersionId=${encodeURIComponent(versionId)}`
+    : `${origin}/models?modelVersionId=${encodeURIComponent(versionId)}`
+
+  return {
+    modelVersionId: versionId,
+    modelId: modelId ? String(modelId) : '',
+    modelName,
+    versionName,
+    type,
+    baseModel,
+    posterUrl: gallery[0]?.thumbUrl || '',
+    gallery,
+    trainedWords,
+    description,
+    author,
+    publishedAt,
+    stats: {
+      downloads: downloads !== null && downloads >= 0 ? Math.round(downloads) : null,
+      favorites: favorites !== null && favorites >= 0 ? Math.round(favorites) : null,
+      thumbsUp: thumbsUp !== null && thumbsUp >= 0 ? Math.round(thumbsUp) : null,
+      rating: score !== null && score > 0 ? Math.round(score * 10) / 10 : null,
+    },
+    pageUrl,
+  }
+}
+
+async function fetchJsonWithTimeout(url, fetchImpl, timeoutMs = RESOURCE_FETCH_TIMEOUT_MS) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetchImpl(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json', 'User-Agent': 'aigc-studio-inspirations/1.0' },
+      signal: controller.signal,
+    })
+    if (!res.ok) {
+      const err = new Error(`Civitai resource HTTP ${res.status}`)
+      err.upstreamStatus = res.status
+      err.code = 'inspirations_upstream_failed'
+      throw err
+    }
+    return await res.json()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * 懒加载 Civitai 资源（LoRA / Checkpoint）详情缓存：
+ *  - 按 `${rating}:${versionId}` 隔离缓存，避免 SFW/NSFW 封面串桶；
+ *  - 24 小时 TTL + 并发请求合并，降低限流风险。
+ */
+export function createInspirationResourceCache({ now = Date.now } = {}) {
+  const cache = new Map()
+  const pending = new Map()
+
+  return {
+    clear: () => cache.clear(),
+    async fetch({ versionId, rating = 'sfw', fetchImpl = globalThis.fetch } = {}) {
+      const normalizedId = String(versionId ?? '').trim()
+      if (!/^\d+$/.test(normalizedId)) {
+        const err = new Error('无效的模型版本 ID')
+        err.status = 400
+        err.code = 'invalid_request'
+        throw err
+      }
+      const normalizedRating = normalizeInspirationRating(rating)
+      const key = `${normalizedRating}:${normalizedId}`
+      const hit = cache.get(key)
+      if (hit && now() - hit.at <= RESOURCE_CACHE_TTL_MS) {
+        cache.delete(key)
+        cache.set(key, hit)
+        return { resource: hit.value, cached: true }
+      }
+      if (hit) cache.delete(key)
+      if (pending.has(key)) return pending.get(key)
+
+      const task = (async () => {
+        const origin = normalizedRating === 'nsfw' ? 'https://civitai.red' : 'https://civitai.com'
+        const versionData = await fetchJsonWithTimeout(
+          `${origin}/api/v1/model-versions/${encodeURIComponent(normalizedId)}`,
+          fetchImpl,
+        )
+        let modelData = null
+        const modelId = versionData?.modelId
+        if (modelId && /^\d+$/.test(String(modelId))) {
+          try {
+            modelData = await fetchJsonWithTimeout(
+              `${origin}/api/v1/models/${encodeURIComponent(String(modelId))}`,
+              fetchImpl,
+              8_000,
+            )
+          } catch {
+            // model 详情仅用于补充简介/统计/作者，失败时仍保留 version 结果。
+          }
+        }
+        const resource = normalizeCivitaiResourceDetail(versionData, modelData, {
+          versionId: normalizedId,
+          rating: normalizedRating,
+        })
+        cache.delete(key)
+        cache.set(key, { at: now(), value: resource })
+        if (cache.size > RESOURCE_CACHE_MAX_ENTRIES) {
+          cache.delete(cache.keys().next().value)
+        }
+        return { resource, cached: false }
+      })()
+
+      pending.set(key, task)
+      try {
+        return await task
+      } finally {
+        pending.delete(key)
+      }
+    },
+  }
+}

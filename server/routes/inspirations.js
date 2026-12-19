@@ -7,7 +7,11 @@
 import { ROUTES } from '../../shared/contract.js'
 import { methodNotAllowed, readJsonBody, sendError, sendJson } from '../http.js'
 import { createInspirationBookmarks } from '../inspiration-bookmarks.js'
-import { createInspirationFeed, suggestInspirationTags } from '../inspirations.js'
+import {
+  createInspirationFeed,
+  createInspirationResourceCache,
+  suggestInspirationTags,
+} from '../inspirations.js'
 
 const THUMB_CACHE_CONTROL = 'private, max-age=86400'
 
@@ -19,6 +23,7 @@ export function createInspirationRoutes({
   bookmarkThumbDir,
 } = {}) {
   const feed = createInspirationFeed({ cacheFile })
+  const resourceCache = createInspirationResourceCache()
   const bookmarks = createInspirationBookmarks({
     file: bookmarksFile,
     thumbDir: bookmarkThumbDir,
@@ -157,6 +162,35 @@ export function createInspirationRoutes({
             })
           }
           sendError(res, status, code, error?.message || '缩略图加载失败')
+        }
+      },
+    },
+    {
+      name: 'inspirationResource',
+      path: ROUTES.inspirationResource.path,
+      method: ROUTES.inspirationResource.method,
+      async handler(req, res) {
+        if (req.method !== 'GET') {
+          methodNotAllowed(res, 'GET')
+          return
+        }
+        const url = new URL(req.url || '/', 'http://127.0.0.1')
+        const versionId = (url.searchParams.get('versionId') || '').trim()
+        const rating = url.searchParams.get('rating') ?? undefined
+        try {
+          const data = await resourceCache.fetch({ versionId, rating, fetchImpl })
+          sendJson(res, 200, { ok: true, ...data })
+        } catch (error) {
+          const status = error?.status || 502
+          const code = error?.code || 'inspirations_upstream_failed'
+          if (status >= 500) {
+            log?.warn?.('inspirations.resource_failed', {
+              versionId,
+              message: error?.message || String(error),
+              upstreamStatus: error?.upstreamStatus ?? null,
+            })
+          }
+          sendError(res, status, code, error?.message || '模型详情加载失败')
         }
       },
     },

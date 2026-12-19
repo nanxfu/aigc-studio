@@ -432,6 +432,20 @@ export function fetchInspirationBookmarks({ signal }: { signal?: AbortSignal } =
   return request(routePath('inspirationBookmarks'), { method: 'GET', signal })
 }
 
+export function fetchInspirationResource({
+  versionId,
+  rating,
+  signal,
+}: {
+  versionId: string
+  rating?: 'sfw' | 'nsfw'
+  signal?: AbortSignal
+}) {
+  const params = new URLSearchParams({ versionId: String(versionId).trim() })
+  if (rating === 'nsfw') params.set('rating', 'nsfw')
+  return request(`${routePath('inspirationResource')}?${params.toString()}`, { method: 'GET', signal })
+}
+
 export function saveInspirationBookmark(item: Record<string, unknown>) {
   return request(routePath('inspirationBookmarkSave'), {
     method: 'POST',
