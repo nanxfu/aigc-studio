@@ -248,7 +248,7 @@ function defaultParams() {
       amplitude: WORKSHOP.depthFx.parallax.amplitude.default,
       shiftX: 0,
       shiftY: 0,
-      cameraState: 'orbit',
+      autoMotion: true,
     },
     relight: {
       tab: 'physical',
@@ -488,9 +488,22 @@ export function Workshop(props) {
     () => channelList.find((item) => item.role === channel) || null,
     [channelList, channel],
   )
-  const activeWork = (activeChannelItem && activeChannelItem.workEntry) || selected
-
+  const selectedWorkshopTool = selected?.item?.workshopTool
+  const selectedWorkshopParams = selected?.item?.workshopParams
+  const isParallaxMode = tool === 'depth-fx' && params.depthFx.mode === 'parallax'
+  const originChannelItem = channelList[0] || null
   const selectedUrl = selected && selected.image ? (selected.image.url || '') : ''
+  const selectedIsLegacyParallax = selectedWorkshopTool === 'depth-fx' && selectedWorkshopParams?.mode === 'parallax'
+  // 2.5D 视差始终以回溯后的未变形 source 原图为源；若旧版静态视差成品无原图可回溯则拦阻二次叠算。
+  const legacyParallaxBlocked = Boolean(
+    isParallaxMode
+    && selectedIsLegacyParallax
+    && (!originChannelItem?.url || originChannelItem.url === selectedUrl),
+  )
+  const activeWork = isParallaxMode && originChannelItem?.workEntry
+    ? originChannelItem.workEntry
+    : ((activeChannelItem && activeChannelItem.workEntry) || selected)
+
   const sourceUrl = activeWork && activeWork.image ? (activeWork.image.url || '') : ''
   const sourcePath = activeWork && activeWork.image ? (activeWork.image.path || '') : ''
   const setWorkshopFocusRef = React.useRef(actions?.setWorkshopFocus)
@@ -562,19 +575,38 @@ export function Workshop(props) {
   // ── 深度 / PBR 通道读取（M4.2e）────────────────────────────────
 
   const selectedIdentity = selected?.image?.path || selected?.image?.url || ''
-  const selectedWorkshopTool = selected?.item?.workshopTool
-  const selectedWorkshopParams = selected?.item?.workshopParams
   const lastDepthFxPoseKeyRef = React.useRef(selectedIdentity)
   React.useEffect(() => {
     const saved = selectedWorkshopParams
     const identity = selectedIdentity
     const selectionChanged = lastDepthFxPoseKeyRef.current !== identity
     lastDepthFxPoseKeyRef.current = identity
-    const hasFixedParallax = selectedWorkshopTool === 'depth-fx'
-      && saved?.mode === 'parallax'
-      && saved?.cameraState === 'fixed'
-    if (selectionChanged) setSelectedAnchorIndex(null)
-    if (hasFixedParallax) {
+    if (!selectionChanged) return
+    setSelectedAnchorIndex(null)
+    if (selectedWorkshopTool === 'depth-fx' && saved && typeof saved === 'object' && saved.mode !== 'parallax') {
+      const {
+        cameraState: _oldCameraState,
+        shiftX: _oldShiftX,
+        shiftY: _oldShiftY,
+        amplitude: _oldAmplitude,
+        ...restSaved
+      } = saved
+      setParams((previous) => ({
+        ...previous,
+        depthFx: {
+          ...previous.depthFx,
+          anchors: Array.isArray(saved.anchors) ? saved.anchors : [],
+          strokes: Array.isArray(saved.strokes) ? saved.strokes : [],
+          focusX: Number.isFinite(Number(saved.focusX)) ? Number(saved.focusX) : 0.5,
+          focusY: Number.isFinite(Number(saved.focusY)) ? Number(saved.focusY) : 0.5,
+          amplitude: WORKSHOP.depthFx.parallax.amplitude.default,
+          shiftX: 0,
+          shiftY: 0,
+          autoMotion: true,
+          ...restSaved,
+        },
+      }))
+    } else {
       setParams((previous) => ({
         ...previous,
         depthFx: {
@@ -583,41 +615,12 @@ export function Workshop(props) {
           strokes: [],
           focusX: 0.5,
           focusY: 0.5,
-          ...saved,
-          cameraState: 'fixed',
+          amplitude: WORKSHOP.depthFx.parallax.amplitude.default,
+          shiftX: 0,
+          shiftY: 0,
+          autoMotion: true,
         },
       }))
-    } else if (selectionChanged) {
-      if (selectedWorkshopTool === 'depth-fx' && saved && typeof saved === 'object') {
-        setParams((previous) => ({
-          ...previous,
-          depthFx: {
-            ...previous.depthFx,
-            anchors: Array.isArray(saved.anchors) ? saved.anchors : [],
-            strokes: Array.isArray(saved.strokes) ? saved.strokes : [],
-            focusX: Number.isFinite(Number(saved.focusX)) ? Number(saved.focusX) : 0.5,
-            focusY: Number.isFinite(Number(saved.focusY)) ? Number(saved.focusY) : 0.5,
-            shiftX: Number.isFinite(Number(saved.shiftX)) ? Number(saved.shiftX) : 0,
-            shiftY: Number.isFinite(Number(saved.shiftY)) ? Number(saved.shiftY) : 0,
-            cameraState: saved.cameraState === 'fixed' ? 'fixed' : 'orbit',
-            ...saved,
-          },
-        }))
-      } else {
-        setParams((previous) => ({
-          ...previous,
-          depthFx: {
-            ...previous.depthFx,
-            anchors: [],
-            strokes: [],
-            focusX: 0.5,
-            focusY: 0.5,
-            shiftX: 0,
-            shiftY: 0,
-            cameraState: 'orbit',
-          },
-        }))
-      }
     }
   }, [selectedIdentity, selectedWorkshopTool, selectedWorkshopParams])
 
@@ -638,11 +641,8 @@ export function Workshop(props) {
     channel,
     showDepthPreview,
     depthMode: params.depthFx.mode,
-    cameraState: params.depthFx.cameraState,
     relightTab: params.relight.tab,
-    primaryFixedPose: activeWork?.item?.workshopTool === 'depth-fx'
-      && activeWork?.item?.workshopParams?.mode === 'parallax'
-      && activeWork?.item?.workshopParams?.cameraState === 'fixed',
+    legacyParallaxBlocked,
   })
 
   const parallaxPhaseRef = React.useRef(0)
@@ -1010,18 +1010,26 @@ export function Workshop(props) {
       setShowDepthPreview(false)
     }
     setParams((previous) => {
-      if (section !== 'depthFx' || (!Object.hasOwn(patch, 'shiftX') && !Object.hasOwn(patch, 'shiftY'))) {
+      if (section !== 'depthFx') {
         return { ...previous, [section]: { ...previous[section], ...patch } }
       }
       const current = previous.depthFx || {}
-      const pose = normalizeParallaxShift(
-        Object.hasOwn(patch, 'shiftX') ? patch.shiftX : current.shiftX,
-        Object.hasOwn(patch, 'shiftY') ? patch.shiftY : current.shiftY,
-      )
-      return {
-        ...previous,
-        depthFx: { ...current, ...patch, ...pose },
+      const next = { ...current, ...patch }
+      if (patch.mode === 'parallax' && !Object.hasOwn(patch, 'autoMotion')) {
+        next.autoMotion = true
       }
+      const hasShiftPatch = Object.hasOwn(patch, 'shiftX') || Object.hasOwn(patch, 'shiftY')
+      if (hasShiftPatch) {
+        const pose = normalizeParallaxShift(
+          Object.hasOwn(patch, 'shiftX') ? patch.shiftX : current.shiftX,
+          Object.hasOwn(patch, 'shiftY') ? patch.shiftY : current.shiftY,
+        )
+        next.shiftX = pose.shiftX
+        next.shiftY = pose.shiftY
+        // 手动拖动左右/上下视角滑块时自动暂停微动，消除“边拖边晃”冲突。
+        if (!Object.hasOwn(patch, 'autoMotion')) next.autoMotion = false
+      }
+      return { ...previous, depthFx: next }
     })
   }
 
@@ -1064,6 +1072,7 @@ export function Workshop(props) {
 
   async function handleComputeDepth(execution = 'edge', options = {}) {
     const ldi = options?.ldi === true
+    const reuseDepth = options?.reuseDepth === true
     if (depthBusy) return
     depthCanceledRef.current = false
     if (execution === 'cloud' || execution === 'local') {
@@ -1131,7 +1140,7 @@ export function Workshop(props) {
       let nextDepth = depthState.depth
       let nextModelId = depthState.modelId || edgeDepthModel
       let nextElapsed = depthState.elapsedMs || 0
-      if (!ldi || !nextDepth) {
+      if (!reuseDepth || !nextDepth) {
         const result = await runner({
           sourcePixels,
           namespace: workspaceKey,
@@ -1413,12 +1422,22 @@ export function Workshop(props) {
       return
     }
     if (settings.mode === 'parallax') {
+      if (legacyParallaxBlocked) return
       if (phase === 'down') {
+        const curPose = parallaxPose(settings, parallaxPhaseRef.current)
         spatialDragRef.current = {
           x,
           y,
-          baseX: settings.shiftX,
-          baseY: settings.shiftY,
+          baseX: curPose.shiftX,
+          baseY: curPose.shiftY,
+        }
+        // 在画布上按下拖动时立刻定格当前视角并暂停自动微动，消除“边拖边晃”。
+        if (settings.autoMotion) {
+          patchParams('depthFx', {
+            autoMotion: false,
+            shiftX: curPose.shiftX,
+            shiftY: curPose.shiftY,
+          })
         }
       } else if (phase === 'move' && spatialDragRef.current) {
         const start = spatialDragRef.current
@@ -1427,6 +1446,7 @@ export function Workshop(props) {
           start.baseY + (y - start.y) * 2.2,
         )
         patchParams('depthFx', {
+          autoMotion: false,
           shiftX: pose.shiftX,
           shiftY: pose.shiftY,
         })
@@ -1442,6 +1462,7 @@ export function Workshop(props) {
   }
 
   async function handleApply() {
+    if (tool === 'depth-fx' && params.depthFx.mode === 'parallax') return
     if (!selected || !selected.image) {
       dispatch({ type: 'SET_STATUS', status: t('studio.workshop.statusNoSource') })
       return
@@ -1550,7 +1571,6 @@ export function Workshop(props) {
           ? resizePixels(depthState.normal, Math.max(sourcePixels.width, sourcePixels.height))
           : normalPixelsFromDepth(fullDepth)
         const settings = params.depthFx
-        const { shiftX: savedShiftX, shiftY: savedShiftY } = parallaxPose(settings, parallaxPhaseRef.current)
         const applyOptions = {
           mode: settings.mode,
           color: settings.color,
@@ -1571,13 +1591,6 @@ export function Workshop(props) {
           aperture: settings.aperture,
           blur: settings.blur,
           tiltShift: settings.tiltShift,
-          amplitude: settings.amplitude,
-          shiftX: savedShiftX,
-          shiftY: savedShiftY,
-          cameraState: settings.mode === 'parallax' ? 'fixed' : settings.cameraState,
-          bgInpaint: settings.mode === 'parallax' ? depthState.bgInpaint : null,
-          bgDepth: settings.mode === 'parallax' ? depthState.bgDepth : null,
-          fgAlpha: settings.mode === 'parallax' ? depthState.fgAlpha : null,
         }
         const gpuRendered = await renderDepthFxWebGPU(sourcePixels, depthState.depth, {
           ...applyOptions,
@@ -1643,10 +1656,6 @@ export function Workshop(props) {
             aperture: settings.aperture,
             blur: settings.blur,
             tiltShift: settings.tiltShift,
-            amplitude: settings.amplitude,
-            shiftX: savedShiftX,
-            shiftY: savedShiftY,
-            cameraState: settings.mode === 'parallax' ? 'fixed' : settings.cameraState,
             depthSource: depthState.source,
             depthModel: depthState.modelId,
           },
@@ -2016,7 +2025,7 @@ export function Workshop(props) {
   const showStudioHint = perception.showStudioReturnHint && !studioHintDismissed
   const originalCompareUrl = (channelList[0] && channelList[0].url) || sourceUrl
   const canCompareSpatial = Boolean(
-    (depthReady && (tool === 'depth-fx' || (tool === 'relight' && params.relight.tab === 'physical')))
+    (depthReady && !legacyParallaxBlocked && (tool === 'depth-fx' || (tool === 'relight' && params.relight.tab === 'physical')))
     || (tool === 'pixel-snap' && originalCompareUrl && preview?.type === 'image' && preview?.url
       && (Boolean(livePixelPreview) || preview.url !== originalCompareUrl))
     || (tool === 'tile' && originalCompareUrl && preview?.type === 'image' && preview?.url
@@ -2024,7 +2033,7 @@ export function Workshop(props) {
   )
   const canShowDepth = Boolean(depthReady && ['depth-fx', 'relight'].includes(tool))
   const isRelightOrbChannel = ['source', 'relit'].includes(channel)
-  const stageInteraction = (showDepthPreview || compareSpatial)
+  const stageInteraction = (showDepthPreview || compareSpatial || legacyParallaxBlocked)
     ? null
     : tool === 'depth-fx'
       ? {
@@ -2241,6 +2250,8 @@ export function Workshop(props) {
                 depthCloudModel={depthCloudModel}
                 setDepthCloudModel={setDepthCloudModel}
                 onComputeDepth={handleComputeDepth}
+                legacyParallaxBlocked={legacyParallaxBlocked}
+                onRecenterParallax={() => patchParams('depthFx', { shiftX: 0, shiftY: 0, autoMotion: false })}
                 spatial3dgsEnabled={ui?.experimental?.spatial3dgs === true}
                 onRunSpatial3dgs={
                   sourcePath && actions && typeof actions.runSpatial3dgs === 'function'

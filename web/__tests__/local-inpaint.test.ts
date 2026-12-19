@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest'
 import {
   alignBackgroundDepth,
   buildLdiOcclusionMask,
+  buildRoiSquareInput,
+  computeInpaintRoi,
+  featherMaskBox,
   runLocalInpaint,
 } from '../logic/localInpaint.js'
 
@@ -44,9 +47,55 @@ describe('localInpaint LDI helpers', () => {
     expect(aligned[12 * w + 12]).toBeCloseTo(fgDepth[12 * w + 12], 3)
   })
 
-  it('runLocalInpaint 双输入馈送 image + mask 并仅替换掩码内像素', async () => {
-    const w = 8
-    const h = 8
+  it('computeInpaintRoi 与 buildRoiSquareInput 对 16:9 非正方形图保持等比缩放并对称反射 padding', () => {
+    const w = 1344
+    const h = 768
+    const mask = new Uint8Array(w * h)
+    // 1) 局部掩码应裁剪出近似正方形 ROI（不拉扁整图）
+    for (let y = 200; y < 380; y += 1) {
+      for (let x = 600; x < 700; x += 1) mask[y * w + x] = 255
+    }
+    const roi = computeInpaintRoi(mask, w, h)
+    expect(roi).not.toBeNull()
+    const ratio = (roi?.width || 1) / (roi?.height || 1)
+    expect(ratio).toBeGreaterThan(0.9)
+    expect(ratio).toBeLessThan(1.1)
+
+    // 2) 全幅宽图掩码应等比缩放到 512×292 并对称上下 reflect pad（padding 区 mask=0）
+    const fullMask = new Uint8Array(w * h)
+    fullMask.fill(255)
+    const rgba = new Uint8ClampedArray(w * h * 4).fill(128)
+    const fullRoi = { x0: 0, y0: 0, width: w, height: h }
+    const packed = buildRoiSquareInput(rgba, fullMask, w, h, fullRoi, 512, 512)
+    expect(packed.contentBox.width).toBe(512)
+    expect(packed.contentBox.height).toBeCloseTo(293, -1)
+    expect(packed.contentBox.y0).toBeGreaterThan(100)
+    // 顶部 padding 区 mask 必须为 0
+    expect(packed.maskTensor[10]).toBe(0)
+    // 中间内容区 mask 必须为 1
+    expect(packed.maskTensor[256 * 512 + 256]).toBe(1)
+  })
+
+  it('featherMaskBox 在边界形成平滑过渡且内部保持 1、远端保持 0', () => {
+    const w = 16
+    const h = 16
+    const mask = new Uint8Array(w * h)
+    for (let y = 5; y <= 10; y += 1) {
+      for (let x = 5; x <= 10; x += 1) mask[y * w + x] = 255
+    }
+    const soft = featherMaskBox(mask, w, h, 1)
+    expect(soft[0]).toBe(0)
+    expect(soft[7 * w + 7]).toBe(1)
+    // 边界像素 (5,7) 和外侧 1px (4,7) 应介于 (0, 1) 之间
+    expect(soft[5 * w + 7]).toBeGreaterThan(0.4)
+    expect(soft[5 * w + 7]).toBeLessThan(1)
+    expect(soft[4 * w + 7]).toBeGreaterThan(0)
+    expect(soft[4 * w + 7]).toBeLessThan(0.6)
+  })
+
+  it('runLocalInpaint 双输入馈送 image + mask，内部替换为补全色、边界 1px 羽化、远端保持原色', async () => {
+    const w = 24
+    const h = 24
     const pixels = new Uint8ClampedArray(w * h * 4)
     for (let i = 0; i < w * h; i += 1) {
       pixels[i * 4] = 10
@@ -55,7 +104,9 @@ describe('localInpaint LDI helpers', () => {
       pixels[i * 4 + 3] = 255
     }
     const mask = new Uint8Array(w * h)
-    mask[3 * w + 3] = 255
+    for (let y = 8; y <= 16; y += 1) {
+      for (let x = 8; x <= 16; x += 1) mask[y * w + x] = 255
+    }
 
     let capturedFeeds: Record<string, { dims: number[]; data: Float32Array }> = {}
     const runtimeLoader = async () => ({
@@ -86,6 +137,7 @@ describe('localInpaint LDI helpers', () => {
     })
 
     const res = await runLocalInpaint({ width: w, height: h, data: pixels }, mask, {
+      featherRadius: 1,
       runtimeLoader,
       modelLoader: async () => new Uint8Array([1, 2, 3]),
     })
@@ -93,12 +145,16 @@ describe('localInpaint LDI helpers', () => {
     expect(Object.keys(capturedFeeds)).toEqual(['image', 'mask'])
     expect(capturedFeeds.image.dims).toEqual([1, 3, 512, 512])
     expect(capturedFeeds.mask.dims).toEqual([1, 1, 512, 512])
-    // 掩码外保持原像素 (10,20,30)
+    // 掩码外远端保持原像素 (10,20,30)
     expect(res.data[0]).toBe(10)
     expect(res.data[1]).toBe(20)
     expect(res.data[2]).toBe(30)
-    // 掩码内写回推理像素 200
-    const hole = (3 * w + 3) * 4
-    expect(res.data[hole]).toBe(200)
+    // 掩码核心内部完全写回推理像素 200
+    const center = (12 * w + 12) * 4
+    expect(res.data[center]).toBe(200)
+    // 掩码边界 1px 处呈羽化混合，而非硬切
+    const edge = (8 * w + 12) * 4
+    expect(res.data[edge]).toBeGreaterThan(20)
+    expect(res.data[edge]).toBeLessThan(190)
   })
 })

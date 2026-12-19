@@ -276,14 +276,7 @@ export async function saveWorkshopAsset(ctx, body) {
   const prompt = name || tool
   const rawMeta = body.meta && typeof body.meta === 'object' && !Array.isArray(body.meta) ? { ...body.meta } : null
   if (tool === 'depth-fx' && rawMeta?.mode === 'parallax') {
-    rawMeta.cameraState = 'fixed'
-    rawMeta.shiftX = typeof rawMeta.shiftX === 'number' && Number.isFinite(rawMeta.shiftX)
-      ? Math.max(-1, Math.min(1, rawMeta.shiftX)) : 0
-    rawMeta.shiftY = typeof rawMeta.shiftY === 'number' && Number.isFinite(rawMeta.shiftY)
-      ? Math.max(-1, Math.min(1, rawMeta.shiftY)) : 0
-    rawMeta.amplitude = typeof rawMeta.amplitude === 'number' && Number.isFinite(rawMeta.amplitude)
-      ? Math.max(0, Math.min(WORKSHOP.depthFx.parallax.amplitude.max, rawMeta.amplitude))
-      : WORKSHOP.depthFx.parallax.amplitude.default
+    return fail('invalid_request', '2.5D 视差是工坊实时立体预览模式，不支持保存为静态主图')
   }
   const workshopParams = normalizeWorkshopParams(rawMeta)
   const now = new Date().toISOString()

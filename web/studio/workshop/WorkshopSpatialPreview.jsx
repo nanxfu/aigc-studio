@@ -3,8 +3,8 @@
  *
  * This component owns the parallax clock and GPU preview state. A frame updates
  * only this subtree (the stage canvas); the Workshop composition and parameter
- * panels do not rerender. The latest phase is mirrored in `phaseRef` for the
- * explicit "apply" action, which needs to bake the current camera pose.
+ * panels do not rerender. The latest phase is mirrored in `phaseRef` so pointer
+ * dragging can freeze seamlessly at the exact visible angle without jumping.
  */
 
 import React from 'react'
@@ -43,7 +43,7 @@ export function WorkshopSpatialPreview({
     active,
     tool,
     depthMode: depthSettings.mode,
-    cameraState: depthSettings.cameraState,
+    autoMotion: depthSettings.autoMotion,
     compareSpatial: stageProps.compareSpatial,
   })
 

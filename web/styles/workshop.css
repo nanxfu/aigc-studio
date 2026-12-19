@@ -2701,6 +2701,71 @@
   cursor: default;
 }
 
+.ofs-workshop-parallax-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ofs-workshop-parallax-motion {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.ofs-workshop-parallax-motion.is-on {
+  border-color: var(--ofs-accent-soft-border);
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-accent);
+}
+
+.ofs-workshop-3dgs-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ofs-hairline);
+}
+
+.ofs-workshop-3dgs-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ofs-ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ofs-workshop-3dgs-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.ofs-workshop-ldi-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  align-self: flex-start;
+}
+
+.ofs-workshop-parallax-warn {
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--ofs-accent-soft-border);
+  border-radius: 8px;
+  background: var(--ofs-accent-soft);
+  color: var(--ofs-ink-2);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ofs-workshop-channel {
     transition-duration: 100ms !important;

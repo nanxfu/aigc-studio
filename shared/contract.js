@@ -876,11 +876,11 @@ export const WORKSHOP = {
       tiltShift: false,
     },
     parallax: {
-      amplitude: { min: 0, max: 64, step: 1, default: 18 },
+      // 相对短边的最大单边视差百分比（%）；默认 1.8%（1344×768 下约 ±13.8px），上限 4.5%。
+      amplitude: { min: 0, max: 4.5, step: 0.1, default: 1.8 },
       shiftX: { min: -1, max: 1, step: 0.01, default: 0 },
       shiftY: { min: -1, max: 1, step: 0.01, default: 0 },
       frameMs: 42,
-      cameraStates: Object.freeze(['orbit', 'fixed']),
     },
   },
   /** 生成式／物理双轨动态打光（M4.2e-3）。 */

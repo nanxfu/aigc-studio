@@ -184,10 +184,10 @@ describe('Workshop polish — Stage 1', () => {
         aperture: 0.2,
         blur: 14,
         tiltShift: false,
-        amplitude: 16,
+        amplitude: 1.8,
         shiftX: 0,
         shiftY: 0,
-        cameraState: 'orbit',
+        autoMotion: true,
       },
       relight: {
         tab: 'physical',
@@ -234,11 +234,21 @@ describe('Workshop polish — Stage 1', () => {
         channel: 'source',
         showDepthPreview: false,
         depthMode: 'dof',
-        cameraState: 'orbit',
         relightTab: 'physical',
-        primaryFixedPose: false,
+        legacyParallaxBlocked: false,
       }),
     ).toBe(true)
+    // Legacy deformed parallax work with no distinct root image is blocked on source too.
+    expect(
+      spatialPreviewIsActive({
+        tool: 'depth-fx',
+        channel: 'source',
+        showDepthPreview: false,
+        depthMode: 'parallax',
+        relightTab: 'physical',
+        legacyParallaxBlocked: true,
+      }),
+    ).toBe(false)
   })
 
   it('keeps diagonal parallax motion coupled to the same amplitude budget', () => {
@@ -247,8 +257,167 @@ describe('Workshop polish — Stage 1', () => {
     expect(diagonal.shiftX).toBeCloseTo(1 / Math.sqrt(2))
     expect(diagonal.shiftY).toBeCloseTo(1 / Math.sqrt(2))
 
-    const pose = parallaxPose({ mode: 'parallax', cameraState: 'orbit', shiftX: 0.9, shiftY: 0.9 }, Math.PI / 2)
+    const pose = parallaxPose({ mode: 'parallax', autoMotion: true, shiftX: 0.9, shiftY: 0.9 }, Math.PI / 2)
     expect(Math.hypot(pose.shiftX, pose.shiftY)).toBeLessThanOrEqual(1.000001)
+    const paused = parallaxPose({ mode: 'parallax', autoMotion: false, shiftX: 0.3, shiftY: -0.2 }, Math.PI / 2)
+    expect(paused.shiftX).toBeCloseTo(0.3, 6)
+    expect(paused.shiftY).toBeCloseTo(-0.2, 6)
+  })
+
+  it('supports pure realtime parallax controls, auto-pause on drag/slider, hidden Apply/LDI gating, 3DGS card, and legacy blocking', async () => {
+    const origin = makeWorkEntry('outputs/orig.png')
+    const runSpatial3dgs = vi.fn()
+    const view = renderWithQuery(
+      <Workshop
+        {...workshopProps({
+          initialEntry: origin,
+          initialTool: 'depth-fx',
+          ui: { showToast: vi.fn(), setView: vi.fn(), experimental: { spatial3dgs: true } },
+          actions: { runSpatial3dgs },
+          testSourcePixels: makeTestPixels(),
+          library: { gallery: [origin], lineage: null },
+          initialParams: { depthFx: { mode: 'parallax' } },
+        })}
+      />,
+    )
+
+    // 深度未就绪前不展示修复边缘拉丝按钮
+    expect(screen.queryByRole('button', { name: t('studio.workshop.depthFx.runLdi') })).toBeNull()
+    // 无相机姿态分段控件
+    expect(screen.queryByRole('group', { name: '相机姿态' })).toBeNull()
+    // 3D 高斯视差在底部独立进阶区
+    const card = view.container.querySelector('.ofs-workshop-3dgs-card')
+    expect(card).not.toBeNull()
+    expect(card?.textContent).toContain(t('studio.workshop.depthFx.3dgsTitle'))
+
+    // 默认开启自动微动
+    const motionBtn = view.container.querySelector('.ofs-workshop-parallax-motion') as HTMLButtonElement
+    expect(motionBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(motionBtn.textContent).toContain(t('studio.workshop.depthFx.autoMotionOn'))
+
+    // 拖动左右视角滑块自动暂停微动
+    const shiftXSlider = screen.getByRole('slider', { name: t('studio.workshop.depthFx.shiftX') })
+    fireEvent.change(shiftXSlider, { target: { value: '0.4' } })
+    expect(motionBtn).toHaveAttribute('aria-pressed', 'false')
+
+    // 点回正归零并显示静止引导文案
+    const recenterBtn = view.container.querySelector('.ofs-workshop-parallax-recenter') as HTMLButtonElement
+    fireEvent.click(recenterBtn)
+    expect((shiftXSlider as HTMLInputElement).value).toBe('0')
+    expect(screen.getByText(t('studio.workshop.depthFx.idleHint'))).toBeInTheDocument()
+
+    // 重新开启自动微动，在画布上按下拖动应立刻暂停
+    fireEvent.click(motionBtn)
+    expect(motionBtn).toHaveAttribute('aria-pressed', 'true')
+    const layer = view.container.querySelector('.ofs-workshop-spatial-layer') as HTMLElement
+    vi.spyOn(layer, 'getBoundingClientRect').mockReturnValue({
+      left: 0, top: 0, width: 100, height: 100, right: 100, bottom: 100, x: 0, y: 0, toJSON: () => ({}),
+    })
+    fireEvent.pointerDown(layer, { button: 0, pointerId: 1, clientX: 50, clientY: 50 })
+    expect(motionBtn).toHaveAttribute('aria-pressed', 'false')
+
+    // 深度就绪时隐藏底部通用「应用」按钮并展示「修复边缘拉丝」及 208 MB 提示
+    const withDepth = makeWorkEntry('outputs/depth-work.png', {
+      channels: [{ role: 'depth', format: 'png', url: '/api/file?path=outputs/depth.png', testPixels: makeTestPixels() }],
+    })
+    view.rerender(
+      <Workshop
+        {...workshopProps({
+          initialEntry: withDepth,
+          initialTool: 'depth-fx',
+          ui: { showToast: vi.fn(), setView: vi.fn(), experimental: { spatial3dgs: true } },
+          actions: { runSpatial3dgs },
+          testSourcePixels: makeTestPixels(),
+          library: { gallery: [withDepth], lineage: null },
+          initialParams: { depthFx: { mode: 'parallax' } },
+        })}
+      />,
+    )
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: t('studio.workshop.depthFx.runLdi') })).toBeInTheDocument()
+    })
+    expect(screen.getByText(t('studio.workshop.depthFx.runLdiHint'))).toBeInTheDocument()
+    expect(view.container.querySelector('.ofs-workshop-apply')).toBeNull()
+
+    // 打开无原始父图的旧版 fixed 视差作品：显示提示并禁用实时视差交互层
+    const orphanLegacy = makeWorkEntry('outputs/legacy-fixed.png', {
+      workshop: true,
+      workshopTool: 'depth-fx',
+      workshopParams: { mode: 'parallax', cameraState: 'fixed', amplitude: 18, shiftX: -0.4, shiftY: 0.2 },
+      channels: [{ role: 'depth', format: 'png', url: '/api/file?path=outputs/legacy-d.png', testPixels: makeTestPixels() }],
+    })
+    const legacyView = renderWithQuery(
+      <Workshop
+        {...workshopProps({
+          initialEntry: orphanLegacy,
+          initialTool: 'depth-fx',
+          testSourcePixels: makeTestPixels(),
+          library: { gallery: [orphanLegacy], lineage: null },
+          initialParams: { depthFx: { mode: 'parallax' } },
+        })}
+      />,
+    )
+    expect(legacyView.container.querySelector('.ofs-workshop-parallax-warn')).not.toBeNull()
+    expect(legacyView.container.querySelector('.ofs-workshop-spatial-layer')).toBeNull()
+
+    // 打开带 rootImage 的旧版 fixed 视差作品：自动回溯未变形原图，不展示警告且不回填旧 amplitude: 18
+    const rootedLegacy = makeWorkEntry('outputs/legacy-rooted.png', {
+      workshop: true,
+      workshopTool: 'depth-fx',
+      rootImage: 'outputs/orig.png',
+      sourceImage: 'outputs/orig.png',
+      workshopParams: { mode: 'parallax', cameraState: 'fixed', amplitude: 18, shiftX: -0.4, shiftY: 0.2 },
+      channels: [{ role: 'depth', format: 'png', url: '/api/file?path=outputs/legacy-r-d.png', testPixels: makeTestPixels() }],
+    })
+    const rootedView = renderWithQuery(
+      <Workshop
+        {...workshopProps({
+          initialEntry: rootedLegacy,
+          initialTool: 'depth-fx',
+          testSourcePixels: makeTestPixels(),
+          library: { gallery: [rootedLegacy, origin], lineage: null },
+          initialParams: { depthFx: { mode: 'parallax' } },
+        })}
+      />,
+    )
+    expect(rootedView.container.querySelector('.ofs-workshop-parallax-warn')).toBeNull()
+    expect(rootedView.container.querySelector('.ofs-workshop-spatial-layer')).not.toBeNull()
+  })
+
+  it('已补全背景时点击重新计算深度透传 ldi: true 保持增强态', async () => {
+    const workLdi = makeWorkEntry('outputs/ldi-ready.png', {
+      channels: [
+        { role: 'depth', format: 'png', url: '/api/file?path=outputs/d.png', testPixels: makeTestPixels() },
+        { role: 'bg_inpaint', format: 'png', url: '/api/file?path=outputs/bg.png', testPixels: makeTestPixels() },
+        { role: 'bg_depth', format: 'png', url: '/api/file?path=outputs/bd.png', testPixels: makeTestPixels() },
+        { role: 'fg_alpha', format: 'png', url: '/api/file?path=outputs/fa.png', testPixels: makeTestPixels() },
+      ],
+    })
+    const runWorkshopOp = vi.fn().mockResolvedValue({ ok: true, jobId: 'job_depth_ldi' })
+    renderWithQuery(
+      <Workshop
+        {...workshopProps({
+          initialEntry: workLdi,
+          initialTool: 'depth-fx',
+          initialDepthExecution: 'cloud',
+          actions: { runWorkshopOp },
+          testSourcePixels: makeTestPixels(),
+          library: { gallery: [workLdi], lineage: null },
+          initialParams: { depthFx: { mode: 'parallax' } },
+        })}
+      />,
+    )
+    await waitFor(() => {
+      expect(screen.getByText(t('studio.workshop.depthFx.ldiReady'))).toBeInTheDocument()
+    })
+    expect(screen.getByText(t('studio.workshop.depthFx.recomputeKeepFillHint'))).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: t('studio.workshop.depth.recompute') }))
+    await waitFor(() => {
+      expect(runWorkshopOp).toHaveBeenCalledWith(expect.objectContaining({
+        op: 'depth',
+        options: { ldi: true },
+      }))
+    })
   })
 
   it('clears fog anchors/strokes and resets focus when switching works', () => {

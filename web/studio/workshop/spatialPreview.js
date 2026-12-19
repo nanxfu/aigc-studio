@@ -4,24 +4,27 @@ export function spatialPreviewIsActive({
   channel,
   showDepthPreview,
   depthMode,
-  cameraState,
   relightTab,
-  primaryFixedPose,
+  legacyParallaxBlocked,
 }) {
-  if (showDepthPreview || !['source', 'depthfx', 'relit'].includes(channel)) return false
+  if (showDepthPreview) return false
 
   if (tool === 'depth-fx') {
-    // A fixed parallax save already contains the translated pixels in depthfx.png.
-    return !(channel === 'depthfx' && primaryFixedPose)
+    if (depthMode === 'parallax') {
+      // 2.5D 视差始终基于未变形的 source 原图实时预览；无原图可回溯的旧静态视差成品直接跳过。
+      return !legacyParallaxBlocked
+    }
+    return ['source', 'depthfx', 'relit'].includes(channel)
   }
 
+  if (!['source', 'depthfx', 'relit'].includes(channel)) return false
   // AI relighting consumes the canvas light position when submitted; its preview stays static.
   return tool === 'relight' && relightTab === 'physical'
 }
 
-/** Only the looping parallax camera should schedule animation frames. */
-export function spatialPreviewIsAnimated({ active, tool, depthMode, cameraState, compareSpatial }) {
-  return active && !compareSpatial && tool === 'depth-fx' && depthMode === 'parallax' && cameraState !== 'fixed'
+/** Only when autoMotion is enabled on parallax mode should RAF schedule frames. */
+export function spatialPreviewIsAnimated({ active, tool, depthMode, autoMotion, compareSpatial }) {
+  return active && !compareSpatial && tool === 'depth-fx' && depthMode === 'parallax' && autoMotion === true
 }
 
 export function clampParallaxShift(value) {
@@ -42,10 +45,10 @@ export function normalizeParallaxShift(shiftX, shiftY) {
 }
 
 export function parallaxPose(settings, phase) {
-  const animated = settings?.mode === 'parallax' && settings?.cameraState !== 'fixed'
+  const animated = settings?.mode === 'parallax' && settings?.autoMotion === true
   const pose = normalizeParallaxShift(
-    (Number(settings?.shiftX) || 0) + (animated ? Math.sin(phase) * 0.22 : 0),
-    (Number(settings?.shiftY) || 0) + (animated ? Math.cos(phase) * 0.12 : 0),
+    (Number(settings?.shiftX) || 0) + (animated ? Math.sin(phase) * 0.35 : 0),
+    (Number(settings?.shiftY) || 0) + (animated ? Math.cos(phase) * 0.2 : 0),
   )
   return {
     shiftX: Math.abs(pose.shiftX) < 1e-12 ? 0 : pose.shiftX,
@@ -120,7 +123,7 @@ export function resetSpatialModeParams(params, defaults, tool) {
           amplitude: base.amplitude,
           shiftX: base.shiftX,
           shiftY: base.shiftY,
-          cameraState: base.cameraState,
+          autoMotion: base.autoMotion,
         },
       }
     }

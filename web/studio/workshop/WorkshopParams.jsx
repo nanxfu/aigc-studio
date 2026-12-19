@@ -474,6 +474,7 @@ function SpatialDepthSetup(props) {
     edgeDepthModel, setEdgeDepthModel,
     depthLocalModel, setDepthLocalModel, depthLocalCapability, depthCloudModel,
     setDepthCloudModel, onComputeDepth, onUseDepthAsControl, disabled,
+    hasLdi, keepLdiOnRecompute,
   } = props
   const ready = Boolean(depthState?.depth)
   const edgeModels = [
@@ -516,18 +517,27 @@ function SpatialDepthSetup(props) {
         <span>{text}</span>
       </div>
       {ready ? (
-        <div className="ofs-workshop-depth-actions">
-          {typeof onUseDepthAsControl === 'function' ? (
-            <button type="button" className="ofs-chip ofs-workshop-depth-control"
-              disabled={disabled || Boolean(depthBusy)} onClick={onUseDepthAsControl}>
-              {t('studio.workshop.depth.useAsControl')}
+        <>
+          <div className="ofs-workshop-depth-actions">
+            {typeof onUseDepthAsControl === 'function' ? (
+              <button type="button" className="ofs-chip ofs-workshop-depth-control"
+                disabled={disabled || Boolean(depthBusy)} onClick={onUseDepthAsControl}>
+                {t('studio.workshop.depth.useAsControl')}
+              </button>
+            ) : null}
+            <button type="button" className="ofs-chip ofs-workshop-depth-reset"
+              disabled={disabled || Boolean(depthBusy)}
+              onClick={() => onComputeDepth(
+                depthExecution,
+                keepLdiOnRecompute && hasLdi ? { ldi: true, reuseDepth: false } : {},
+              )}>
+              {t('studio.workshop.depth.recompute')}
             </button>
+          </div>
+          {keepLdiOnRecompute && hasLdi ? (
+            <p className="ofs-workshop-compute-note">{t('studio.workshop.depthFx.recomputeKeepFillHint')}</p>
           ) : null}
-          <button type="button" className="ofs-chip ofs-workshop-depth-reset"
-            disabled={disabled || Boolean(depthBusy)} onClick={() => onComputeDepth(depthExecution)}>
-            {t('studio.workshop.depth.recompute')}
-          </button>
-        </div>
+        </>
       ) : (
         <>
           <div className="ofs-field">
@@ -702,6 +712,8 @@ export function WorkshopParams(props) {
     depthCloudModel,
     setDepthCloudModel,
     onComputeDepth,
+    legacyParallaxBlocked,
+    onRecenterParallax,
     spatial3dgsEnabled,
     onRunSpatial3dgs,
     onUseDepthAsControl,
@@ -741,12 +753,15 @@ export function WorkshopParams(props) {
   const [vectorAdvOpen, setVectorAdvOpen] = React.useState(false)
   const guidePresence = usePresence(guideOpen, 150)
   const disabled = busy !== '' || (['depth-fx', 'relight'].includes(tool) && Boolean(opRunning))
+  const isParallax = tool === 'depth-fx' && depthFx.mode === 'parallax'
+  const hasLdi = Boolean(depthState?.bgInpaint && depthState?.bgDepth)
   const depthProps = {
     t, computeHardware, depthState, depthBusy, depthExecution, setDepthExecution,
     edgeDepthModel, setEdgeDepthModel,
     depthLocalModel, setDepthLocalModel, depthLocalCapability, depthCloudModel,
     setDepthCloudModel, onComputeDepth, spatial3dgsEnabled, onRunSpatial3dgs,
     onUseDepthAsControl, onCancelDepth, disabled, canApply,
+    hasLdi, keepLdiOnRecompute: isParallax,
   }
   const readout = guideReadout(t, tool, { detected })
   // 说明与控件独立滚动，提交和状态留在固定底部，长内容不推走按钮。
@@ -1573,50 +1588,70 @@ export function WorkshopParams(props) {
           ) : null}
           {depthFx.mode === 'parallax' ? (
             <>
-              <div className="ofs-workshop-pbr-status" data-ready={Boolean(depthState?.bgInpaint && depthState?.bgDepth) ? 'true' : 'false'}>
+              {legacyParallaxBlocked ? (
+                <p className="ofs-workshop-parallax-warn" role="status">
+                  {t('studio.workshop.depthFx.legacyDeformedHint')}
+                </p>
+              ) : null}
+              <div className="ofs-workshop-pbr-status" data-ready={hasLdi ? 'true' : 'false'}>
                 <Icon name="cube" size={13} />
-                <span>{t(depthState?.bgInpaint && depthState?.bgDepth
+                <span>{t(hasLdi
                   ? 'studio.workshop.depthFx.ldiReady'
                   : 'studio.workshop.depthFx.ldiFallback')}</span>
               </div>
-              {!(depthState?.bgInpaint && depthState?.bgDepth) ? (
+              {depthReady && !hasLdi && !legacyParallaxBlocked ? (
+                <>
+                  <button
+                    type="button"
+                    className="ofs-chip ofs-workshop-ldi-btn"
+                    disabled={disabled || Boolean(depthBusy) || !canApply}
+                    onClick={() => onComputeDepth(depthExecution, { ldi: true, reuseDepth: true })}
+                  >
+                    <Icon name="sparkles" size={12} />
+                    {t('studio.workshop.depthFx.runLdi')}
+                  </button>
+                  <p className="ofs-workshop-compute-note">{t('studio.workshop.depthFx.runLdiHint')}</p>
+                </>
+              ) : null}
+              <div className="ofs-workshop-parallax-controls">
                 <button
                   type="button"
-                  className="ofs-chip"
-                  disabled={disabled || Boolean(depthBusy) || !canApply}
-                  onClick={() => onComputeDepth(depthExecution, { ldi: true })}
+                  className={depthFx.autoMotion ? 'ofs-chip ofs-workshop-parallax-motion is-on' : 'ofs-chip ofs-workshop-parallax-motion'}
+                  aria-pressed={depthFx.autoMotion ? 'true' : 'false'}
+                  disabled={disabled || Boolean(depthBusy) || legacyParallaxBlocked}
+                  onClick={() => setDepthFx({ autoMotion: !depthFx.autoMotion })}
                 >
-                  <Icon name="sparkles" size={12} />
-                  {t('studio.workshop.depthFx.runLdi')}
+                  <Icon name={depthFx.autoMotion ? 'pause' : 'play'} size={12} />
+                  {t(depthFx.autoMotion
+                    ? 'studio.workshop.depthFx.autoMotionOn'
+                    : 'studio.workshop.depthFx.autoMotionOff')}
                 </button>
-              ) : null}
-              {spatial3dgsEnabled && typeof onRunSpatial3dgs === 'function' ? (
                 <button
                   type="button"
-                  className="ofs-chip"
-                  disabled={disabled || Boolean(depthBusy) || !canApply}
-                  onClick={() => onRunSpatial3dgs()}
+                  className="ofs-chip ofs-workshop-parallax-recenter"
+                  disabled={disabled || Boolean(depthBusy) || legacyParallaxBlocked
+                    || (!depthFx.autoMotion && Math.abs(depthFx.shiftX) < 1e-4 && Math.abs(depthFx.shiftY) < 1e-4)}
+                  onClick={() => {
+                    if (typeof onRecenterParallax === 'function') onRecenterParallax()
+                    else setDepthFx({ shiftX: 0, shiftY: 0, autoMotion: false })
+                  }}
                 >
-                  <Icon name="cube" size={12} />
-                  {t('studio.spatial3dgs.generateBtn')}
+                  {t('studio.workshop.depthFx.recenter')}
                 </button>
+              </div>
+              {!depthFx.autoMotion && Math.hypot(depthFx.shiftX || 0, depthFx.shiftY || 0) < 1e-3 && !legacyParallaxBlocked ? (
+                <p className="ofs-workshop-compute-note" role="status">
+                  {t('studio.workshop.depthFx.idleHint')}
+                </p>
               ) : null}
-              <SegmentedControl
-                ariaLabel={t('studio.workshop.depthFx.cameraState')}
-                options={[
-                  { value: 'orbit', label: t('studio.workshop.depthFx.cameraState.orbit') },
-                  { value: 'fixed', label: t('studio.workshop.depthFx.cameraState.fixed') },
-                ]}
-                value={depthFx.cameraState || 'orbit'}
-                onChange={(next) => setDepthFx({ cameraState: next })}
-              />
               <WorkshopSlider
                 label={t('studio.workshop.depthFx.amplitude')}
-                readout={`${Math.round(depthFx.amplitude)}px`}
+                readout={`${Number(depthFx.amplitude).toFixed(1)}%`}
                 min={WORKSHOP.depthFx.parallax.amplitude.min}
                 max={WORKSHOP.depthFx.parallax.amplitude.max}
                 step={WORKSHOP.depthFx.parallax.amplitude.step}
                 value={depthFx.amplitude}
+                disabled={legacyParallaxBlocked}
                 onChange={(next) => setDepthFx({ amplitude: next })}
               />
               <WorkshopSlider
@@ -1626,6 +1661,7 @@ export function WorkshopParams(props) {
                 max={WORKSHOP.depthFx.parallax.shiftX.max}
                 step={WORKSHOP.depthFx.parallax.shiftX.step}
                 value={depthFx.shiftX}
+                disabled={legacyParallaxBlocked}
                 onChange={(next) => setDepthFx({ shiftX: next })}
               />
               <WorkshopSlider
@@ -1635,14 +1671,31 @@ export function WorkshopParams(props) {
                 max={WORKSHOP.depthFx.parallax.shiftY.max}
                 step={WORKSHOP.depthFx.parallax.shiftY.step}
                 value={depthFx.shiftY}
+                disabled={legacyParallaxBlocked}
                 onChange={(next) => setDepthFx({ shiftY: next })}
               />
-              <p className="ofs-workshop-compute-note">{t(depthFx.cameraState === 'fixed'
-                ? 'studio.workshop.depthFx.fixedHint'
-                : 'studio.workshop.depthFx.parallaxHint')}</p>
+              <p className="ofs-workshop-compute-note">{t('studio.workshop.depthFx.parallaxHint')}</p>
             </>
           ) : null}
         </fieldset>
+        {isParallax && spatial3dgsEnabled && typeof onRunSpatial3dgs === 'function' ? (
+          <section className="ofs-workshop-3dgs-card" aria-label={t('studio.workshop.depthFx.3dgsTitle')}>
+            <div className="ofs-workshop-3dgs-head">
+              <Icon name="cube" size={13} />
+              <span>{t('studio.workshop.depthFx.3dgsTitle')}</span>
+            </div>
+            <p className="ofs-workshop-compute-note">{t('studio.workshop.depthFx.3dgsHint')}</p>
+            <button
+              type="button"
+              className="ofs-chip ofs-workshop-3dgs-btn"
+              disabled={disabled || Boolean(depthBusy) || !canApply}
+              onClick={() => onRunSpatial3dgs()}
+            >
+              <Icon name="cube" size={12} />
+              {t('studio.spatial3dgs.generateBtn')}
+            </button>
+          </section>
+        ) : null}
       </div>,
       !depthReady || depthBusy ? <SpatialDepthAction {...depthProps} /> : <div className="ofs-workshop-actions">
         {depthReady && typeof handleResetSpatial === 'function' ? (
@@ -1655,14 +1708,16 @@ export function WorkshopParams(props) {
             {t('studio.workshop.spatial.reset')}
           </button>
         ) : null}
-        <button
-          type="button"
-          className="ofs-workshop-apply"
-          disabled={disabled || !canApply || !depthReady}
-          onClick={onApply}
-        >
-          {t('studio.workshop.apply')}
-        </button>
+        {!isParallax ? (
+          <button
+            type="button"
+            className="ofs-workshop-apply"
+            disabled={disabled || !canApply || !depthReady}
+            onClick={onApply}
+          >
+            {t('studio.workshop.apply')}
+          </button>
+        ) : null}
       </div>,
     )
   }
