@@ -154,10 +154,14 @@ function extractCivitaiResources(raw, meta) {
     seen.add(key)
     const weight = readFiniteNumber(entry.weight)
     const triggers = Array.isArray(entry.trainedWords)
-      ? entry.trainedWords
-          .map((t) => (typeof t === 'string' ? t.trim() : ''))
-          .filter(Boolean)
-          .slice(0, 12)
+      ? Array.from(
+          new Set(
+            entry.trainedWords
+              .flatMap((t) => (typeof t === 'string' ? t.split(',') : []))
+              .map((t) => t.trim())
+              .filter(Boolean),
+          ),
+        ).slice(0, 12)
       : []
     out.push({
       type: rawType,
@@ -1063,8 +1067,13 @@ function isResourceImageAllowed(img, rating) {
   return true
 }
 
-function normalizeCivitaiResourceDetail(versionData, modelData, { versionId, rating }) {
-  const origin = rating === 'nsfw' ? 'https://civitai.red' : 'https://civitai.com'
+function normalizeCivitaiResourceDetail(
+  versionData,
+  modelData,
+  { versionId, rating, origin: originOverride },
+) {
+  const origin =
+    originOverride || (rating === 'nsfw' ? 'https://civitai.red' : 'https://civitai.com')
   const modelId = versionData?.modelId ?? modelData?.id ?? ''
   const modelName = typeof versionData?.model?.name === 'string'
     ? versionData.model.name.trim()
@@ -1075,10 +1084,14 @@ function normalizeCivitaiResourceDetail(versionData, modelData, { versionId, rat
     : (typeof modelData?.type === 'string' ? modelData.type.trim() : '')
   const baseModel = typeof versionData?.baseModel === 'string' ? versionData.baseModel.trim() : ''
   const trainedWords = Array.isArray(versionData?.trainedWords)
-    ? versionData.trainedWords
-        .map((w) => (typeof w === 'string' ? w.trim() : ''))
-        .filter(Boolean)
-        .slice(0, 16)
+    ? Array.from(
+        new Set(
+          versionData.trainedWords
+            .flatMap((w) => (typeof w === 'string' ? w.split(',') : []))
+            .map((w) => w.trim())
+            .filter(Boolean),
+        ),
+      ).slice(0, 16)
     : []
 
   const rawImages = Array.isArray(versionData?.images) ? versionData.images : []
@@ -1188,17 +1201,37 @@ export function createInspirationResourceCache({ now = Date.now } = {}) {
       if (pending.has(key)) return pending.get(key)
 
       const task = (async () => {
-        const origin = normalizedRating === 'nsfw' ? 'https://civitai.red' : 'https://civitai.com'
-        const versionData = await fetchJsonWithTimeout(
-          `${origin}/api/v1/model-versions/${encodeURIComponent(normalizedId)}`,
-          fetchImpl,
-        )
+        const primaryOrigin =
+          normalizedRating === 'nsfw' ? 'https://civitai.red' : 'https://civitai.com'
+        const fallbackOrigin =
+          normalizedRating === 'nsfw' ? 'https://civitai.com' : 'https://civitai.red'
+        const candidateOrigins = [primaryOrigin, fallbackOrigin]
+        let versionData = null
+        let resolvedOrigin = primaryOrigin
+        let lastError = null
+        for (let i = 0; i < candidateOrigins.length; i += 1) {
+          const candidateOrigin = candidateOrigins[i]
+          try {
+            versionData = await fetchJsonWithTimeout(
+              `${candidateOrigin}/api/v1/model-versions/${encodeURIComponent(normalizedId)}`,
+              fetchImpl,
+            )
+            resolvedOrigin = candidateOrigin
+            break
+          } catch (err) {
+            lastError = err
+            const status = err?.upstreamStatus
+            const canFallback = i === 0 && (status === 404 || status === 403)
+            if (!canFallback) throw err
+          }
+        }
+        if (!versionData) throw lastError
         let modelData = null
         const modelId = versionData?.modelId
         if (modelId && /^\d+$/.test(String(modelId))) {
           try {
             modelData = await fetchJsonWithTimeout(
-              `${origin}/api/v1/models/${encodeURIComponent(String(modelId))}`,
+              `${resolvedOrigin}/api/v1/models/${encodeURIComponent(String(modelId))}`,
               fetchImpl,
               8_000,
             )
@@ -1209,6 +1242,7 @@ export function createInspirationResourceCache({ now = Date.now } = {}) {
         const resource = normalizeCivitaiResourceDetail(versionData, modelData, {
           versionId: normalizedId,
           rating: normalizedRating,
+          origin: resolvedOrigin,
         })
         cache.delete(key)
         cache.set(key, { at: now(), value: resource })

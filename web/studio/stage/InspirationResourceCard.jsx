@@ -26,6 +26,23 @@ function buildFallbackPageUrl(versionId, rating) {
   return `${origin}/models?modelVersionId=${encodeURIComponent(String(versionId))}`
 }
 
+function splitTriggerWords(sources, limit = 0) {
+  const merged = []
+  const seen = new Set()
+  for (const raw of sources) {
+    if (typeof raw !== 'string') continue
+    for (const part of raw.split(',')) {
+      const word = part.trim()
+      const key = word.toLowerCase()
+      if (!word || seen.has(key)) continue
+      seen.add(key)
+      merged.push(word)
+      if (limit > 0 && merged.length >= limit) return merged
+    }
+  }
+  return merged
+}
+
 function useCopyFeedback() {
   const [copiedKey, setCopiedKey] = React.useState('')
   const timerRef = React.useRef(0)
@@ -87,7 +104,7 @@ export function InspirationResourceCard({
     const base = Array.isArray(resource?.triggers) && resource.triggers.length > 0
       ? resource.triggers
       : (Array.isArray(detail?.trainedWords) ? detail.trainedWords : [])
-    return base.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 3)
+    return splitTriggerWords(base, 3)
   }, [resource?.triggers, detail?.trainedWords])
   const pageUrl = detail?.pageUrl || buildFallbackPageUrl(versionId, rating)
 
@@ -246,20 +263,10 @@ export function InspirationResourceDetailView({
   )
   const activeImage = gallery[activeImageIndex] || null
   const triggers = React.useMemo(() => {
-    const merged = []
-    const seen = new Set()
-    const sources = [
+    return splitTriggerWords([
       ...(Array.isArray(effectiveDetail?.trainedWords) ? effectiveDetail.trainedWords : []),
       ...(Array.isArray(resource?.triggers) ? resource.triggers : []),
-    ]
-    for (const raw of sources) {
-      const word = String(raw || '').trim()
-      const key = word.toLowerCase()
-      if (!word || seen.has(key)) continue
-      seen.add(key)
-      merged.push(word)
-    }
-    return merged
+    ])
   }, [effectiveDetail?.trainedWords, resource?.triggers])
 
   const stats = effectiveDetail?.stats || {}

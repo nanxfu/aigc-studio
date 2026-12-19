@@ -4748,6 +4748,7 @@
   flex-direction: column;
   gap: 10px;
   flex-shrink: 0;
+  min-width: 0;
 }
 
 .ofs-inspire-modal-block-head {
@@ -5054,6 +5055,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  min-width: 0;
 }
 
 .ofs-inspire-res-trigger {
@@ -5061,6 +5063,7 @@
   align-items: center;
   gap: 3px;
   max-width: 100%;
+  min-width: 0;
   padding: 1px 6px;
   border-radius: 6px;
   border: 1px solid var(--ofs-hairline);
@@ -5070,8 +5073,38 @@
   line-height: 1.4;
   cursor: pointer;
   overflow: hidden;
+}
+
+.ofs-inspire-res-trigger > span {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.ofs-inspire-res-trigger > svg {
+  flex-shrink: 0;
+}
+
+.ofs-inspire-res-triggers.is-expanded .ofs-inspire-res-trigger {
+  align-items: flex-start;
+  padding: 3px 8px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ofs-inspire-res-triggers.is-expanded .ofs-inspire-res-trigger > span {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ofs-inspire-res-triggers.is-expanded .ofs-inspire-res-trigger > svg {
+  margin-top: 2px;
 }
 
 .ofs-inspire-res-trigger:hover {
