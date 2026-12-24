@@ -37,6 +37,7 @@ export function createLocalGpuRoutes({
   appConfig = null,
   log = null,
   setup = null,
+  assetWarmup = null,
   loras = null,
   environment = null,
   getHfToken = null,
@@ -566,7 +567,11 @@ export function createLocalGpuRoutes({
             String(query.get('variantId') || '').trim(),
           )
           const checked = await controlEditReadiness(state, String(query.get('presetId') || ''), String(query.get('variantId') || ''), query)
-          return sendJson(res, 200, { ok: true, controlNet: checked })
+          return sendJson(res, 200, {
+            ok: true,
+            controlNet: checked,
+            warmup: assetWarmup?.snapshot?.() ?? null,
+          })
         }
         let body
         try {
@@ -574,12 +579,32 @@ export function createLocalGpuRoutes({
         } catch (error) {
           return sendError(res, 400, 'invalid_body', error.message)
         }
+        const action = typeof body.action === 'string' ? body.action.trim() : ''
+        if (action === 'pause-warmup') {
+          return sendJson(res, 200, { ok: true, warmup: assetWarmup?.pause?.() ?? null })
+        }
+        if (action === 'resume-warmup') {
+          return sendJson(res, 200, { ok: true, warmup: assetWarmup?.resume?.() ?? null })
+        }
+        if (action === 'skip-warmup') {
+          const id = typeof body.id === 'string' ? body.id.trim().slice(0, 80) : ''
+          return sendJson(res, 200, { ok: true, warmup: assetWarmup?.skip?.(id) ?? null })
+        }
+        if (action === 'cancel') {
+          const cancelled = setup.cancelControlNet?.() ?? false
+          return sendJson(res, 200, { ok: true, cancelled, warmup: assetWarmup?.snapshot?.() ?? null })
+        }
         try {
           const state = await setup.prepareControlNet(
             typeof body.presetId === 'string' ? body.presetId.trim().slice(0, 80) : '',
             typeof body.variantId === 'string' ? body.variantId.trim().slice(0, 80) : '',
+            { priority: 'user' },
           )
-          sendJson(res, 200, { ok: true, controlNet: state })
+          sendJson(res, 200, {
+            ok: true,
+            controlNet: state,
+            warmup: assetWarmup?.snapshot?.() ?? null,
+          })
         } catch (error) {
           sendError(
             res,

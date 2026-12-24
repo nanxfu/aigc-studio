@@ -41,7 +41,7 @@ function isLocalGpuJobReady(queue, job) {
   if (!needsLocalGpuPreparation(queue, job)) return true
   if (job._localModelPrepared === true) return true
   if (typeof queue.options.isLocalGpuModelReady === 'function') {
-    return Boolean(queue.options.isLocalGpuModelReady(job.presetId, job.variantId))
+    return Boolean(queue.options.isLocalGpuModelReady(job.presetId, job.variantId, job))
   }
   return false
 }
@@ -74,6 +74,7 @@ async function prepareLocalGpuJob(queue, job) {
   queue.changed()
   try {
     await queue.options.prepareLocalGpuModel(job.presetId, job.variantId, {
+      job,
       signal: AbortSignal.any([controller.signal, queue.abortController.signal]),
       onProgress: progress => {
         if (job.cancelRequested || queue.disposed) return
@@ -330,6 +331,7 @@ export async function runJob(queue, job) {
       queue.changed()
       try {
         await queue.options.prepareLocalGpuModel(job.presetId, job.variantId, {
+          job,
           signal: AbortSignal.any([controller.signal, queue.abortController.signal]),
           onProgress: progress => {
             if (job.cancelRequested || queue.disposed) return

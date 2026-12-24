@@ -70,6 +70,7 @@ export async function ensureLocalControlNet(presetId, {
   hfToken = '',
   modelSource = 'huggingface',
   signal = undefined,
+  onProgress = undefined,
   log = null,
 } = {}) {
   const asset = localGpuControlNetOf(presetId, variantId)
@@ -94,6 +95,9 @@ export async function ensureLocalControlNet(presetId, {
       hfToken,
       modelSource,
       signal,
+      onProgress: typeof onProgress === 'function'
+        ? (downloaded) => onProgress(downloaded, asset.bytes)
+        : undefined,
     })
     const info = await stat(destPath)
     verified.set(destPath, `${asset.sha256}:${fileSignature(info)}`)

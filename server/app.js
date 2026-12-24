@@ -21,6 +21,7 @@ import { registerAguiTools } from './agent/agui.js'
 import { createLogger } from './log.js'
 import { createRuntimeDeps } from './app-runtime.js'
 import { createLoraRecipeStore } from './local-gpu/lora-recipes.js'
+import { createAssetWarmup } from './asset-warmup.js'
 import { createPoseLibrary } from './poses.js'
 import { createCausalScorer } from './prompt-engine/causal-scorer.js'
 import { createSemanticEngine, registerDefaultSemanticEngine } from './prompt-engine/semantic.js'
@@ -48,14 +49,15 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   const deps = createRuntimeDeps({ ctx, config, extra, log })
   const {
     appConfig, appVersion, backendSummaries, cloudInventory, colabLogin, defaultPreset, eventBus, eventsWatcher, workspaceDbManager,
-    hardwareProbe, imageModelCatalog, kaggleLogin, localGpuSetup, localModels,
+    hardwareProbe, hasReadySdxlModel, imageModelCatalog, kaggleLogin, localGpuSetup, localModels,
     localSession, localWorkshop, loras, customModels, mcpBridge, mcpTracker, probes, queue, remoteSession,
     runtimeEnvironment, session, settings, statePayload, telemetry, toolRegistry,
     trackTelemetry, traces, updateChecker, updateOwner, workspaceManager, workspaceSwitcher, llm,
   } = deps
 
   const semanticEngineOptions = {
-    dataDir: appConfig?.root ? join(appConfig.root, 'cache') : undefined,
+    dataDir: () => localModels?.effectiveDir?.() || (appConfig?.root ? join(appConfig.root, 'cache') : undefined),
+    legacyDataDir: appConfig?.root ? join(appConfig.root, 'cache') : undefined,
     mirrorBase: () => {
       const envMirror = process.env.HF_ENDPOINT
       if (envMirror) return envMirror
@@ -64,7 +66,7 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
         : 'https://huggingface.co'
     },
     shouldYield: () => {
-      if (localGpuSetup?.busy?.()) return 'model_downloading'
+      if (localGpuSetup?.modelBusy?.() ?? localGpuSetup?.busy?.()) return 'model_downloading'
       const stats = queue?.queueStats?.()
       if (stats && (stats.running || stats.pending > 0)) return 'job_running'
       return false
@@ -87,9 +89,30 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
   })
 
   const loraRecipes = createLoraRecipeStore({ root: () => appConfig?.root ?? '' })
-  const poses = createPoseLibrary({ cacheDir: appConfig?.root ? join(appConfig.root, 'cache', 'poses') : undefined })
+  const poses = createPoseLibrary({
+    cacheDir: () => (localModels?.effectiveDir?.()
+      ? join(localModels.effectiveDir(), 'poses')
+      : (appConfig?.root ? join(appConfig.root, 'cache', 'poses') : '')),
+    legacyCacheDir: appConfig?.root ? join(appConfig.root, 'cache', 'poses') : '',
+  })
+  const assetWarmup = createAssetWarmup({
+    isEnabled: () => appConfig?.getAutoWarmupAssets?.() !== false,
+    modelsDir: () => localModels?.effectiveDir?.() || (appConfig?.root ? join(appConfig.root, 'models') : ''),
+    isQueueBusy: () => {
+      const stats = queue?.queueStats?.()
+      return Boolean(stats && (stats.running || stats.pending > 0))
+    },
+    isModelDownloading: () => Boolean(localGpuSetup?.modelBusy?.()),
+    hasReadySdxlModel: () => Boolean(hasReadySdxlModel?.()),
+    localGpuSetup,
+    localModels,
+    poses,
+    onChange: (snap) => eventBus?.emit?.('asset.warmup', snap),
+    log,
+  })
+  queue?.onChange?.(() => assetWarmup.notifyActivity())
   const routes = registerAllRoutes({
-    ctx, config, appConfig, appVersion, eventBus, workspaceDbManager, workspaceManager, workspaceSwitcher, llm,
+    ctx, config, appConfig, appVersion, assetWarmup, eventBus, workspaceDbManager, workspaceManager, workspaceSwitcher, llm,
     toolRegistry, settings, session, queue, probes, statePayload, backendSummaries,
     defaultPreset, remoteSession, localSession, runtimeEnvironment, imageModelCatalog,
     localModels, localWorkshop, hardwareProbe, localGpuSetup, loras, customModels, kaggleLogin,
@@ -133,9 +156,15 @@ export function createApp({ ctx, config = {}, extra = {} } = {}) {
     } catch (error) {
       log.warn('启动同步云端算力账本异常（已忽略）', error?.message ?? error)
     }
+    try {
+      assetWarmup.start()
+    } catch (error) {
+      log.warn('启动后台资产预热异常（已忽略）', error?.message ?? error)
+    }
   })()
 
   const dispose = () => {
+    assetWarmup.dispose()
     cloudInventory.dispose()
     eventsWatcher?.dispose?.()
     workspaceDbManager?.close?.()

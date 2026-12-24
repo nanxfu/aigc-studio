@@ -5,7 +5,7 @@
  * providers, logs) and returns the same graph previously built inline.
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { APP_VERSION, PROTOCOL_VERSION, SETTINGS, TIMEOUTS } from '../shared/contract.js'
@@ -27,7 +27,14 @@ import { publicLocalGpuView, readLocalGpuConfig, registerLocalCustomModelsResolv
 import { createLocalGpuSetup } from './local-gpu/setup.js'
 import { createCustomModelStore } from './local-gpu/custom-models.js'
 import { prepareAsset } from './local-gpu/assets.js'
-import { LOCAL_GPU_MODEL_ASSETS, LOCAL_GPU_VARIANT_ASSETS, localGpuModelStateOf } from '../shared/local-gpu-assets.js'
+import {
+  LOCAL_GPU_MODEL_ASSETS,
+  LOCAL_GPU_VARIANT_ASSETS,
+  localGpuAssetOf,
+  localGpuControlNetOf,
+  localGpuModelStateOf,
+} from '../shared/local-gpu-assets.js'
+import { localControlNetPathOf } from './local-gpu/controlnet.js'
 import { customModelSharedRefs, isCustomModelPresetId } from '../shared/custom-models.js'
 import { registerCustomPresetResolver } from '../shared/models.js'
 import { DEFAULT_PRESET, presetById, publicPresets } from './presets.js'
@@ -339,19 +346,52 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
     }
     return null
   }
-  const isLocalGpuModelReady = (presetId, variantId) => {
+  const jobNeedsControlNet = (job, presetId, variantId) => {
+    if (!job || !job.control || typeof job.control !== 'object') return false
+    const cnAsset = localGpuControlNetOf(presetId, variantId)
+    return Boolean(cnAsset)
+  }
+  const isControlNetReadySync = (presetId, variantId) => {
+    const cnAsset = localGpuControlNetOf(presetId, variantId)
+    if (!cnAsset) return true
+    const dir = localModels.effectiveDir()
+    const path = localControlNetPathOf(dir, cnAsset)
+    if (!path || !existsSync(path)) return false
+    try {
+      return statSync(path).size === cnAsset.bytes
+    } catch {
+      return false
+    }
+  }
+  const hasReadySdxlModel = () => {
     const view = publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env }))
     if (!view.engineReady) return false
+    const configured = Array.isArray(view.configuredPresets) ? view.configuredPresets : []
+    return configured.some((id) => {
+      const asset = localGpuAssetOf(id)
+      return asset?.loader === 'sdxl' && Boolean(localGpuModelStateOf(id, view, 'full').downloaded)
+    })
+  }
+  const isLocalGpuModelReady = (presetId, variantId, job = null) => {
+    const view = publicLocalGpuView(readLocalGpuConfig({ root: appConfig?.root ?? '', env: process.env }))
+    if (!view.engineReady) return false
+    let baseReady = false
     if (isCustomModelPresetId(presetId)) {
       const card = customModels.get(presetId)
       if (!card || !customModels.modelReadyStateOf(card).ready) return false
       const dir = localModels.effectiveDir()
-      return customModelSharedRefs(card).every((dep) => {
+      baseReady = customModelSharedRefs(card).every((dep) => {
         const asset = findSharedAssetByRef(dep.ref)
         return !asset || (dir && existsSync(join(dir, asset.file)))
       })
+    } else {
+      baseReady = Boolean(localGpuModelStateOf(presetId, view, variantId || 'full').downloaded)
     }
-    return Boolean(localGpuModelStateOf(presetId, view, variantId || 'full').downloaded)
+    if (!baseReady) return false
+    if (jobNeedsControlNet(job, presetId, variantId)) {
+      return isControlNetReadySync(presetId, variantId)
+    }
+    return true
   }
   const queue = new JobQueue({
     ctx,
@@ -415,8 +455,23 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
           }
           return
         }
-        if (isLocalGpuModelReady(presetId, variantId)) return
-        await localGpuSetup.ensure(presetId, variantId, options)
+        if (!isLocalGpuModelReady(presetId, variantId)) {
+          await localGpuSetup.ensure(presetId, variantId, options)
+        }
+        if (jobNeedsControlNet(options?.job, presetId, variantId) && !isControlNetReadySync(presetId, variantId)) {
+          await localGpuSetup.prepareControlNet(presetId, variantId, {
+            signal: options?.signal,
+            onProgress: (progress) => options?.onProgress?.({
+              phase: progress.phase === 'ready' ? 'ready' : 'downloading',
+              downloadedBytes: progress.downloadedBytes || 0,
+              totalBytes: progress.totalBytes || 0,
+              speedBps: progress.speedBps ?? null,
+              etaSec: progress.etaSec ?? null,
+              file: 'SDXL ControlNet Union ProMax',
+            }),
+            priority: 'user',
+          })
+        }
       },
       // 商业生图 API 的连接配置（含 Key，仅进程内使用）。
       getImageApiConfig: () => appConfig?.getImageApiConfig?.() ?? null,
@@ -892,7 +947,7 @@ export function createRuntimeDeps({ ctx, config = {}, extra = {}, log = createLo
 
   return {
     appConfig, appVersion, backendSummaries, cache, cloudInventory, colabLogin, defaultPreset,
-    devEndpoint, devToken, eventBus, eventsWatcher, fileLog, getUiLocale, hardwareProbe, imageModelCatalog,
+    devEndpoint, devToken, eventBus, eventsWatcher, fileLog, getUiLocale, hardwareProbe, hasReadySdxlModel, imageModelCatalog,
     kaggleLogin, kaggleTransport, localGpuSetup, localModels, localSession,
     localWorkshop, log, loras, customModels, probes, queue, remoteSession, runtimeEnvironment,
     selectedSession, session, settings, statePayload, telemetry, toolRegistry,

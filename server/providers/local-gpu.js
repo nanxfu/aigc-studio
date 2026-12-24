@@ -308,7 +308,7 @@ export function createLocalGpuProvider({ ctx = null, log = defaultLog, manager =
         if (!state.ready) {
           throw new ProviderError(
             'local_model_missing',
-            'SDXL ControlNet Union 权重尚未准备：请先在结构控制面板点「准备共享权重」后重试',
+            'SDXL 姿势/结构引擎尚未就绪，提交队列任务后将自动准备并继续出图',
           )
         }
         controlNetPath = state.path

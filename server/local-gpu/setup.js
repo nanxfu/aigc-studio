@@ -13,6 +13,7 @@ import {
   localGpuEngineOf,
 } from '../../shared/local-gpu-assets.js'
 import { writeFileAtomic } from '../fs-atomic.js'
+import { hasSufficientWarmupDisk } from '../builtin-models.js'
 import { createTransferRateMeter } from '../transfer-rate.js'
 import { fileBytes, prepareAsset, validAsset } from './assets.js'
 import { readLocalGpuConfig, removeLocalGpuModelConfig, saveLocalGpuConfig } from './config.js'
@@ -176,6 +177,18 @@ export function createLocalGpuSetup({
   let state = { phase: 'idle', presetId: '', downloadedBytes: 0, totalBytes: 0, file: '', message: '' }
   let active = null
   let controlActive = null
+  let controlController = null
+  let controlState = {
+    phase: 'idle',
+    priority: 'user',
+    downloadedBytes: 0,
+    totalBytes: 0,
+    speedBps: null,
+    etaSec: null,
+    message: '',
+  }
+  const controlListeners = new Set()
+  const controlRateMeter = createTransferRateMeter({ now })
   let backendCache = ''
   let nvidiaCache = null
   let lastSetupState = null
@@ -551,14 +564,113 @@ export function createLocalGpuSetup({
     return request
   }
 
-  async function prepareControlNet(presetId = '', variantId = '') {
+  function emitControlProgress(patch = {}) {
+    controlState = { ...controlState, ...patch }
+    for (const listener of controlListeners) {
+      try {
+        listener({ ...controlState })
+      } catch {}
+    }
+  }
+
+  function controlNetProgress() {
+    return { ...controlState }
+  }
+
+  function cancelControlNet({ onlyWarmup = false } = {}) {
+    if (!controlController) return false
+    if (onlyWarmup && controlState.priority === 'user') return false
+    try {
+      controlController.abort(Object.assign(new Error('ControlNet 准备已取消'), { name: 'AbortError', cancelled: true }))
+    } catch {}
+    return true
+  }
+
+  async function prepareControlNet(presetId = '', variantId = '', options = {}) {
+    const priority = options?.priority === 'warmup' ? 'warmup' : 'user'
+    const minFreeBytes = Number.isFinite(options?.minFreeBytes) ? options.minFreeBytes : 0
+    const onProgress = typeof options?.onProgress === 'function' ? options.onProgress : null
+    const callerSignal = options?.signal
+
     await restore()
-    if (active) return { ok: false, busy: true, message: '另一个本机模型正在准备，请等待完成。' }
-    if (controlActive) return controlActive
     const targetId = presetId || state.presetId || LOCAL_GPU_PRESET
     const dir = modelsDir() || (root ? join(root, 'models') : '')
     if (!dir) return { ok: false, message: '本机模型目录不可用' }
+
+    const currentState = await localControlNetState(targetId, { modelsDir: dir, variantId })
+    if (currentState.ready) {
+      onProgress?.({
+        phase: 'ready',
+        priority,
+        downloadedBytes: currentState.bytes,
+        totalBytes: currentState.bytes,
+        speedBps: null,
+        etaSec: null,
+      })
+      return currentState
+    }
+
+    // 已有正在进行的下载时复用单飞任务；若调用方是用户生图，直接提权避免被后台让路打断。
+    if (controlActive) {
+      if (priority === 'user' && controlState.priority !== 'user') {
+        emitControlProgress({ priority: 'user' })
+      }
+      if (onProgress) {
+        controlListeners.add(onProgress)
+        onProgress({ ...controlState })
+      }
+      try {
+        if (!callerSignal) return await controlActive
+        return await new Promise((resolveWait, rejectWait) => {
+          const onAbort = () => rejectWait(callerSignal.reason)
+          if (callerSignal.aborted) return onAbort()
+          callerSignal.addEventListener('abort', onAbort, { once: true })
+          controlActive.then(resolveWait, rejectWait).finally(() => callerSignal.removeEventListener('abort', onAbort))
+        })
+      } finally {
+        if (onProgress) controlListeners.delete(onProgress)
+      }
+    }
+
+    if (active) {
+      return { ok: false, busy: true, message: '另一个本机模型正在准备，请等待完成。' }
+    }
+
+    if (minFreeBytes > 0) {
+      const disk = await hasSufficientWarmupDisk(dir, { minFreeBytes })
+      if (!disk.allowed) {
+        return {
+          ok: false,
+          lowDisk: true,
+          ready: false,
+          freeBytes: disk.freeBytes,
+          minFreeBytes,
+          message: '磁盘可用空间不足 10 GB，已暂停后台准备',
+        }
+      }
+    }
+
     const controller = new AbortController()
+    controlController = controller
+    controlRateMeter.reset()
+    const totalEstimate = currentState.asset?.bytes || 0
+    if (onProgress) controlListeners.add(onProgress)
+    emitControlProgress({
+      phase: 'downloading',
+      priority,
+      downloadedBytes: 0,
+      totalBytes: totalEstimate,
+      speedBps: null,
+      etaSec: null,
+      message: '',
+    })
+
+    const onCallerAbort = () => {
+      if (priority === 'warmup' && controlState.priority === 'user') return
+      try { controller.abort(callerSignal?.reason) } catch {}
+    }
+    callerSignal?.addEventListener('abort', onCallerAbort, { once: true })
+
     const task = ensureLocalControlNet(targetId, {
       modelsDir: dir,
       variantId,
@@ -566,19 +678,61 @@ export function createLocalGpuSetup({
       hfToken: getHfToken() || '',
       modelSource: getModelSource() || 'huggingface',
       signal: controller.signal,
+      onProgress: (downloadedBytes, totalBytes) => {
+        const total = Number(totalBytes) || totalEstimate
+        const bytes = Math.max(0, Number(downloadedBytes) || 0)
+        const speedBps = controlRateMeter.read(bytes)
+        const etaSec = speedBps !== null && speedBps > 0 && total > bytes
+          ? Math.ceil((total - bytes) / speedBps)
+          : null
+        emitControlProgress({
+          phase: 'downloading',
+          downloadedBytes: bytes,
+          totalBytes: total,
+          speedBps,
+          etaSec,
+        })
+      },
       log,
-    }).then(() => localControlNetState(targetId, { modelsDir: dir, variantId }))
-      .finally(() => { controlActive = null })
+    }).then(async () => {
+      const finalState = await localControlNetState(targetId, { modelsDir: dir, variantId })
+      emitControlProgress({
+        phase: finalState.ready ? 'ready' : 'idle',
+        downloadedBytes: finalState.bytes || 0,
+        totalBytes: finalState.bytes || totalEstimate,
+        speedBps: null,
+        etaSec: null,
+      })
+      return finalState
+    }).catch((error) => {
+      const cancelled = controller.signal.aborted
+      emitControlProgress({
+        phase: cancelled ? 'idle' : 'error',
+        speedBps: null,
+        etaSec: null,
+        message: cancelled ? '' : String(error?.message ?? error).slice(0, 300),
+      })
+      throw error
+    }).finally(() => {
+      callerSignal?.removeEventListener('abort', onCallerAbort)
+      if (onProgress) controlListeners.delete(onProgress)
+      if (controlController === controller) controlController = null
+      controlActive = null
+    })
     controlActive = task
     return task
   }
 
-  function snapshotControlNet(presetId = '', variantId = '') {
+  async function snapshotControlNet(presetId = '', variantId = '') {
     const dir = modelsDir() || (root ? join(root, 'models') : '')
-    return localControlNetState(presetId || state.presetId || LOCAL_GPU_PRESET, {
+    const base = await localControlNetState(presetId || state.presetId || LOCAL_GPU_PRESET, {
       modelsDir: dir,
       variantId,
     })
+    return {
+      ...base,
+      progress: controlNetProgress(),
+    }
   }
 
   async function startUnlocked(presetId = '', variantId = '') {
@@ -882,7 +1036,8 @@ export function createLocalGpuSetup({
 
   return {
     snapshot, start, ensure, cancel, removeModel, dispose, restore,
-    prepareControlNet, snapshotControlNet,
+    prepareControlNet, snapshotControlNet, controlNetProgress, cancelControlNet,
     busy: () => Boolean(active || controlActive),
+    modelBusy: () => Boolean(active),
   }
 }
