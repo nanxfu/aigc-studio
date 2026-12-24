@@ -92,6 +92,8 @@ const ERROR_ALIASES = Object.freeze({
   release_http_429: 'http_429',
   release_failed: 'unknown',
   release_http_failed: 'unknown',
+  err_updater_channel_file_not_found: 'http_404',
+  err_updater_invalid_update_info: 'feed_invalid',
 })
 
 /** 镜像 URL 长度上限（规格 §3.5）。 */
@@ -253,7 +255,8 @@ export function classifyUpdateError(error, fallback = 'unknown') {
 
   const direct = textOf(error.code, 64)
   if (ERROR_CODE_SET.has(direct)) return direct
-  if (hasOwn(ERROR_ALIASES, direct)) return ERROR_ALIASES[direct]
+  const directLower = direct.toLowerCase()
+  if (hasOwn(ERROR_ALIASES, directLower)) return ERROR_ALIASES[directLower]
 
   const status = Number(error.status ?? error.statusCode ?? error.response?.status)
   if (Number.isFinite(status) && status >= 100) {
@@ -284,7 +287,14 @@ export function classifyUpdateError(error, fallback = 'unknown') {
   ) {
     return 'offline'
   }
-  if (message.includes('latest.yml') || message.includes('cannot parse') || message.includes('invalid version')) {
+  const httpErrorMatch = /\bhttperror:\s*(\d{3})\b/.exec(message)
+  if (httpErrorMatch) return classifyUpdateError({ status: Number(httpErrorMatch[1]) }, fallback)
+  if (
+    message.includes('latest.yml') ||
+    message.includes('stable.yml') ||
+    message.includes('cannot parse') ||
+    message.includes('invalid version')
+  ) {
     return 'feed_invalid'
   }
   return ERROR_CODE_SET.has(message) ? message : fallback

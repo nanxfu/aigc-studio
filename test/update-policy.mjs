@@ -166,6 +166,16 @@ await check('错误分类：网络 / HTTP / 校验 / 磁盘 / 权限 / 未知', 
   assert.equal(classifyUpdateError(new Error('EACCES: permission denied')), 'permission')
   assert.equal(classifyUpdateError('invalid_manifest'), 'feed_invalid')
   assert.equal(classifyUpdateError('network'), 'offline')
+  assert.equal(
+    classifyUpdateError(Object.assign(new Error('Cannot find stable.yml: HttpError: 404'), { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' })),
+    'http_404',
+  )
+  assert.equal(
+    classifyUpdateError(Object.assign(new Error('Cannot parse update info'), { code: 'ERR_UPDATER_INVALID_UPDATE_INFO' })),
+    'feed_invalid',
+  )
+  assert.equal(classifyUpdateError(new Error('Request failed: HttpError: 502')), 'http_5xx')
+  assert.equal(classifyUpdateError(new Error('Cannot parse stable.yml')), 'feed_invalid')
   assert.equal(classifyUpdateError(new Error('odd failure')), 'unknown')
   assert.equal(classifyUpdateError(null, 'offline'), 'offline')
 })

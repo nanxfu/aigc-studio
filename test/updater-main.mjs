@@ -102,6 +102,7 @@ await check('事件映射：checking → available → downloading → downloade
   assert.equal(updater.getState().status, 'idle')
   assert.equal(updater.getState().canAutoUpdate, true)
   assert.equal(updater.getState().current, '0.14.0')
+  assert.equal(autoUpdater.channel, undefined, '不应覆盖默认 latest 通道（否则会误拉 stable.yml）')
 
   autoUpdater.emit('checking-for-update')
   assert.equal(updater.getState().status, 'checking')
@@ -152,6 +153,15 @@ await check('错误事件：分类为可读错误码，恢复检查时先清 err
   state = updater.getState()
   assert.equal(state.status, 'checking')
   assert.equal(state.error, null)
+
+  const missingFeed = Object.assign(
+    new Error('Cannot find stable.yml in the latest release artifacts: HttpError: 404'),
+    { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' },
+  )
+  autoUpdater.emit('error', missingFeed)
+  state = updater.getState()
+  assert.equal(state.status, 'error')
+  assert.equal(state.error.code, 'http_404')
 })
 
 await check('进度节流：1% 或 500ms 内不重复推送，超过阈值才更新', async () => {

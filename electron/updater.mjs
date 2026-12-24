@@ -336,7 +336,8 @@ export async function createUpdater(options = {}) {
     autoUpdater.autoInstallOnAppQuit = false
     autoUpdater.allowPrerelease = false
     autoUpdater.allowDowngrade = false
-    autoUpdater.channel = 'stable'
+    // 不显式设置 autoUpdater.channel = 'stable'：electron-updater 会改拉 stable.yml
+    // 而非 electron-builder 默认产出的 latest.yml，且 allowPrerelease=false 时 404 不回退。
     try {
       autoUpdater.logger = loggerAdapter(log)
     } catch {
