@@ -1,5 +1,13 @@
 # 更新日志 (CHANGELOG)
 
+## 0.27.1 (2026-12-25) · `hot-v0.27.1`
+
+### 灵感墙外部媒体 CSP 修复（热更新通道验证）
+
+- **修复正式版灵感墙「图片暂时无法显示」**：`server/http-server.js` 的 `INDEX_CSP` 放行被动媒体 `img-src 'self' data: blob: https:` 与 `media-src 'self' blob: https:`，并将 `connect-src` 最小化放行 `https://image.civitai.com` / `https://images.civitai.com` / `https://image.civitai.red` 以支持「封面作首帧 + 填词」拉图；保持 `script-src` / `object-src 'none'` 严格不变。
+- **回归测试**：`test/standalone-server.mjs` 补齐 `INDEX_CSP` 放行断言（20/20 通过）。
+- **发版方式**：无冷更新层变更（`SHELL_ABI=2`），通过 `hot-v0.27.1` 验证热更新签名、Pages `hot-manifest.json` 发布与客户端自动应用链路。
+
 ## 0.27.0 (2026-12-25)
 
 ### 线上遥测排查修复、诊断闭环与稳定性基线（2026-12-25）
