@@ -563,6 +563,7 @@ async function main() {
       assert.match(response.headers.get('content-type') ?? '', /text\/html/)
       const csp = response.headers.get('content-security-policy') ?? ''
       assert.ok(csp.includes("default-src 'self'") && csp.includes("object-src 'none'"), `首页应带安全 CSP 头，实际：${csp}`)
+      assert.ok(csp.includes("img-src 'self' data: blob: https:") && csp.includes("media-src 'self' blob: https:"), `首页 CSP 应放行外部 HTTPS 被动图片与视频（灵感墙），实际：${csp}`)
       const html = await response.text()
       const match = html.match(/<script>window\.__AIGC_STUDIO__=(\{.*?\})<\/script>/s)
       assert.ok(match, `index.html 未注入 window.__AIGC_STUDIO__：${html.slice(0, 400)}`)
