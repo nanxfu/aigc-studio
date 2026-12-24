@@ -58,6 +58,7 @@ export async function prepareAsset(asset, path, {
   hfToken = '',
   modelSource = 'huggingface',
   onSourceSwitch,
+  onSlow,
 } = {}) {
   if (await validAsset(path, asset, signal)) {
     onProgress?.(asset.bytes)
@@ -92,12 +93,15 @@ export async function prepareAsset(asset, path, {
     signal,
     onProgress,
     onSourceSwitch,
+    onSlow,
   })
-  if (receipt.bytes !== asset.bytes) throw new Error('下载不完整，请重试以继续下载。')
+  if (receipt.bytes !== asset.bytes) {
+    throw Object.assign(new Error('下载不完整，请重试以继续下载。'), { code: 'download_incomplete' })
+  }
   if (receipt.sha256 !== asset.sha256) {
     await rm(partial, { force: true })
     await rm(partsMeta, { force: true }).catch(() => {})
-    throw new Error('下载文件校验失败，请重试。')
+    throw Object.assign(new Error('下载文件校验失败，请重试。'), { code: 'sha256_mismatch' })
   }
   signal?.throwIfAborted()
   await rename(partial, path)

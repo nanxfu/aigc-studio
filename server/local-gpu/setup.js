@@ -60,6 +60,72 @@ function taggedError(code, message, extra = {}) {
   return Object.assign(new Error(message), { code, ...extra })
 }
 
+const DOWNLOAD_PASSTHROUGH_CODES = new Set([
+  'model_unregistered',
+  'local_model_unavailable',
+  'insufficient_disk',
+  'disk_probe_failed',
+  'gpu_not_detected',
+  'device_probe_failed',
+  'path_permission_denied',
+  'missing_runtime',
+  'download_incomplete',
+  'sha256_mismatch',
+])
+
+function downloadSourceLabel(rawUrl) {
+  try {
+    const host = new URL(String(rawUrl || '')).hostname.toLowerCase()
+    if (host.includes('hf-mirror')) return 'hf-mirror'
+    if (host.includes('huggingface')) return 'huggingface'
+    if (host.includes('github') || host.includes('githubusercontent')) return 'github'
+    return host.slice(0, 32) || 'other'
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 本机模型/引擎下载阶段专用错误分类（绝不把下载断网/连接重置误标为 sd_server_crash）。
+ * 仅输出固定匿名错误码，绝不包含原始错误文本或本地路径。
+ */
+export function classifyLocalDownloadFailure(error, fallback = 'local_model_prepare_failed') {
+  const code = String(error?.code || '')
+  const causeCode = String(error?.cause?.code || '')
+  const streamReason = String(error?.streamReason || '')
+  const status = Number(error?.status)
+  const text = String(error?.message ?? error ?? '')
+
+  if (DOWNLOAD_PASSTHROUGH_CODES.has(code)) return code
+  if (code === 'ENOSPC' || causeCode === 'ENOSPC' || /no space left|磁盘空间不足|空间不足以准备/i.test(text)) {
+    return 'insufficient_disk'
+  }
+  if (code === 'EACCES' || code === 'EPERM' || causeCode === 'EACCES' || causeCode === 'EPERM' || /permission denied|无权限/i.test(text)) {
+    return 'path_permission_denied'
+  }
+  if (streamReason === 'download_stalled' || /下载停滞超时/i.test(text)) return 'download_stalled'
+  if (streamReason === 'download_slow') return 'download_slow'
+  if (streamReason === 'range_unsupported') return 'download_range_unsupported'
+  if (/校验失败|sha256/i.test(text)) return 'sha256_mismatch'
+  if (/下载不完整/i.test(text)) return 'download_incomplete'
+  if (Number.isFinite(status) && status > 0) {
+    if (status === 429) return 'download_http_429'
+    if (status >= 500 && status < 600) return 'download_http_5xx'
+    if (status >= 400 && status < 500) return 'download_http_4xx'
+  }
+  if (error?.name === 'TimeoutError' || code === 'ETIMEDOUT' || causeCode === 'ETIMEDOUT' || /timeout|timed out/i.test(text)) {
+    return 'download_timeout'
+  }
+  if (
+    ['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET'].includes(code)
+    || ['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_AGAIN', 'EPIPE', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET'].includes(causeCode)
+    || /ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|network|curl 下载失败/i.test(text)
+  ) {
+    return 'download_network_error'
+  }
+  return fallback
+}
+
 function fingerprintOf({ backend, presetId, asset }) {
   return createHash('sha256').update(JSON.stringify({
     engine: localGpuEngineOf(backend).sha256,
@@ -320,7 +386,7 @@ export function createLocalGpuSetup({
     }
   }
 
-  async function prepare(presetId, dir, signal) {
+  async function prepare(presetId, dir, signal, telemetryHooks = null) {
     const backend = await engineBackend()
     const asset = presetId ? targetOf(presetId) : null
     if (presetId && !asset) {
@@ -371,6 +437,8 @@ export function createLocalGpuSetup({
     if (!engineIsReady) {
       state.phase = 'downloading'
       state.file = `sd-server (${backend})`
+      const preferredSource = getModelSource() || 'huggingface'
+      telemetryHooks?.onSource?.(preferredSource)
       await prepareEngine(engineDirOf(backend), {
         backend,
         signal,
@@ -379,6 +447,14 @@ export function createLocalGpuSetup({
           state.downloadedBytes = Math.min(engine.bytes, Number(bytes) || 0)
           progress = state.downloadedBytes
           rateMeter.record(state.downloadedBytes)
+        },
+        onSourceSwitch: ({ from, to, reason }) => {
+          telemetryHooks?.onSourceSwitch?.({ from, to, reason })
+          log?.info?.(`local_gpu_engine_source_switch reason=${reason} from=${from} to=${to}`)
+        },
+        onSlow: ({ url, bps }) => {
+          telemetryHooks?.onSlow?.({ url, bps })
+          log?.warn?.(`local_gpu_engine_download_slow bps=${bps}`)
         },
       })
       progress = engine.bytes
@@ -430,7 +506,12 @@ export function createLocalGpuSetup({
             rateMeter.record(state.downloadedBytes)
           },
           onSourceSwitch: ({ from, to, reason }) => {
+            telemetryHooks?.onSourceSwitch?.({ from, to, reason })
             log?.info?.(`local_gpu_download_source_switch file=${file.key} reason=${reason} from=${from} to=${to}`)
+          },
+          onSlow: ({ url, bps }) => {
+            telemetryHooks?.onSlow?.({ url, bps })
+            log?.warn?.(`local_gpu_download_slow file=${file.key} bps=${bps}`)
           },
         })
         progress = offset + file.bytes
@@ -522,10 +603,28 @@ export function createLocalGpuSetup({
     if (!active) {
       const controller = new AbortController()
       const startedAt = now()
+      const telemetryPresetId = targetId || '__engine__'
+      const dlMeta = {
+        source: getModelSource() || 'huggingface',
+        sourceSwitched: false,
+        slowDetected: false,
+      }
+      const telemetryHooks = {
+        onSource: (source) => { if (source) dlMeta.source = String(source).slice(0, 32) },
+        onSourceSwitch: ({ to }) => {
+          dlMeta.sourceSwitched = true
+          const nextSource = downloadSourceLabel(to)
+          if (nextSource) dlMeta.source = nextSource
+        },
+        onSlow: () => { dlMeta.slowDetected = true },
+      }
       const track = (status, errorCode = '', extra = {}) => {
         try {
           onTelemetry?.('local_model_download', {
-            provider: 'local-gpu', presetId: targetId, status, errorCode,
+            provider: 'local-gpu', presetId: telemetryPresetId, status, errorCode,
+            source: dlMeta.source,
+            ...(dlMeta.sourceSwitched ? { sourceSwitched: true } : {}),
+            ...(dlMeta.slowDetected ? { slowDetected: true } : {}),
             ...(extra.detailCode ? { detailCode: extra.detailCode } : {}),
             ...(Number.isFinite(extra.requiredBytes) ? { requiredBytes: extra.requiredBytes } : {}),
             ...(Number.isFinite(extra.freeBytes) ? { freeBytes: extra.freeBytes } : {}),
@@ -544,7 +643,7 @@ export function createLocalGpuSetup({
         message: '',
       }
       track('started')
-      const promise = prepare(targetId, dir, controller.signal).then(() => {
+      const promise = prepare(targetId, dir, controller.signal, telemetryHooks).then(() => {
         resetDownloadReadings()
         state = {
           phase: 'ready',
@@ -563,7 +662,9 @@ export function createLocalGpuSetup({
           return { ...state }
         }
         const message = error?.message || String(error)
-        const detailCode = classifyLocalGpuFailure(error, 'local_model_prepare_failed')
+        const detailCode = state.phase === 'downloading'
+          ? classifyLocalDownloadFailure(error, 'local_model_prepare_failed')
+          : classifyLocalDownloadFailure(error, classifyLocalGpuFailure(error, 'local_model_prepare_failed'))
         track('failed', detailCode, {
           detailCode,
           ...(Number.isFinite(error?.requiredBytes) ? { requiredBytes: error.requiredBytes } : {}),

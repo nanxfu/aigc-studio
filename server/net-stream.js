@@ -452,6 +452,7 @@ async function parallelFetch(urls, startUrlIndex, totalBytes, {
   maxBytes,
   onProgress,
   onSourceSwitch,
+  onSlow,
 }) {
   if (totalBytes > maxBytes) {
     throw Object.assign(new Error(`产物超过体积上限（${Math.round(maxBytes / 1024 / 1024)}MB）`), {
@@ -522,14 +523,23 @@ async function parallelFetch(urls, startUrlIndex, totalBytes, {
     return true
   }
 
+  let slowNotified = false
   const monitor = createSpeedMonitor({
     thresholdBps: slowThresholdBps,
     windowMs: slowWindowMs,
-    canSwitch: () => urlIndex + 1 < urls.length,
+    canSwitch: () => urlIndex + 1 < urls.length || (typeof onSlow === 'function' && !slowNotified),
     getBytes: () => lastReported,
     onSlow: (bps) => {
-      log.warn(`下载速度过低（${Math.round(bps / 1024)} KB/s），自动切换加速源`)
-      switchSource('slow_speed')
+      if (urlIndex + 1 < urls.length) {
+        log.warn(`下载速度过低（${Math.round(bps / 1024)} KB/s），自动切换加速源`)
+        switchSource('slow_speed')
+        return
+      }
+      if (!slowNotified) {
+        slowNotified = true
+        log.warn(`备用下载源速度仍过低（${Math.round(bps / 1024)} KB/s），继续等待或建议检查代理/网络`)
+        onSlow?.({ url: urls[urlIndex], bps: Math.round(bps) })
+      }
     },
   })
 
@@ -715,6 +725,7 @@ export async function httpStream(ctx, url, options = {}) {
           maxBytes,
           onProgress: options.onProgress,
           onSourceSwitch: options.onSourceSwitch,
+          onSlow: options.onSlow,
         })
       } catch (parallelError) {
         // 一旦已进入分片写盘，绝不回退到单流覆写/追加，保留 .part 与 .parts.json 供重试续传
@@ -733,16 +744,25 @@ export async function httpStream(ctx, url, options = {}) {
 
     let currentBytes = existing
     let slowCtrl = null
-    const monitor = urls.length > i + 1
+    let slowNotified = false
+    const hasFallback = urls.length > i + 1
+    const monitor = hasFallback || typeof options.onSlow === 'function'
       ? createSpeedMonitor({
           thresholdBps: slowThresholdBps,
           windowMs: slowWindowMs,
-          canSwitch: () => Boolean(slowCtrl),
+          canSwitch: () => Boolean(slowCtrl) && (hasFallback || !slowNotified),
           getBytes: () => currentBytes,
-          onSlow: () => {
-            const err = new Error('下载速度过低，切换加速源')
-            err.streamReason = 'download_slow'
-            slowCtrl?.abort(err)
+          onSlow: (bps) => {
+            if (hasFallback) {
+              const err = new Error('下载速度过低，切换加速源')
+              err.streamReason = 'download_slow'
+              slowCtrl?.abort(err)
+              return
+            }
+            if (!slowNotified) {
+              slowNotified = true
+              options.onSlow?.({ url: activeUrl, bps: Math.round(bps) })
+            }
           },
         })
       : null

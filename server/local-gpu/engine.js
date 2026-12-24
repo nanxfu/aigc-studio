@@ -92,6 +92,8 @@ export async function prepareLocalGpuEngine(destination, {
   signal,
   download,
   onProgress,
+  onSourceSwitch,
+  onSlow,
   backend = 'vulkan',
 } = {}) {
   const engine = backendEngine(backend)
@@ -116,6 +118,8 @@ export async function prepareLocalGpuEngine(destination, {
         signal,
         download,
         onProgress: (bytes) => onProgress?.(downloadedBytes + bytes, totalBytes),
+        onSourceSwitch,
+        onSlow,
       })
       const extracted = await mkdtemp(join(dirname(destination), `${basename(destination)}-extract-`))
       try {
