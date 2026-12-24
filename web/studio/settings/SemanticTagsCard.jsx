@@ -14,6 +14,9 @@ import { Icon } from '../icons.jsx'
 
 function statusLabelOf(semantic, isEn) {
   if (!semantic) return isEn ? 'Checking…' : '检测中…'
+  if (semantic.builtin && (semantic.ready || semantic.state === 'ready' || semantic.hasLocalAssets)) {
+    return isEn ? 'Built-in' : '随包内置'
+  }
   if (semantic.ready || semantic.state === 'ready' || (semantic.state === 'idle' && semantic.hasLocalAssets)) {
     return isEn ? 'Ready' : '已就绪'
   }
@@ -191,7 +194,7 @@ export function SemanticTagsCard({ t }) {
                 ? 'Idle GPU: Off'
                 : '空闲 GPU 加速：关'}
           </button>
-          {ready || semantic?.hasLocalAssets ? (
+          {(ready || semantic?.hasLocalAssets) && !semantic?.builtin ? (
             <button
               type="button"
               className="ofs-chip"

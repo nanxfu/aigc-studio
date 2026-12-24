@@ -103,13 +103,21 @@ export function LocalModelStorageField({ t, onChanged = null, onStateChange = nu
     .filter((item) => item.status === 'ready')
     .reduce((sum, item) => sum + (Number(item.bytes) || 0), 0) + localGpuDiskUsageBytesOf(localGpu)
 
+  const freeBytes = Number(data.diskFreeBytes)
+  const hasFreeBytes = Number.isFinite(freeBytes) && freeBytes > 0
+  const warmupMinFreeBytes = Number(data.warmupMinFreeBytes) || 10 * 1024 * 1024 * 1024
+  const lowDiskForWarmup = hasFreeBytes && freeBytes < warmupMinFreeBytes
+  const usageLabel = hasFreeBytes
+    ? `${formatText(t('settings.localModels.diskUsage'), { size: formatBytes(readyBytes) })} · ${formatText(t('settings.localModels.diskFree'), { free: formatBytes(freeBytes) })}`
+    : formatText(t('settings.localModels.diskUsage'), { size: formatBytes(readyBytes) })
+
   return (
     <div className="ofs-settings-field" data-testid="local-model-storage">
       {summary ? (
         <>
           <div className="ofs-settings-label-row">
             <span className="ofs-settings-label">{t('settings.localModels.dirTitle')}</span>
-            <span className="ofs-settings-muted">{formatText(t('settings.localModels.diskUsage'), { size: formatBytes(readyBytes) })}</span>
+            <span className="ofs-settings-muted">{usageLabel}</span>
           </div>
           <div className="ofs-local-storage-summary">
             <span className="ofs-local-storage-path" title={data.dir || data.defaultDir}>{loading ? t('studio.settings.loading') : data.dir || data.defaultDir || '—'}</span>
@@ -117,6 +125,7 @@ export function LocalModelStorageField({ t, onChanged = null, onStateChange = nu
               {t(expanded ? 'settings.localModels.doneEditing' : 'settings.localModels.changeDir')}
             </button> : null}
           </div>
+          {lowDiskForWarmup ? <small className="ofs-settings-hint">{t('settings.localModels.diskLowWarmup')}</small> : null}
           {data.overrideDir ? <small className="ofs-settings-hint">{t('settings.localModels.overrideHint')}</small> : null}
         </>
       ) : collapsible ? (

@@ -18,6 +18,10 @@ import {
   useLocalModelMutations,
   useLocalModelsQuery,
 } from '../../query/useLocalModelQueries.ts'
+import {
+  useAppSettingsQuery,
+  useSaveAppSettingsMutation,
+} from '../../query/useSettingsQueries.ts'
 import { normalizeError } from '../../query/errors.ts'
 import { normalizeLocalGpuView } from '../../logic/localGpu.js'
 import { formatText } from '../../logic/format.js'
@@ -84,6 +88,9 @@ export function SettingsLocalModelsSection({
   }, [propLocalGpu, onLocalGpuChanged, localGpuQuery])
   const gpuSetup = useLocalGpuSetup({ onReady: refreshLocalGpu })
   const { download: downloadModel, remove: removeModel, toggle: toggleModel } = useLocalModelMutations()
+  const appSettingsQuery = useAppSettingsQuery()
+  const saveAppSettings = useSaveAppSettingsMutation()
+  const autoWarmupEnabled = appSettingsQuery.data?.autoWarmupAssets !== false
 
   React.useEffect(() => {
     aliveRef.current = true
@@ -319,6 +326,24 @@ export function SettingsLocalModelsSection({
         onStateChange={reportStorage}
       />
 
+      <div className="ofs-settings-field" data-testid="local-model-auto-warmup">
+        <div className="ofs-settings-label-row">
+          <label className="ofs-settings-label" htmlFor="ofs-auto-warmup-toggle">
+            {t('settings.localModels.autoWarmupLabel')}
+          </label>
+          <input
+            id="ofs-auto-warmup-toggle"
+            type="checkbox"
+            checked={autoWarmupEnabled}
+            disabled={saveAppSettings.isPending}
+            onChange={(event) => {
+              void saveAppSettings.mutateAsync({ autoWarmupAssets: event.target.checked }).catch(() => {})
+            }}
+          />
+        </div>
+        <small className="ofs-settings-hint">{t('settings.localModels.autoWarmupHint')}</small>
+      </div>
+
       <div className="ofs-shelf-overview">
         <span className="ofs-shelf-overview-mark" aria-hidden="true">
           <Icon name="archive" size={18} />
@@ -475,7 +500,9 @@ export function SettingsLocalModelsSection({
                   ? t('settings.localModels.status.disabledEnv')
                   : t('settings.localModels.status.disabled')
                 : item.status === 'ready'
-                  ? t('settings.localModels.status.ready')
+                  ? item.builtin || item.source === 'builtin'
+                    ? t('settings.localModels.status.builtin')
+                    : t('settings.localModels.status.ready')
                   : item.status === 'downloading'
                     ? knownTotal
                       ? formatText(t('settings.localModels.status.downloading'), { pct })
@@ -589,15 +616,17 @@ export function SettingsLocalModelsSection({
                         </button>
                       ) : null}
                       {item.status === 'ready' ? (
-                        <button
-                          type="button"
-                          className="ofs-chip"
-                          disabled={Boolean(busyId)}
-                          onClick={() => setConfirmDeleteId(item.id)}
-                        >
-                          <Icon name="trash" size={12} />
-                          {t('settings.localModels.delete')}
-                        </button>
+                        item.builtin || item.source === 'builtin' ? null : (
+                          <button
+                            type="button"
+                            className="ofs-chip"
+                            disabled={Boolean(busyId)}
+                            onClick={() => setConfirmDeleteId(item.id)}
+                          >
+                            <Icon name="trash" size={12} />
+                            {t('settings.localModels.delete')}
+                          </button>
+                        )
                       ) : (
                         <button
                           type="button"

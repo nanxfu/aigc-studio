@@ -14,6 +14,7 @@ import React from 'react'
 
 import { WORKSHOP } from '../../shared/contract.js'
 import { routePath } from '../api.js'
+import { useAssetWarmupMutation, useAssetWarmupQuery } from '../query/useControlNetQueries.ts'
 import { useNow } from '../hooks/useNow.js'
 import { downloadProgressOf, formatTransferBytes } from '../logic/download.js'
 import { localGpuAssetOf, localGpuModelKeyOf } from '../../shared/local-gpu-ui.js'
@@ -97,6 +98,10 @@ export function QueuePopover(props) {
   const [moreOpen, setMoreOpen] = React.useState(false)
   const [expandedGroups, setExpandedGroups] = React.useState([])
   const [busyAction, setBusyAction] = React.useState(false)
+  const warmupQuery = useAssetWarmupQuery({ enabled: open && !props.assetWarmup })
+  const warmupMutation = useAssetWarmupMutation()
+  const warmup = props.assetWarmup ?? warmupQuery.data ?? null
+  const warmupItems = Array.isArray(warmup?.items) ? warmup.items : []
   const pendingJobs = Array.isArray(compute?.pendingJobs) ? compute.pendingJobs : pendingJobsOf({ jobs: compute?.jobs })
   const retainedJobs = Array.isArray(compute?.retainedJobs) ? compute.retainedJobs : []
   const downloadSetup = localDownload?.setup
@@ -104,7 +109,7 @@ export function QueuePopover(props) {
   const downloadJob = pendingJobs.find(job => job.stageCode === 'preparing-model' && downloadSetup?.presetId === localGpuModelKeyOf(job.presetId, job.variantId || ''))
   const loraItems = Array.isArray(loraDownload?.downloads) ? loraDownload.downloads : []
   const loraActiveCount = loraItems.filter((item) => item.phase !== 'error').length
-  const hasAnyDownload = Boolean(downloadSetup) || loraItems.length > 0
+  const hasAnyDownload = Boolean(downloadSetup) || loraItems.length > 0 || warmupItems.length > 0
   const activeCount = pendingJobs.length + Number(Boolean(downloadSetup && !downloadFailed && !downloadJob)) + loraActiveCount
   const visibleJobs = Array.isArray(compute?.queueJobs)
     ? compute.queueJobs
@@ -257,6 +262,13 @@ export function QueuePopover(props) {
         </div>
         {downloadSetup ? <DownloadQueueItem t={t} download={localDownload} presets={presets} /> : null}
         {loraItems.length > 0 ? <LoraDownloadQueueGroup t={t} loraDownload={loraDownload} /> : null}
+        {warmupItems.length > 0 ? (
+          <WarmupQueueGroup
+            t={t}
+            warmup={warmup}
+            onAction={(action, id) => void warmupMutation.mutateAsync({ action, id }).catch(() => {})}
+          />
+        ) : null}
         {batchJobs.map(([id, jobs]) => {
           const done = jobs.filter(job => job.status === 'done').length
           const expanded = expandedGroups.includes(id)
@@ -486,6 +498,89 @@ export function QueuePopover(props) {
         ))}
       </div>
     </div>
+  )
+}
+
+function warmupItemLabel(t, id) {
+  if (id === 'sdxl-controlnet-union-promax') return t('studio.queue.warmup.controlnet')
+  if (id === 'lama-inpaint-fp32') return t('studio.queue.warmup.lama')
+  if (id === 'pose-featured-cache') return t('studio.queue.warmup.poses')
+  return id
+}
+
+function WarmupQueueGroup({ t, warmup, onAction }) {
+  const items = Array.isArray(warmup?.items) ? warmup.items : []
+  if (items.length === 0) return null
+  const isPaused = Boolean(warmup?.paused)
+  const lowDisk = warmup?.pausedReason === 'low_disk'
+  const runAction = (action, id) => {
+    onAction?.(action, id)
+  }
+  return (
+    <section className="ofs-queue-group" aria-labelledby="ofs-queue-warmup-title">
+      <div className="ofs-queue-group-head">
+        <h3 id="ofs-queue-warmup-title">
+          {t('studio.queue.warmup.title')}
+          <span className="ofs-queue-group-count">{items.length}</span>
+        </h3>
+        <button
+          type="button"
+          className="ofs-queue-clear"
+          onClick={() => void runAction(isPaused ? 'resume-warmup' : 'pause-warmup')}
+        >
+          {t(isPaused ? 'studio.queue.warmup.resume' : 'studio.queue.warmup.pause')}
+        </button>
+      </div>
+      <div role="list">
+        {items.map((item) => {
+          const percent = typeof item.percent === 'number' ? item.percent : null
+          const isCount = item.id === 'pose-featured-cache'
+          const progressText = isCount && item.totalBytes > 0
+            ? `${item.downloadedBytes}/${item.totalBytes}`
+            : item.totalBytes > 0
+              ? `${formatTransferBytes(item.downloadedBytes)} / ${formatTransferBytes(item.totalBytes)}`
+              : ''
+          const status = lowDisk
+            ? t('studio.queue.warmup.lowDisk')
+            : item.phase === 'paused' || isPaused
+              ? t('studio.queue.warmup.paused')
+              : item.message || t('studio.queue.download.downloading')
+          return (
+            <div key={item.id} role="listitem" className="ofs-queue-item ofs-queue-download">
+              <div className="ofs-queue-item-main">
+                <span className="ofs-queue-thumb" aria-hidden="true"><Icon name="download" size={16} /></span>
+                <span className="ofs-queue-copy">
+                  <span className="ofs-queue-prompt">{warmupItemLabel(t, item.id)}</span>
+                  <span className="ofs-queue-meta">
+                    <i className={`ofs-dot ${item.phase === 'paused' || isPaused ? '' : 'is-pending is-live'}`} aria-hidden="true" />
+                    <span className="ofs-queue-status">{status}</span>
+                    {percent !== null ? <span>{percent}%</span> : null}
+                    {progressText ? <span>{progressText}</span> : null}
+                  </span>
+                  {item.phase === 'downloading' && !isPaused ? (
+                    <progress
+                      className="ofs-queue-download-progress"
+                      max={100}
+                      value={percent !== null ? percent : undefined}
+                      aria-label={warmupItemLabel(t, item.id)}
+                    />
+                  ) : null}
+                </span>
+              </div>
+              <span className="ofs-queue-item-actions">
+                <button
+                  type="button"
+                  className="ofs-ghost-cancel ofs-queue-cancel"
+                  onClick={() => void runAction('skip-warmup', item.id)}
+                >
+                  {t('studio.queue.warmup.skip')}
+                </button>
+              </span>
+            </div>
+          )
+        })}
+      </div>
+    </section>
   )
 }
 

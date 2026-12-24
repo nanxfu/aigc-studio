@@ -19,3 +19,10 @@ export function prepareControlNetWeight(presetId: string) {
     body: JSON.stringify({ presetId }),
   })
 }
+
+export function controlNetWarmupAction(action: 'pause-warmup' | 'resume-warmup' | 'skip-warmup' | 'cancel', id?: string) {
+  return request(routePath('localGpuControlNetAction'), {
+    method: 'POST',
+    body: JSON.stringify(id ? { action, id } : { action }),
+  })
+}

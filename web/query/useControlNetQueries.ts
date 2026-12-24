@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, unwrapApi } from '../api.ts'
-import { fetchControlNetWeight, prepareControlNetWeight } from '../api/controlNet.ts'
+import { controlNetWarmupAction, fetchControlNetWeight, prepareControlNetWeight } from '../api/controlNet.ts'
 import { studioQueryKeys } from './keys.ts'
 
 export interface ControlNetWeight {
@@ -51,6 +51,67 @@ export function useControlNetWeightQuery(
         : null
     },
     staleTime: 5 * 60 * 1000,
+  })
+}
+
+export interface AssetWarmupItem {
+  id: string
+  phase: string
+  priority?: string
+  downloadedBytes: number
+  totalBytes: number
+  percent: number | null
+  speedBps?: number | null
+  etaSec?: number | null
+  message?: string
+}
+
+export interface AssetWarmupSnapshot {
+  enabled: boolean
+  paused: boolean
+  pausedReason: string
+  activeId: string
+  diskFreeBytes: number | null
+  diskTotalBytes: number | null
+  diskMinFreeBytes: number
+  diskOk: boolean
+  skippedIds: string[]
+  items: AssetWarmupItem[]
+}
+
+/** 读取后台资产预热队列状态（仅在队列弹层打开时低频轮询）。 */
+export function useAssetWarmupQuery({ enabled = true }: { enabled?: boolean } = {}) {
+  return useQuery<AssetWarmupSnapshot | null, ApiError>({
+    queryKey: ['studio', 'asset-warmup'] as const,
+    enabled,
+    queryFn: async () => {
+      const data = unwrapApi(await fetchControlNetWeight('')) as { warmup?: AssetWarmupSnapshot | null } | null
+      return data?.warmup ?? null
+    },
+    staleTime: 1500,
+    refetchInterval: enabled ? 2500 : false,
+    refetchIntervalInBackground: false,
+  })
+}
+
+/** 控制后台资产预热（暂停 / 继续 / 跳过 / 取消）。 */
+export function useAssetWarmupMutation() {
+  const queryClient = useQueryClient()
+  return useMutation<
+    AssetWarmupSnapshot | null,
+    ApiError,
+    { action: 'pause-warmup' | 'resume-warmup' | 'skip-warmup' | 'cancel'; id?: string }
+  >({
+    scope: { id: 'studio:asset-warmup' },
+    mutationFn: async ({ action, id }) => {
+      const data = unwrapApi(await controlNetWarmupAction(action, id)) as {
+        warmup?: AssetWarmupSnapshot | null
+      } | null
+      return data?.warmup ?? null
+    },
+    onSuccess: (warmup) => {
+      queryClient.setQueryData(['studio', 'asset-warmup'], warmup)
+    },
   })
 }
 

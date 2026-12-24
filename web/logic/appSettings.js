@@ -162,6 +162,7 @@ export function normalizeAppSettingsView(view) {
         : VAST.defaultMinReliability,
       hasApiKey: vast.hasApiKey === true,
     },
+    autoWarmupAssets: source.autoWarmupAssets !== false,
     version: textOf(source.version),
   }
 }

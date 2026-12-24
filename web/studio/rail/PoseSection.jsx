@@ -10,10 +10,7 @@
 import React from 'react'
 
 import { resourceFetch } from '../../api.js'
-import {
-  useControlNetWeightMutation,
-  useControlNetWeightQuery,
-} from '../../query/useControlNetQueries.ts'
+import { useControlNetWeightQuery } from '../../query/useControlNetQueries.ts'
 import { usePoseCatalogQuery } from '../../query/usePoseQueries.ts'
 import {
   controlFeatureEnabled,
@@ -97,14 +94,12 @@ export function PoseSection({
   const weightQuery = useControlNetWeightQuery(preset?.id || '', {
     enabled: enabled && provider === 'local-gpu',
   })
-  const weightMutation = useControlNetWeightMutation()
   const catalog = catalogQuery.data ?? null
   const catalogLoading = catalogQuery.isPending
   const catalogError = catalogQuery.isError
     ? catalogQuery.error.message || t('studio.pose.loadFailed')
     : ''
   const weight = weightQuery.data ?? null
-  const weightBusy = weightMutation.isPending
 
   const fetchCatalog = React.useCallback(
     (force = false) => {
@@ -279,15 +274,6 @@ export function PoseSection({
     setModalOpen(true)
   }
 
-  async function prepareWeight() {
-    setError('')
-    try {
-      await weightMutation.mutateAsync(preset.id)
-    } catch (err) {
-      setError(String(err?.message || err || t('studio.pose.engineFailed')))
-    }
-  }
-
   async function applyDepthDataUrl(depthDataUrl, meta = {}) {
     setProcessing(true)
     setError('')
@@ -408,7 +394,7 @@ export function PoseSection({
     actions?.clearControl?.()
   }
 
-  const isWorking = busy || processing || weightBusy
+  const isWorking = busy || processing
   const groupAngles =
     resolvedGroup && Array.isArray(resolvedGroup.angles) ? resolvedGroup.angles : []
   const isCustomDepth = Boolean(current && !current.poseId)
@@ -685,14 +671,13 @@ export function PoseSection({
 
         {provider === 'local-gpu' && weight && !weight.ready ? (
           <div className="ofs-pose-engine-row">
-            <button
-              type="button"
-              className="ofs-text-action"
-              disabled={weightBusy}
-              onClick={prepareWeight}
-            >
-              {weightBusy ? t('studio.pose.enginePreparing') : t('studio.pose.enginePrepare')}
-            </button>
+            <span className="ofs-hint is-left">
+              {weight.progress?.phase === 'downloading' && weight.progress?.totalBytes > 0
+                ? formatText(t('studio.pose.engineWarmingProgress'), {
+                    pct: Math.min(100, Math.round(((weight.progress.downloadedBytes || 0) / weight.progress.totalBytes) * 100)),
+                  })
+                : t('studio.pose.engineAutoHint')}
+            </span>
           </div>
         ) : null}
 
