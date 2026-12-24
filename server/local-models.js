@@ -17,6 +17,12 @@ import { dirname, join, resolve } from 'node:path'
 
 import { LOCAL_MODELS, localModelById } from '../shared/local-models.js'
 import { defaultDataDir } from './app-config.js'
+import {
+  defaultSmartModelsDir,
+  probeDiskFreeBytes,
+  resolveBundledAssetPath,
+  WARMUP_MIN_FREE_BYTES,
+} from './builtin-models.js'
 import { writeFileAtomic } from './fs-atomic.js'
 import { resolveAssetDownloadUrls } from './local-gpu/assets.js'
 import { httpStream } from './net-stream.js'
@@ -87,6 +93,7 @@ export function createLocalModelManager(options = {}) {
   const defaultCtx = options.ctx || null
   const appConfig = options.appConfig || null
   const env = options.env || process.env
+  const bundledDir = options.bundledDir || ''
   const log = options.log || null
   const fetchImpl = options.fetchImpl || (typeof fetch === 'function' ? fetch.bind(globalThis) : null)
   const now = options.now || (() => Date.now())
@@ -106,7 +113,7 @@ export function createLocalModelManager(options = {}) {
 
   function defaultDir() {
     const root = appConfig?.root || defaultDataDir(env)
-    return join(root, 'models')
+    return defaultSmartModelsDir({ appConfigRoot: root, env, bundledDir }) || join(root, 'models')
   }
 
   function overrideDir() {
@@ -150,6 +157,11 @@ export function createLocalModelManager(options = {}) {
     return join(effectiveDir(), ...spec.file.split('/'))
   }
 
+  function bundledPathOf(spec) {
+    if (!spec?.file) return ''
+    return resolveBundledAssetPath(['onnx', ...spec.file.split('/')], { env, bundledDir })
+  }
+
   function legacyWorkspacePathOf(spec, ctxOverride) {
     if (!spec.legacyWorkspaceSubpath) return ''
     const ctx = ctxOverride || defaultCtx
@@ -186,6 +198,10 @@ export function createLocalModelManager(options = {}) {
     const primary = primaryPathOf(spec)
     if (await verifyFile(primary, spec, { fullHash })) {
       return { path: primary, source: 'global', bytes: spec.bytes }
+    }
+    const bundled = bundledPathOf(spec)
+    if (bundled && await verifyFile(bundled, spec, { fullHash })) {
+      return { path: bundled, source: 'builtin', bytes: spec.bytes }
     }
     const legacy = legacyWorkspacePathOf(spec, ctxOverride)
     if (legacy && legacy !== primary && await verifyFile(legacy, spec, { fullHash })) {
@@ -389,6 +405,8 @@ export function createLocalModelManager(options = {}) {
       downloadedBytes,
       totalBytes: flight?.totalBytes || spec.bytes,
       source: existing?.source || null,
+      builtin: existing?.source === 'builtin',
+      deletable: existing?.source !== 'builtin',
       path: existing?.path || null,
       error: status === 'error' ? failure.message : '',
     }
@@ -396,11 +414,16 @@ export function createLocalModelManager(options = {}) {
 
   async function listModels({ ctx: ctxOverride } = {}) {
     const models = await Promise.all(LOCAL_MODELS.map((spec) => describeModel(spec, ctxOverride)))
+    const dir = effectiveDir()
+    const disk = await probeDiskFreeBytes(dir)
     return {
-      dir: effectiveDir(),
+      dir,
       defaultDir: defaultDir(),
       customDir: customDir(),
       overrideDir: overrideDir(),
+      diskFreeBytes: disk.ok ? disk.freeBytes : null,
+      diskTotalBytes: disk.ok ? disk.totalBytes : null,
+      warmupMinFreeBytes: WARMUP_MIN_FREE_BYTES,
       models,
     }
   }
@@ -431,6 +454,10 @@ export function createLocalModelManager(options = {}) {
     if (!spec) return fail(LOCAL_MODEL_NOT_FOUND, `未登记的本机模型：${id}`)
     if (flights.has(spec.id)) {
       return fail('invalid_request', `${spec.label} 正在下载中，请稍后再清理`)
+    }
+    const existing = await findExisting(spec, ctxOverride, { fullHash: false })
+    if (existing?.source === 'builtin') {
+      return fail('invalid_request', `${spec.label} 为随包内置组件，无需清理且不可删除`)
     }
     const primary = primaryPathOf(spec)
     const legacy = legacyWorkspacePathOf(spec, ctxOverride)
@@ -482,6 +509,7 @@ export function createLocalModelManager(options = {}) {
     effectiveDir,
     defaultDir,
     ensureModel,
+    hasModelReady: async (id, ctxOverride) => Boolean(await findExisting(localModelById(id), ctxOverride, { fullHash: false })),
     listModels,
     startDownload,
     deleteModel,

@@ -291,6 +291,7 @@ export function createAppConfig(options = {}) {
       next.experimental = normalizeExperimentalState(raw.experimental)
       next.localModelsDir = normalizeAbsolutePath(raw.localModelsDir) || ''
       next.disabledLocalModels = normalizeDisabledLocalModels(raw.disabledLocalModels)
+      next.autoWarmupAssets = typeof raw.autoWarmupAssets === 'boolean' ? raw.autoWarmupAssets : true
 
       // 私有 Worker 地址（非敏感）：非法值静默丢弃，避免启动时把坏配置当成网络错误。
       const privateWorker = isPlainObject(raw.compute?.privateWorker) ? raw.compute.privateWorker : {}
@@ -606,6 +607,11 @@ export function createAppConfig(options = {}) {
       return [...(state.disabledLocalModels || [])]
     },
 
+    /** 是否允许空闲时后台静默预热常用组件（默认开启）。 */
+    getAutoWarmupAssets() {
+      return state.autoWarmupAssets !== false
+    },
+
     /** 切换指定本机模型启用状态并持久化到 app-config.json。 */
     setLocalModelEnabled(id, enabled) {
       return serialize(async () => {
@@ -682,6 +688,7 @@ export function createAppConfig(options = {}) {
           active: state.telemetry.enabled !== false && !telemetryUploadSuppressed,
         },
         experimental: { ...state.experimental },
+        autoWarmupAssets: state.autoWarmupAssets !== false,
         worker: workerView(),
         // 商业生图 API：只回服务商 / 模型 / 端点与「是否已配置 Key」，不回 Key 原文。
         imageApi: api.publicImageView(),

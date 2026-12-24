@@ -13,8 +13,9 @@ import { mkdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 import { localGpuPreviewTaeOf } from '../../shared/local-gpu-assets.js'
+import { resolveBundledAssetPath } from '../builtin-models.js'
 import { httpStream } from '../net-stream.js'
-import { prepareAsset } from './assets.js'
+import { prepareAsset, validAsset } from './assets.js'
 
 const inflight = new Map()
 
@@ -39,11 +40,20 @@ export async function ensureLocalPreviewTae(loaderOrPresetId, {
   hfToken = '',
   modelSource = 'huggingface',
   signal = undefined,
+  bundledDir = '',
+  env = process.env,
   log = null,
 } = {}) {
   const dir = typeof modelsDir === 'string' ? modelsDir.trim() : ''
   const asset = localGpuPreviewTaeOf(loaderOrPresetId, variantId)
-  if (!dir || !asset) return { path: '', asset: null, downloaded: false }
+  if (!asset) return { path: '', asset: null, downloaded: false }
+
+  // 优先复用随包内置的只读 TAE 预览解码器（免联网、离线秒开）
+  const bundled = resolveBundledAssetPath(['preview', asset.file], { env, bundledDir })
+  if (bundled && await validAsset(bundled, asset, signal).catch(() => false)) {
+    return { path: bundled, asset, downloaded: false, builtin: true }
+  }
+  if (!dir) return { path: '', asset: null, downloaded: false }
 
   const destPath = join(dir, 'preview', asset.file)
   const existing = inflight.get(destPath)

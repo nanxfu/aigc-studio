@@ -24,6 +24,7 @@ import {
   searchVectorIndex,
   serializeVectorIndex,
 } from '../../shared/tag-semantic.js'
+import { BUILTIN_SEMANTIC_PROFILE, resolveBundledModelsDir } from '../builtin-models.js'
 import { resolveAssetDownloadUrls } from '../local-gpu/assets.js'
 import { createLogger } from '../log.js'
 import { httpStream } from '../net-stream.js'
@@ -579,25 +580,46 @@ export function poolHiddenState(
  * }} [options]
  */
 export function createSemanticEngine(options = {}) {
-  const dataRoot = options.dataDir
-    ? join(options.dataDir, 'prompt-engine', 'l2a')
-    : join(process.env.AIGC_STUDIO_DATA_DIR || join(ROOT, '.cache'), 'prompt-engine', 'l2a')
+  const resolveWritableRoot = () => {
+    const raw = typeof options.dataDir === 'function' ? options.dataDir() : options.dataDir
+    return raw
+      ? join(raw, 'prompt-engine', 'l2a')
+      : join(process.env.AIGC_STUDIO_DATA_DIR || join(ROOT, '.cache'), 'prompt-engine', 'l2a')
+  }
+  const dataRoot = resolveWritableRoot()
+  const legacyDataRoot = options.legacyDataDir
+    ? join(options.legacyDataDir, 'prompt-engine', 'l2a')
+    : ''
+  const bundledRoot = resolveBundledModelsDir(process.env, options.bundledDir || '')
+  const bundledSemanticRoot = bundledRoot ? join(bundledRoot, 'semantic') : ''
   const activeProfilePath = join(dataRoot, 'active-profile.json')
+  const legacyActiveProfilePath = legacyDataRoot ? join(legacyDataRoot, 'active-profile.json') : ''
   const persistedConfig = (() => {
-    try {
-      const parsed = JSON.parse(readFileSync(activeProfilePath, 'utf8'))
-      return {
-        profile: typeof parsed?.profile === 'string' ? parsed.profile : '',
-        gpuAccel: Boolean(parsed?.gpuAccel),
-      }
-    } catch {
-      return { profile: '', gpuAccel: false }
+    for (const candidate of [activeProfilePath, legacyActiveProfilePath].filter(Boolean)) {
+      try {
+        const parsed = JSON.parse(readFileSync(candidate, 'utf8'))
+        return {
+          profile: typeof parsed?.profile === 'string' ? parsed.profile : '',
+          gpuAccel: Boolean(parsed?.gpuAccel),
+        }
+      } catch {}
     }
+    return { profile: '', gpuAccel: false }
   })()
+  const hasBundledProfile = (id) => {
+    if (!bundledSemanticRoot || !id) return false
+    const dir = join(bundledSemanticRoot, id)
+    return existsSync(join(dir, 'model_quantized.onnx'))
+      && existsSync(join(dir, 'tokenizer.json'))
+      && existsSync(join(dir, 'tag-vectors.v1.bin'))
+  }
   const persistedProfile = persistedConfig.profile
   const profileId =
     (SEMANTIC_PROFILES[options.profile] && options.profile) ||
     (SEMANTIC_PROFILES[persistedProfile] && persistedProfile) ||
+    // 若随包内置了默认轻量档与预建向量，优先开箱即用（零下载、零首次建库等待）；
+    // 用户仍可在设置中随时切换到 EmbeddingGemma 2 / Qwen3-0.6B。
+    (hasBundledProfile(BUILTIN_SEMANTIC_PROFILE) ? BUILTIN_SEMANTIC_PROFILE : '') ||
     // 注入 embedder 的自定义引擎没有真实 ONNX 档位语义，沿用 384 维兼容档，
     // 避免测试 / 离线镜像里的 384 维向量被隐藏的“按内存推荐档”判成尺寸不匹配。
     (typeof options.embedder === 'function' ? DEFAULT_PROFILE : selectDefaultSemanticProfile())
@@ -635,15 +657,41 @@ export function createSemanticEngine(options = {}) {
 
   let paths = buildPaths()
 
+  function hasAssetSetIn(dir) {
+    if (!dir) return false
+    if (options.embedder) return existsSync(join(dir, 'tag-vectors.v1.bin'))
+    return existsSync(join(dir, 'model_quantized.onnx'))
+      && existsSync(join(dir, 'tokenizer.json'))
+      && existsSync(join(dir, 'tag-vectors.v1.bin'))
+  }
+
   function buildPaths() {
+    const writableDir = join(resolveWritableRoot(), profileSpec.id)
+    const legacyDir = legacyDataRoot ? join(legacyDataRoot, profileSpec.id) : ''
+    const bundledProfileDir = bundledSemanticRoot ? join(bundledSemanticRoot, profileSpec.id) : ''
+    let effective = writableDir
+    let source = 'writable'
+    if (!hasAssetSetIn(writableDir)) {
+      if (hasAssetSetIn(bundledProfileDir)) {
+        effective = bundledProfileDir
+        source = 'builtin'
+      } else if (legacyDir && legacyDir !== writableDir && hasAssetSetIn(legacyDir)) {
+        effective = legacyDir
+        source = 'legacy'
+      }
+    }
+    baseDir = effective
     return {
-      dir: baseDir,
-      model: join(baseDir, 'model_quantized.onnx'),
-      modelData: join(baseDir, 'model_quantized.onnx_data'),
-      tokenizer: join(baseDir, 'tokenizer.json'),
-      vectors: join(baseDir, 'tag-vectors.v1.bin'),
-      meta: join(baseDir, 'tag-vectors.meta.json'),
-      vectorState: join(baseDir, VECTOR_STATUS_FILE),
+      dir: effective,
+      writableDir,
+      source,
+      builtin: source === 'builtin',
+      model: join(effective, 'model_quantized.onnx'),
+      modelData: join(effective, 'model_quantized.onnx_data'),
+      tokenizer: join(effective, 'tokenizer.json'),
+      vectors: join(effective, 'tag-vectors.v1.bin'),
+      meta: join(effective, 'tag-vectors.meta.json'),
+      vectorState: join(writableDir, VECTOR_STATUS_FILE),
     }
   }
 
@@ -1442,6 +1490,10 @@ export function createSemanticEngine(options = {}) {
     await vectorBuildFlight?.catch(() => {})
     await loadFlight?.catch(() => {})
     queryCache.clear()
+    if (paths.builtin) {
+      manualPaused = false
+      return status()
+    }
     vectorIndex = null
     tokenizer = null
     if (session && typeof session.release === 'function') {
@@ -1574,6 +1626,8 @@ export function createSemanticEngine(options = {}) {
       pooling: profileSpec.pooling,
       vectorsCount: vectorIndex ? vectorIndex.count : 0,
       hasLocalAssets: hasLocalAssets(),
+      builtin: Boolean(paths.builtin),
+      source: paths.source || 'writable',
       modelReady: hasModelAssets(),
       vectorReady: hasVectorAssets(),
       vectorBuild,

@@ -195,22 +195,25 @@ async function fetchWithFallback(
 
 export function createPoseLibrary({
   cacheDir = '',
+  legacyCacheDir = '',
   fetchImpl,
   bases = POSE_UPSTREAM_BASES,
   now = Date.now,
 } = {}) {
-  const catalogFile = cacheDir ? join(cacheDir, 'pose-zh.json') : ''
+  const resolveCacheDir = () => (typeof cacheDir === 'function' ? String(cacheDir() || '') : String(cacheDir || ''))
+  const resolveLegacyDir = () => (typeof legacyCacheDir === 'function' ? String(legacyCacheDir() || '') : String(legacyCacheDir || ''))
+  const catalogFileOf = (dir) => (dir ? join(dir, 'pose-zh.json') : '')
   const serializeCatalog = createSerialQueue()
   const pendingAssets = new Map()
   let catalogCache = null
   let catalogPending = null
 
-  async function readDiskCatalog() {
-    if (!catalogFile) return null
+  async function readDiskCatalogFrom(file) {
+    if (!file) return null
     try {
-      const info = await stat(catalogFile)
+      const info = await stat(file)
       if (!info.isFile() || info.size > CATALOG_MAX_BYTES) return null
-      const parsed = JSON.parse(await readFile(catalogFile, 'utf8'))
+      const parsed = JSON.parse(await readFile(file, 'utf8'))
       if (!Array.isArray(parsed) || parsed.length === 0) return null
       return { items: parsed, at: info.mtimeMs || now() }
     } catch {
@@ -218,7 +221,17 @@ export function createPoseLibrary({
     }
   }
 
+  async function readDiskCatalog() {
+    const primary = catalogFileOf(resolveCacheDir())
+    const legacy = catalogFileOf(resolveLegacyDir())
+    const fromPrimary = await readDiskCatalogFrom(primary)
+    if (fromPrimary) return fromPrimary
+    if (legacy && legacy !== primary) return readDiskCatalogFrom(legacy)
+    return null
+  }
+
   async function writeDiskCatalog(rawText) {
+    const catalogFile = catalogFileOf(resolveCacheDir())
     if (!catalogFile) return
     await serializeCatalog(async () => {
       await writeFileAtomic(catalogFile, rawText, { ensureDir: true, fileMode: 0o600 })
@@ -296,16 +309,21 @@ export function createPoseLibrary({
       })
     }
 
-    const assetFile = cacheDir ? join(cacheDir, spec.cacheSubdir, `${id}${spec.ext}`) : ''
-    if (assetFile) {
+    const activeCacheDir = resolveCacheDir()
+    const legacyDir = resolveLegacyDir()
+    const assetFile = activeCacheDir ? join(activeCacheDir, spec.cacheSubdir, `${id}${spec.ext}`) : ''
+    const legacyAssetFile = legacyDir && legacyDir !== activeCacheDir
+      ? join(legacyDir, spec.cacheSubdir, `${id}${spec.ext}`)
+      : ''
+    for (const candidate of [assetFile, legacyAssetFile].filter(Boolean)) {
       try {
-        const info = await stat(assetFile)
+        const info = await stat(candidate)
         if (info.isFile() && info.size > 0 && info.size <= ASSET_MAX_BYTES) {
-          const buffer = await readFile(assetFile)
+          const buffer = await readFile(candidate)
           return { buffer, contentType: spec.contentType, cached: true }
         }
       } catch {
-        // 缓存未命中，回落到上游拉取。
+        // 缓存未命中，继续检查回退目录或回落上游拉取。
       }
     }
 
@@ -333,9 +351,40 @@ export function createPoseLibrary({
     return pendingAssets.get(key)
   }
 
+  async function warmupFeatured({
+    limit = 16,
+    signal,
+    shouldYield = () => false,
+    onProgress = null,
+    fetchImpl: overrideFetch,
+  } = {}) {
+    if (signal?.aborted || shouldYield()) return { warmed: 0, total: 0, paused: true }
+    const catalog = await getCatalog({ sfw: true, fetchImpl: overrideFetch })
+    const targets = (catalog.groups || [])
+      .map((group) => group.defaultId)
+      .filter((id) => isValidPoseId(id))
+      .slice(0, Math.max(1, Number(limit) || 16))
+    let warmed = 0
+    for (let i = 0; i < targets.length; i += 1) {
+      if (signal?.aborted || shouldYield()) {
+        return { warmed, total: targets.length, paused: true }
+      }
+      const id = targets[i]
+      try {
+        await getAsset({ id, kind: 'thumb', fetchImpl: overrideFetch })
+        warmed += 1
+      } catch {
+        // 单张失败不阻塞其余精选姿势预热。
+      }
+      onProgress?.(i + 1, targets.length)
+    }
+    return { warmed, total: targets.length, paused: false }
+  }
+
   return {
     getCatalog,
     getAsset,
+    warmupFeatured,
     clearMemoryCache() {
       catalogCache = null
     },

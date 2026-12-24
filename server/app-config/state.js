@@ -94,6 +94,7 @@ export function defaultState(defaultLang = 'zh') {
     experimental: { ...DEFAULT_EXPERIMENTAL },
     localModelsDir: '',
     disabledLocalModels: [],
+    autoWarmupAssets: true,
   }
 }
 
@@ -124,6 +125,7 @@ export function cloneState(current, overrides = {}) {
     experimental: { ...DEFAULT_EXPERIMENTAL, ...(current.experimental || {}) },
     localModelsDir: current.localModelsDir || '',
     disabledLocalModels: [...(current.disabledLocalModels || [])],
+    autoWarmupAssets: current.autoWarmupAssets !== false,
     ...overrides,
   }
 }

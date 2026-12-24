@@ -19,7 +19,7 @@ import { ROUTES, TIMEOUTS } from '../../shared/contract.js'
 import { readJsonBody, sendError, sendJson } from '../http.js'
 
 /** 白名单字段（用于日志记录字段名；其余字段由归一化函数忽略）。 */
-const KNOWN_FIELDS = ['ui', 'onboarding', 'llm', 'clearLlmApiKey', 'workspace', 'update', 'telemetry', 'experimental', 'worker', 'imageApi', 'salad', 'vast']
+const KNOWN_FIELDS = ['ui', 'onboarding', 'llm', 'clearLlmApiKey', 'workspace', 'update', 'telemetry', 'experimental', 'autoWarmupAssets', 'worker', 'imageApi', 'salad', 'vast']
 
 function fieldNamesOf(body) {
   return KNOWN_FIELDS.filter((name) => Object.hasOwn(body, name)).join(',')

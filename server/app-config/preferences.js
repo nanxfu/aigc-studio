@@ -141,5 +141,15 @@ export function applyPreferencesPatch(state, apiKey, patch) {
     }
   }
 
+  if (hasOwn(patch, 'autoWarmupAssets')) {
+    if (typeof patch.autoWarmupAssets !== 'boolean') {
+      return { ok: false, code: 'invalid_request', message: 'autoWarmupAssets 必须是布尔值' }
+    }
+    if (patch.autoWarmupAssets !== (next.autoWarmupAssets !== false)) {
+      next.autoWarmupAssets = patch.autoWarmupAssets
+      configDirty = true
+    }
+  }
+
   return { ok: true, next, nextApiKey, configDirty, credentialsDirty }
 }
