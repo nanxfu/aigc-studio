@@ -57,7 +57,7 @@ async function main() {
       )
 
       // 打包安装版位于非受保护目录且可写 → <installDir>/data/models
-      const installRoot = 'D:\\Apps\\AIGC Studio'
+      const installRoot = join(root, 'apps', 'AIGC Studio')
       const bundled = join(installRoot, 'resources', 'builtin-models')
       assert.equal(
         defaultSmartModelsDir({
@@ -68,11 +68,14 @@ async function main() {
         join(installRoot, 'data', 'models'),
       )
 
-      // 受保护目录（Program Files）→ 回退 appConfigRoot/models
+      // 受保护目录（Windows Program Files / macOS Applications）→ 回退 appConfigRoot/models
+      const protectedBundled = process.platform === 'win32'
+        ? 'C:\\Program Files\\AIGC Studio\\resources\\builtin-models'
+        : '/Applications/AIGC Studio/resources/builtin-models'
       assert.equal(
         defaultSmartModelsDir({
           appConfigRoot: join(root, 'appdata'),
-          env: { AIGC_STUDIO_BUNDLED_MODELS_DIR: 'C:\\Program Files\\AIGC Studio\\resources\\builtin-models' },
+          env: { AIGC_STUDIO_BUNDLED_MODELS_DIR: protectedBundled },
           isWritable: () => true,
         }),
         join(root, 'appdata', 'models'),

@@ -56,6 +56,11 @@ jobs:
         # （未改任何代码却 lint 失败）。升级版本要单独提 PR，并同步 lint/docs/工具配置。
         run: python -m pip install --disable-pip-version-check -r test/requirements-lint.txt
 
+      - name: Install Python test dependencies
+        # npm run icons:check（tools/build-icons.py --check）需要 Pillow；
+        # 复用单一来源清单（与 host-tests / worker-tests 共享 pip 缓存），避免行内硬编码版本。
+        run: python -m pip install --disable-pip-version-check -r test/requirements-test.txt
+
       - name: Check Python dependency pins
         # 单一来源守卫：requirements 与 workflow 的 pip 安装行只要漂移就直接失败，
         # 避免再出现「只补了 release、CI 仍然缺包」。
