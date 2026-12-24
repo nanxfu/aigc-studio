@@ -4951,7 +4951,7 @@
     rgba(255, 255, 255, 0.08) 50%,
     transparent 100%
   );
-  animation: ofs-inspire-shimmer 1.3s ease-in-out infinite;
+  animation: ofs-inspire-res-shimmer 1.3s ease-in-out infinite;
 }
 
 .ofs-inspire-res-poster img {
@@ -5371,7 +5371,7 @@
   gap: 8px;
 }
 
-@keyframes ofs-inspire-shimmer {
+@keyframes ofs-inspire-res-shimmer {
   0% {
     transform: translateX(-100%);
   }

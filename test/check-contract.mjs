@@ -1011,6 +1011,33 @@ async function checkLimitsReferences() {
 }
 
 // ── main ──────────────────────────────────────────────────────────────────
+// ── r. 全仓 CSS 无重复 @keyframes ────────────────────────────────────────
+async function checkUniqueCssKeyframes() {
+  const stylesDir = join(ROOT, 'web', 'styles')
+  const files = (await readdir(stylesDir)).filter((name) => name.endsWith('.css')).sort()
+  const defs = new Map()
+  for (const file of files) {
+    const text = await readFile(join(stylesDir, file), 'utf8')
+    const lines = text.split(/\r?\n/)
+    for (let i = 0; i < lines.length; i += 1) {
+      const match = lines[i].match(/^\s*@keyframes\s+([a-zA-Z0-9_-]+)/)
+      if (!match) continue
+      const name = match[1]
+      if (!defs.has(name)) defs.set(name, [])
+      defs.get(name).push(`web/styles/${file}:${i + 1}`)
+    }
+  }
+  const dups = [...defs.entries()].filter(([, locs]) => locs.length > 1)
+  if (dups.length > 0) {
+    return fail(
+      'r',
+      'web/styles 存在重复 @keyframes 名称（全局命名空间会被后定义静默覆盖）',
+      dups.map(([name, locs]) => `${name} => ${locs.join(', ')}`),
+    )
+  }
+  pass('r', '全仓 CSS 无重复 @keyframes', `${files.length} 个文件、${defs.size} 个唯一动画`)
+}
+
 const CHECKS = [
   checkPackageVersion,
   checkHostRoutes,
@@ -1029,6 +1056,7 @@ const CHECKS = [
   checkProviderDomain,
   checkImageApiVendorDomain,
   checkLimitsReferences,
+  checkUniqueCssKeyframes,
 ]
 
 async function main() {
