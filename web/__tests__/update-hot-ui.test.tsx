@@ -9,11 +9,15 @@ import { UpdateEntry } from '../studio/UpdateEntry.jsx'
 const tZh = fallbackTranslate('zh')
 const tEn = fallbackTranslate('en')
 
-function renderEntry(t: (key: string) => string, stateOverride: Record<string, unknown>) {
+function renderEntry(
+  t: (key: string) => string,
+  stateOverride: Record<string, unknown>,
+  extraProps: { gateOverride?: string | null; hostStateOverride?: Record<string, unknown> | null } = {},
+) {
   const client = createStudioQueryClient()
   return render(
     <QueryClientProvider client={client}>
-      <UpdateEntry t={t} defaultOpen stateOverride={stateOverride} />
+      <UpdateEntry t={t} defaultOpen stateOverride={stateOverride} {...extraProps} />
     </QueryClientProvider>,
   )
 }
@@ -31,11 +35,10 @@ describe('UpdateEntry hot & cold UI', () => {
       status: 'downloaded',
     })
 
-    expect(screen.getByRole('button', { name: '应用 v0.25.1' })).toBeInTheDocument()
-    expect(screen.getByText('热更新已就绪，可立即应用')).toBeInTheDocument()
-    expect(screen.getByText('退出后自动应用（下次打开生效）')).toBeInTheDocument()
-    expect(screen.getByRole('menuitem', { name: '快速应用更新（约 2 秒）' })).toBeInTheDocument()
-    expect(screen.getByText('仅重启本地服务并重载界面，无需退出或运行安装程序。')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '更新至 v0.25.1' })).toBeInTheDocument()
+    expect(screen.getByText('新版本已就绪')).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: '立即更新' })).toBeInTheDocument()
     expect(screen.queryByText(/便携版不支持应用内更新/)).not.toBeInTheDocument()
   })
 
@@ -52,9 +55,9 @@ describe('UpdateEntry hot & cold UI', () => {
       installOnQuit: true,
     })
 
-    expect(screen.getByRole('button', { name: '应用 v0.25.2' })).toBeInTheDocument()
-    expect(screen.getByText('热更新已就绪，将在下次退出后自动应用')).toBeInTheDocument()
-    expect(screen.getByRole('checkbox')).toBeChecked()
+    expect(screen.getByRole('button', { name: '更新至 v0.25.2' })).toBeInTheDocument()
+    expect(screen.getByText('新版本已就绪，下次重启自动生效')).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   })
 
   it('keeps readonly release-page CTA when portable receives a cold ABI update', () => {
@@ -93,5 +96,86 @@ describe('UpdateEntry hot & cold UI', () => {
     })
 
     expect(screen.getByText('Hot update v0.25.1 failed to start and rolled back to v0.24.1.')).toBeInTheDocument()
+  })
+
+  it('shows local-gpu specific copy and one-click stop-and-update CTA on older shells', () => {
+    renderEntry(
+      tZh,
+      {
+        mode: 'electron-updater',
+        form: 'nsis',
+        canAutoUpdate: true,
+        canHotUpdate: true,
+        updateKind: 'hot',
+        current: '0.24.1',
+        latest: '0.25.1',
+        status: 'downloaded',
+      },
+      {
+        gateOverride: 'session_active',
+        hostStateOverride: {
+          provider: 'local-gpu',
+          session: { state: 'ready', provider: 'local-gpu' },
+          queue: { running: false, pending: 0 },
+        },
+      },
+    )
+
+    expect(screen.getByText(/本机 GPU 引擎正在运行/)).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: '关闭引擎并更新' })).toBeInTheDocument()
+    expect(screen.queryByText(/云端会话仍在运行/)).not.toBeInTheDocument()
+  })
+
+  it('names the background cloud provider when blocked while viewing local-gpu', () => {
+    renderEntry(
+      tZh,
+      {
+        mode: 'electron-updater',
+        form: 'nsis',
+        canAutoUpdate: true,
+        canHotUpdate: true,
+        updateKind: 'hot',
+        current: '0.24.1',
+        latest: '0.25.1',
+        status: 'downloaded',
+      },
+      {
+        gateOverride: 'session_active',
+        hostStateOverride: {
+          provider: 'local-gpu',
+          session: { state: 'ready', provider: 'local-gpu' },
+          laneSessions: {
+            'local-gpu': { state: 'ready', provider: 'local-gpu' },
+            'remote-gpu': { state: 'ready', provider: 'salad' },
+          },
+          queue: { running: false, pending: 0 },
+        },
+      },
+    )
+
+    expect(screen.getByText(/SaladCloud 会话仍在运行/)).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: '断开并立即更新' })).toBeInTheDocument()
+  })
+
+  it('never shows a disconnect button when blocked by active queue jobs', () => {
+    renderEntry(
+      tZh,
+      {
+        mode: 'electron-updater',
+        form: 'nsis',
+        canAutoUpdate: true,
+        canHotUpdate: true,
+        updateKind: 'hot',
+        current: '0.24.1',
+        latest: '0.25.1',
+        status: 'downloaded',
+      },
+      {
+        gateOverride: 'queue_active',
+      },
+    )
+
+    expect(screen.getByText(/还有排队 \/ 出图任务/)).toBeInTheDocument()
+    expect(screen.queryByRole('menuitem', { name: /断开|关闭引擎/ })).not.toBeInTheDocument()
   })
 })

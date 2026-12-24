@@ -12,9 +12,11 @@
 import React from 'react'
 
 import { useCheckUpdateMutation } from '../../query/useCatalogQueries.ts'
+import { useStopSessionMutation } from '../../query/useComputeMutations.ts'
 import { useStudioHostState } from '../HostStateContext.js'
 import { desktop } from '../../runtime.js'
 import {
+  inspectInstallBlockers,
   normalizeUpdateState,
   updateActionsOf,
   updateStateOf,
@@ -22,6 +24,9 @@ import {
 
 /** 只读回退的轮询周期（与主进程 5 秒 /api/state 轮询错开，避免同时打服务）。 */
 const FALLBACK_POLL_MS = 60_000
+/** 一键「断开并更新」等待会话收敛的最大时长与查询间隔。 */
+const STOP_WAIT_TIMEOUT_MS = 15_000
+const STOP_WAIT_POLL_MS = 400
 
 export function useUpdate(options = {}) {
   const bridge = desktop()?.updater ?? null
@@ -34,12 +39,14 @@ export function useUpdate(options = {}) {
   )
   const state = bridge ? bridgeState : hostState
   const [busy, setBusy] = React.useState(false)
+  const [actionPhase, setActionPhase] = React.useState(null)
   /** 最近一次「立即安装」被护栏拦下的原因（session_active / queue_active / ...）。 */
   const [gate, setGate] = React.useState(null)
   const mountedRef = React.useRef(true)
   const downloadLockRef = React.useRef(false)
   // 只读形态的版本检查走 Query 层的 mutation：失败以 ApiError 表达，成功后失效宿主快照。
   const checkMutation = useCheckUpdateMutation()
+  const stopSessionMutation = useStopSessionMutation()
 
   React.useEffect(() => {
     mountedRef.current = true
@@ -118,6 +125,7 @@ export function useUpdate(options = {}) {
       return { ok: false, reason: 'unsupported_form' }
     }
     setBusy(true)
+    setActionPhase('installing')
     setGate(null)
     try {
       const result = await invoke(() => bridge.install())
@@ -125,9 +133,54 @@ export function useUpdate(options = {}) {
       if (!gateResult.ok && mountedRef.current) setGate(gateResult.reason ?? 'unknown')
       return gateResult
     } finally {
-      if (mountedRef.current) setBusy(false)
+      if (mountedRef.current) {
+        setActionPhase(null)
+        setBusy(false)
+      }
     }
   }, [bridge, busy, invoke])
+
+  const disconnectAndInstall = React.useCallback(async (targetLane = undefined) => {
+    if (busy || !bridge || typeof bridge.install !== 'function') {
+      return { ok: false, reason: 'unsupported_form' }
+    }
+    setBusy(true)
+    setActionPhase('stopping')
+    setGate(null)
+    try {
+      await stopSessionMutation.mutateAsync(targetLane ? { lane: targetLane } : undefined)
+      const deadline = Date.now() + STOP_WAIT_TIMEOUT_MS
+      while (mountedRef.current && Date.now() < deadline) {
+        const refreshed = await host.refresh().catch(() => null)
+        const snap = refreshed?.state ?? null
+        if (!snap) break
+        const blocker = inspectInstallBlockers(snap)
+        if (blocker.kind === 'queue') {
+          setGate('queue_active')
+          return { ok: false, reason: 'queue_active' }
+        }
+        const cleared = targetLane === 'local-gpu'
+          ? blocker.kind === 'none'
+          : blocker.kind === 'none' || blocker.kind === 'local'
+        if (cleared) break
+        await new Promise((resolve) => setTimeout(resolve, STOP_WAIT_POLL_MS))
+      }
+      if (!mountedRef.current) return { ok: false, reason: 'cancelled' }
+      setActionPhase('installing')
+      const result = await invoke(() => bridge.install())
+      const gateResult = result && typeof result === 'object' ? result : { ok: false, reason: 'unknown' }
+      if (!gateResult.ok && mountedRef.current) setGate(gateResult.reason ?? 'unknown')
+      return gateResult
+    } catch {
+      if (mountedRef.current) setGate('session_active')
+      return { ok: false, reason: 'session_active' }
+    } finally {
+      if (mountedRef.current) {
+        setActionPhase(null)
+        setBusy(false)
+      }
+    }
+  }, [bridge, busy, host, invoke, stopSessionMutation])
 
   const setInstallOnQuit = React.useCallback(async (value) => {
     if (!bridge || typeof bridge.setInstallOnQuit !== 'function') return null
@@ -158,14 +211,17 @@ export function useUpdate(options = {}) {
 
   return {
     state,
+    hostState: host.state ?? null,
     /** 'bridge'：主进程可自动更新；'readonly'：只读（便携 / 解压 / 开发 / 浏览器）。 */
     mode: bridge ? 'bridge' : 'readonly',
     busy,
+    actionPhase,
     gate,
     actions,
     check,
     download,
     install,
+    disconnectAndInstall,
     setInstallOnQuit,
     openRelease,
   }

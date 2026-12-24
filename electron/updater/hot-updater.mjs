@@ -107,6 +107,12 @@ export function createHotUpdater(options = {}) {
       throw makeCodedError('feed_invalid', 'hot-manifest.json 体积超过上限')
     }
 
+    // Cloudflare Pages 缺文件时会以 HTTP 200 返回 SPA index.html，且 _headers 可能覆盖 Content-Type 为 JSON；
+    // 识别 HTML 回退页并视为“无热更新清单”，避免阻塞后续冷更新检查。
+    if (/^\s*(?:<!doctype\s+html|<html[\s>])/i.test(rawText)) {
+      return { status: 'unavailable', reason: 'html_fallback', manifest: null }
+    }
+
     // 验签在任何下载之前执行；签名错误属于高危异常，直接抛出阻断，不回退静默忽略。
     const verified = verifyHotManifest(rawText, { env })
     if (!verified.ok) {

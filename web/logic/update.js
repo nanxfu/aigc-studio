@@ -16,6 +16,7 @@
  */
 
 import { formatText } from './format.js'
+import { inspectInstallBlockers } from '../../shared/session-activity.js'
 import {
   UPDATE_ERROR_CODES,
   canInstallNow,
@@ -29,9 +30,18 @@ export {
   UPDATE_ERROR_CODES,
   canInstallNow,
   errorMessageKey,
+  inspectInstallBlockers,
   installGateMessageKey,
   normalizeReleaseNotes,
   normalizeUpdateState,
+}
+
+const PROVIDER_DISPLAY_NAMES = {
+  kaggle: 'Kaggle',
+  colab: 'Colab',
+  salad: 'SaladCloud',
+  vast: 'Vast.ai',
+  'local-gpu': 'Local GPU',
 }
 
 /** Release 链接只接受 https，避免快照被篡改后跳转到非预期地址。 */
@@ -206,6 +216,53 @@ export function installGateText(t, reason) {
   const key = installGateMessageKey(reason)
   const text = t(key)
   return text && text !== key ? text : t('studio.update.gate.unknown')
+}
+
+/**
+ * 结合当前宿主快照把安装拦截原因描述为「明确归因 + 可直接执行的下一步动作」。
+ *
+ * - 付费 / 配额云端会话：提示具体 Provider，给出「断开并立即更新」并定位到对应车道；
+ * - 旧壳层下的空闲本机 GPU：给出「关闭引擎并更新」，不再误报「云端会话」；
+ * - 队列 / 生成任务活跃：只提示等待或退出时安装，不提供断开按钮以免误杀任务。
+ */
+export function describeUpdateBlocker(t, reason, hostState = null) {
+  if (!reason) {
+    return { message: '', canDisconnectAndUpdate: false, actionLabel: '', targetLane: undefined }
+  }
+  if (reason !== 'session_active') {
+    return {
+      message: installGateText(t, reason),
+      canDisconnectAndUpdate: false,
+      actionLabel: '',
+      targetLane: undefined,
+    }
+  }
+  const blocker = inspectInstallBlockers(hostState)
+  if (blocker.kind === 'local') {
+    return {
+      message: t('studio.update.gate.local_gpu_active'),
+      canDisconnectAndUpdate: true,
+      actionLabel: t('studio.update.action.stopLocalAndUpdate'),
+      targetLane: 'local-gpu',
+    }
+  }
+  const names = blocker.providers.map((id) => PROVIDER_DISPLAY_NAMES[id] || id).filter(Boolean)
+  const message = names.length > 0
+    ? formatText(t('studio.update.gate.cloud_provider_active'), { providers: names.join(' / ') })
+    : installGateText(t, reason)
+  const hasRemote = blocker.lanes.includes('remote-gpu')
+  const hasLocal = blocker.lanes.includes('local-gpu')
+  const targetLane = hasRemote && hasLocal
+    ? 'all'
+    : hasRemote
+      ? 'remote-gpu'
+      : undefined
+  return {
+    message,
+    canDisconnectAndUpdate: true,
+    actionLabel: t('studio.update.action.disconnectAndUpdate'),
+    targetLane,
+  }
 }
 
 function stripInlineMarkdown(text) {

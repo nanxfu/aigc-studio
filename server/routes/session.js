@@ -78,7 +78,14 @@ export function createSessionRoutes({ session, probes, statePayload, defaultPres
       path: ROUTES.sessionStop.path,
       method: ROUTES.sessionStop.method,
       async handler(req, res) {
-        const snapshot = await session.stop()
+        const body = await readBodyOr(req, {}, log)
+        const requestedLane = typeof body?.lane === 'string' ? body.lane.trim() : ''
+        if (requestedLane && !['remote-gpu', 'local-gpu', 'all'].includes(requestedLane)) {
+          return sendError(res, 400, 'invalid_request', '未知算力车道')
+        }
+        const snapshot = requestedLane && typeof session.stopLane === 'function'
+          ? await session.stopLane(requestedLane)
+          : await session.stop()
         eventBus?.emit('compute.state', {
           provider: snapshot?.provider ?? '',
           phase: snapshot?.phase ?? snapshot?.state ?? 'idle',

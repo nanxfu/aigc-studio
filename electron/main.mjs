@@ -43,6 +43,7 @@ import {
   activeCloudInventoryItems,
   hasActiveCloudInventory,
   hasUnverifiedCloudInventory,
+  inspectInstallBlockers,
 } from '../shared/session-activity.js'
 import { createUpdater } from './updater.mjs'
 import {
@@ -1492,10 +1493,11 @@ async function finishQuitFlow() {
     const state = updater.getState()
     if (state?.installOnQuit === true && state?.status === 'downloaded') {
       const serverState = await queryServerState()
+      const blocker = serverState.ok ? inspectInstallBlockers(serverState) : null
       if (!serverState.ok) {
         logger.warn('退出时安装已暂缓：无法实时确认云端状态，本次只退出不安装')
-      } else if (isSessionActive(serverState)) {
-        logger.warn('退出时安装已暂缓：仍有活跃云端会话/任务，本次只退出不安装')
+      } else if (blocker && (blocker.kind === 'cloud' || blocker.kind === 'queue')) {
+        logger.warn(`退出时安装已暂缓：仍有活跃云端会话或任务（kind=${blocker.kind}），本次只退出不安装`)
       } else if (state.updateKind === 'hot' && state.latest) {
         bundleManager?.scheduleActivateOnNextLaunch?.(state.latest)
       } else {

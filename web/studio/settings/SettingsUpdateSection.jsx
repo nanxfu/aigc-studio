@@ -15,8 +15,8 @@ import { formatText } from '../../logic/format.js'
 import { settingsErrorText } from '../../logic/settings.js'
 import {
   canApplyUpdate,
+  describeUpdateBlocker,
   installActionKey,
-  installGateText,
   progressPercentOf,
   progressTextOf,
   releaseNotesItemsOf,
@@ -84,6 +84,11 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
   }, [settings.updateMirrorUrl])
 
   const state = update.state
+  const blocker = React.useMemo(
+    () => describeUpdateBlocker(t, update.gate, update.hostState),
+    [t, update.gate, update.hostState],
+  )
+  const stoppingCompute = update.actionPhase === 'stopping'
   const percent = progressPercentOf(state)
   const formKey = state ? FORM_KEYS[state.form] : null
   const notes = React.useMemo(() => releaseNotesItemsOf(state, { maxItems: 10 }), [state])
@@ -343,7 +348,19 @@ export function SettingsUpdateSection({ t, status, view, onView, onRetry, onStat
       ) : null}
 
       {update.gate ? (
-        <p className="ofs-settings-error" role="alert">{installGateText(t, update.gate)}</p>
+        <div className="ofs-update-setting-actions">
+          <p className="ofs-settings-error" role="alert">{blocker.message}</p>
+          {blocker.canDisconnectAndUpdate ? (
+            <button
+              type="button"
+              className="ofs-btn is-primary"
+              disabled={update.busy}
+              onClick={() => void update.disconnectAndInstall(blocker.targetLane)}
+            >
+              {stoppingCompute ? t('studio.update.action.stoppingCompute') : blocker.actionLabel}
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       {state?.status === 'error' ? (

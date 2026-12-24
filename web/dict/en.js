@@ -4539,6 +4539,9 @@ export const en = {
   'studio.update.action.openRelease': 'Open release page',
   'studio.update.action.newVersionPill': 'New v{version}',
   'studio.update.action.disconnect': 'Disconnect compute first',
+  'studio.update.action.disconnectAndUpdate': 'Disconnect & update now',
+  'studio.update.action.stopLocalAndUpdate': 'Stop engine & update',
+  'studio.update.action.stoppingCompute': 'Disconnecting compute…',
   'studio.update.action.settings': 'Version & update settings',
   'studio.update.form.portable':
     'Portable builds cannot update in place: download the new portable package.',
@@ -4581,7 +4584,11 @@ export const en = {
   'studio.update.error.not_downloaded': 'The update has not finished downloading.',
   'studio.update.error.unknown': 'Update failed: retry later or switch the update source.',
   'studio.update.gate.session_active':
-    'A cloud session is still running: disconnect compute or choose "Install on quit".',
+    'A cloud session is still running: disconnect and update now, or choose "Install on quit".',
+  'studio.update.gate.cloud_provider_active':
+    '{providers} session is still running: disconnect and update now, or choose "Install on quit".',
+  'studio.update.gate.local_gpu_active':
+    'Local GPU engine is running: stop it and update now in one click.',
   'studio.update.gate.queue_active':
     'Queued / running jobs remain: wait for them or choose "Install on quit".',
   'studio.update.gate.state_unknown':

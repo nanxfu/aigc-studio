@@ -189,6 +189,7 @@ await check('安装护栏：会话活跃 / 队列活跃时阻止，且不触发�
   let mode = 'ready'
   const serverStates = {
     ready: { ok: true, at: 1_000_000, session: { state: 'ready' }, queue: { running: false, pending: 0 } },
+    localIdle: { ok: true, at: 1_000_000, session: { state: 'ready', provider: 'local-gpu' }, queue: { running: false, pending: 0 } },
     queued: { ok: true, at: 1_000_000, session: { state: 'absent' }, queue: { running: false, pending: 1 } },
     idle: { ok: true, at: 1_000_000, session: { state: 'absent' }, queue: { running: false, pending: 0 } },
   }
@@ -204,9 +205,13 @@ await check('安装护栏：会话活跃 / 队列活跃时阻止，且不触发�
   assert.deepEqual(await updater.install(), { ok: false, reason: 'queue_active' })
   assert.equal(installed.count, 0)
 
-  mode = 'idle'
+  mode = 'localIdle'
   assert.deepEqual(await updater.install(), { ok: true, reason: null })
   assert.equal(installed.count, 1)
+
+  mode = 'idle'
+  assert.deepEqual(await updater.install(), { ok: true, reason: null })
+  assert.equal(installed.count, 2)
 })
 
 await check('安装护栏：无法读取云端状态时阻止安装', async () => {

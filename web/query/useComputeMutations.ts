@@ -45,10 +45,11 @@ export function useStartSessionMutation() {
 
 export function useStopSessionMutation() {
   const queryClient = useQueryClient()
-  return useMutation<void, ApiError, void>({
+  return useMutation<void, ApiError, { lane?: 'remote-gpu' | 'local-gpu' | 'all' } | void>({
     scope: { id: 'studio:session' },
-    mutationFn: async () => {
-      unwrapApi(await stopSession())
+    mutationFn: async (input) => {
+      const lane = input && typeof input === 'object' ? input.lane : undefined
+      unwrapApi(await (lane ? stopSession({ lane }) : stopSession()))
     },
     onSuccess: () => invalidateState(queryClient),
     onError: () => invalidateState(queryClient),

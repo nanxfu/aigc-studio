@@ -12,8 +12,8 @@ import { Icon } from './icons.jsx'
 import { formatText } from '../logic/format.js'
 import {
   canApplyUpdate,
+  describeUpdateBlocker,
   installActionKey,
-  installGateText,
   normalizeUpdateState,
   progressPercentOf,
   progressTextOf,
@@ -42,7 +42,15 @@ const FORM_KEYS = {
  * @param {object} [props.stateOverride] 预览 / 渲染测试用的固定状态（正式界面不传）
  * @param {boolean} [props.defaultOpen] 预览 / 渲染测试用：弹层默认展开
  */
-export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverride = null, defaultOpen = false }) {
+export function UpdateEntry({
+  t,
+  openSettings,
+  onDisconnect = null,
+  stateOverride = null,
+  gateOverride = null,
+  hostStateOverride = null,
+  defaultOpen = false,
+}) {
   const update = useUpdate()
   const [open, setOpen] = React.useState(Boolean(defaultOpen))
   const [installOnQuit, setInstallOnQuitLocal] = React.useState(false)
@@ -60,6 +68,13 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
     [stateOverride, state, update.busy, update.actions],
   )
   const busy = update.busy
+  const activeGate = gateOverride ?? update.gate
+  const activeHostState = hostStateOverride ?? update.hostState
+  const blocker = React.useMemo(
+    () => describeUpdateBlocker(t, activeGate, activeHostState),
+    [t, activeGate, activeHostState],
+  )
+  const stoppingCompute = update.actionPhase === 'stopping'
 
   // 主进程状态里带 installOnQuit；本地开关跟随它（切换是异步落状态，先乐观更新）。
   const hasState = Boolean(state)
@@ -222,11 +237,11 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
               </>
             ) : null}
 
-            {update.gate ? (
-              <p className="ofs-update-error" role="alert">{installGateText(t, update.gate)}</p>
+            {activeGate ? (
+              <p className="ofs-update-error" role="alert">{blocker.message}</p>
             ) : null}
 
-            {state?.status === 'downloaded' ? (
+            {state?.status === 'downloaded' && state.updateKind !== 'hot' ? (
               <label className="ofs-update-quit-option">
                 <input
                   type="checkbox"
@@ -234,11 +249,7 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
                   onChange={toggleInstallOnQuit}
                   disabled={busy}
                 />
-                <span>
-                  {t(state.updateKind === 'hot'
-                    ? 'studio.update.action.applyHotOnQuit'
-                    : 'studio.update.action.installOnQuit')}
-                </span>
+                <span>{t('studio.update.action.installOnQuit')}</span>
               </label>
             ) : null}
 
@@ -248,15 +259,11 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
               </p>
             ) : null}
 
-            {state?.status === 'downloaded' && state.updateKind === 'hot' ? (
-              <p className="ofs-update-readonly">{t('studio.update.hotInstallHint')}</p>
-            ) : null}
-
             {readonly && formKey && !(state?.canHotUpdate && state?.updateKind === null) ? (
               <p className="ofs-update-readonly">{t(formKey)}</p>
             ) : null}
 
-            {state?.releaseName && state.hasUpdate ? (
+            {state?.releaseName && state.hasUpdate && !/^hot-v/i.test(state.releaseName) ? (
               <p className="ofs-update-release-name">{state.releaseName}</p>
             ) : null}
 
@@ -284,7 +291,7 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
             <button
               type="button"
               role="menuitem"
-              className="ofs-popover-row ofs-popover-action is-primary"
+              className={blocker.canDisconnectAndUpdate ? 'ofs-popover-row' : 'ofs-popover-row ofs-popover-action is-primary'}
               onClick={onPrimary}
               disabled={busy || actions.primary === 'none'}
               aria-busy={busy || checking || downloading || applying}
@@ -309,19 +316,24 @@ export function UpdateEntry({ t, openSettings, onDisconnect = null, stateOverrid
               </button>
             ) : null}
 
-            {/* 安装被会话 / 任务拦下时，给「先断开算力」这个直接出口。 */}
-            {typeof onDisconnect === 'function' && (update.gate === 'session_active' || update.gate === 'queue_active') ? (
+            {/* 安装被计费云端会话（或旧壳层本机 GPU）拦下时，提供一键「断开/关闭并立即更新」。 */}
+            {blocker.canDisconnectAndUpdate ? (
               <button
                 type="button"
                 role="menuitem"
-                className="ofs-popover-row"
+                className="ofs-popover-row ofs-popover-action is-primary"
+                disabled={busy}
                 onClick={() => {
-                  setOpen(false)
-                  onDisconnect()
+                  if (update.mode === 'bridge' && typeof update.disconnectAndInstall === 'function') {
+                    void update.disconnectAndInstall(blocker.targetLane)
+                  } else if (typeof onDisconnect === 'function') {
+                    setOpen(false)
+                    onDisconnect()
+                  }
                 }}
               >
-                <Icon name="cloud" size={14} />
-                {t('studio.update.action.disconnect')}
+                <Icon name="cloud" size={14} className={stoppingCompute ? 'ofs-spin' : ''} />
+                {stoppingCompute ? t('studio.update.action.stoppingCompute') : blocker.actionLabel}
               </button>
             ) : null}
 

@@ -66,7 +66,11 @@ export function startSession(
   return request(routePath('sessionStart'), { method: 'POST', body: JSON.stringify(body) })
 }
 
-export function stopSession() {
+export function stopSession(options?: { lane?: 'remote-gpu' | 'local-gpu' | 'all' }) {
+  const lane = options?.lane
+  if (lane) {
+    return request(routePath('sessionStop'), { method: 'POST', body: JSON.stringify({ lane }) })
+  }
   return request(routePath('sessionStop'), { method: 'POST' })
 }
 

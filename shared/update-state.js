@@ -13,7 +13,7 @@
  */
 
 import { isNewerVersion, normalizeVersion } from './version.js'
-import { hasActiveJobs, isQueueBusy, isSessionRunning } from './session-activity.js'
+import { inspectInstallBlockers } from './session-activity.js'
 
 /** 状态结构版本；未来不兼容变更时递增。 */
 export const UPDATE_SCHEMA = 1
@@ -439,9 +439,11 @@ export function canInstallNow({ state, serverState = null, now = Date.now(), max
   const at = Number(serverState.at)
   if (Number.isFinite(at) && at > 0 && now - at > maxAgeMs) return { ok: false, reason: 'state_stale' }
 
-  if (isSessionRunning(serverState)) return { ok: false, reason: 'session_active' }
-  // 队列与任务分开判定：两者对用户的出口不同（等任务 vs 断开算力）。
-  if (isQueueBusy(serverState) || hasActiveJobs(serverState)) return { ok: false, reason: 'queue_active' }
+  const blocker = inspectInstallBlockers(serverState)
+  // 队列与任务优先硬拦；云端计费/配额会话及云端账本实例阻止静默安装；
+  // 空闲的本机 GPU、私有 Worker 与商业 API 无账单风险，直接放行（热更新时由宿主优雅回收本机引擎）。
+  if (blocker.kind === 'queue') return { ok: false, reason: 'queue_active' }
+  if (blocker.kind === 'cloud') return { ok: false, reason: 'session_active' }
   return { ok: true, reason: null }
 }
 

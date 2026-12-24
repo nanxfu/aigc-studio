@@ -21,6 +21,23 @@ export const ACTIVE_SESSION_STATES = Object.freeze([
 ])
 
 const ACTIVE_SET = new Set(ACTIVE_SESSION_STATES)
+/** 断开本地连接不会关停远端服务、也不会触发云端空烧配额的算力来源。 */
+export const NON_DISRUPTIVE_UPDATE_PROVIDERS = Object.freeze(['private-worker', 'cloud-api'])
+const NON_DISRUPTIVE_UPDATE_SET = new Set(NON_DISRUPTIVE_UPDATE_PROVIDERS)
+/** 本机免费常驻引擎：空闲时允许更新流程自动关停释放显存，无需人工拦截。 */
+export const LOCAL_UPDATE_PROVIDERS = Object.freeze(['local-gpu'])
+const LOCAL_UPDATE_SET = new Set(LOCAL_UPDATE_PROVIDERS)
+
+function normalizeProviderId(raw) {
+  return typeof raw === 'string' ? raw.trim().toLowerCase() : ''
+}
+
+function classifyProviderForUpdate(provider) {
+  if (NON_DISRUPTIVE_UPDATE_SET.has(provider)) return 'non-disruptive'
+  if (LOCAL_UPDATE_SET.has(provider)) return 'local'
+  // 未知 / 缺省 provider 保守按云端计费处理，宁可多确认一次也不误杀云端会话。
+  return 'cloud'
+}
 
 /** 归一化会话状态：优先 session.state，其次 session.status，缺省 absent。 */
 export function normalizeSessionState(snapshot) {
@@ -71,6 +88,74 @@ export function hasActiveCloudInventory(snapshot) {
 export function hasUnverifiedCloudInventory(snapshot) {
   const list = snapshot?.cloudInventory?.unverifiedProviders
   return Array.isArray(list) && list.length > 0
+}
+
+/**
+ * 检查更新安装（立即应用 / 退出时安装）前是否存在风险阻塞，并按业务后果分级：
+ *  - `'queue'`：存在排队或运行中的任务（禁止打断，所有 Provider 均生效）；
+ *  - `'cloud'`：存在付费/配额型云端会话、未知来源活跃会话或云端计费实例（含双车道 `laneSessions`）；
+ *  - `'local'`：仅本机 GPU（`local-gpu`）在线且空闲（无计费风险，可由更新流程安全关停）；
+ *  - `'none'`：完全空闲，或仅存在断开不影响远端的来源（`private-worker` / `cloud-api`）。
+ *
+ * @param {any} snapshot GET /api/state 的响应
+ * @returns {{ kind: 'none' | 'queue' | 'cloud' | 'local', providers: string[], lanes: string[], hasCloudInventory: boolean }}
+ */
+export function inspectInstallBlockers(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') {
+    return { kind: 'none', providers: [], lanes: [], hasCloudInventory: false }
+  }
+  const hasCloudInv = hasActiveCloudInventory(snapshot)
+  const cloudProviders = []
+  const cloudLanes = []
+  const localProviders = []
+  const localLanes = []
+  const seenLane = new Set()
+
+  const recordSession = (lane, sessionObj, fallbackProvider = '') => {
+    if (!sessionObj || typeof sessionObj !== 'object') return
+    if (!ACTIVE_SET.has(normalizeSessionState({ session: sessionObj }))) return
+    const provider = normalizeProviderId(sessionObj.provider ?? fallbackProvider)
+    const resolvedLane = lane || (provider === 'local-gpu' ? 'local-gpu' : 'remote-gpu')
+    if (seenLane.has(resolvedLane)) return
+    seenLane.add(resolvedLane)
+    const risk = classifyProviderForUpdate(provider)
+    if (risk === 'non-disruptive') return
+    if (risk === 'local') {
+      if (!localProviders.includes(provider)) localProviders.push(provider)
+      if (!localLanes.includes(resolvedLane)) localLanes.push(resolvedLane)
+      return
+    }
+    if (provider && !cloudProviders.includes(provider)) cloudProviders.push(provider)
+    if (!cloudLanes.includes(resolvedLane)) cloudLanes.push(resolvedLane)
+  }
+
+  const laneSessions = snapshot.laneSessions
+  if (laneSessions && typeof laneSessions === 'object' && !Array.isArray(laneSessions)) {
+    for (const [lane, laneSnap] of Object.entries(laneSessions)) {
+      recordSession(lane, laneSnap, lane === 'local-gpu' ? 'local-gpu' : '')
+    }
+  }
+  recordSession('', snapshot.session, snapshot.provider)
+
+  if (hasCloudInv) {
+    for (const item of activeCloudInventoryItems(snapshot)) {
+      const provider = normalizeProviderId(item?.provider)
+      if (provider && !cloudProviders.includes(provider)) cloudProviders.push(provider)
+    }
+  }
+
+  if (isQueueBusy(snapshot) || hasActiveJobs(snapshot)) {
+    const providers = [...new Set([...cloudProviders, ...localProviders])]
+    const lanes = [...new Set([...cloudLanes, ...localLanes])]
+    return { kind: 'queue', providers, lanes, hasCloudInventory: hasCloudInv }
+  }
+  if (hasCloudInv || cloudLanes.length > 0) {
+    return { kind: 'cloud', providers: cloudProviders, lanes: cloudLanes, hasCloudInventory: hasCloudInv }
+  }
+  if (localLanes.length > 0) {
+    return { kind: 'local', providers: localProviders, lanes: localLanes, hasCloudInventory: false }
+  }
+  return { kind: 'none', providers: [], lanes: [], hasCloudInventory: false }
 }
 
 /**

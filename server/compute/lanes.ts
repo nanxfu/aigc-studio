@@ -248,6 +248,15 @@ export function createComputeLaneRouter(deps: {
         options.provider === 'local-gpu' || (!options.provider && selectedSession() === local) ? local : remote
       return manager.start(presetId, options)
     },
+    async stopLane(target: 'remote-gpu' | 'local-gpu' | 'all') {
+      const { remote, local } = initialized()
+      if (target === 'all') {
+        const [remoteSnap, localSnap] = await Promise.all([remote.stop(), local.stop()])
+        return activeManager() === local ? localSnap : remoteSnap
+      }
+      if (target === 'local-gpu') return local.stop()
+      return remote.stop()
+    },
   }
 
   for (const name of SESSION_METHODS) {

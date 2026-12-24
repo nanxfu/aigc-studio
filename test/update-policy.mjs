@@ -309,6 +309,62 @@ await check('安装护栏：活跃会话 / 队列 / 任务都阻止，空闲才�
   )
 })
 
+await check('安装护栏：按 Provider 风险分级（本机 GPU / 私有 Worker / 商业 API 空闲放行；后台云端车道与账本仍拦）', () => {
+  const base = { ok: true, at: 1_000, queue: { running: false, pending: 0 }, jobs: [] }
+  // 空闲的本机 GPU、私有 Worker、商业 API 无计费风险，直接放行
+  assert.deepEqual(
+    canInstallNow({ state: downloadedState, serverState: { ...base, session: { state: 'ready', provider: 'local-gpu' } }, now: 2_000 }),
+    { ok: true, reason: null },
+  )
+  assert.deepEqual(
+    canInstallNow({ state: downloadedState, serverState: { ...base, session: { state: 'ready', provider: 'private-worker' } }, now: 2_000 }),
+    { ok: true, reason: null },
+  )
+  assert.deepEqual(
+    canInstallNow({ state: downloadedState, serverState: { ...base, session: { state: 'ready', provider: 'cloud-api' } }, now: 2_000 }),
+    { ok: true, reason: null },
+  )
+  // 本机 GPU 正在跑任务时仍硬拦
+  assert.deepEqual(
+    canInstallNow({
+      state: downloadedState,
+      serverState: { ...base, session: { state: 'ready', provider: 'local-gpu' }, queue: { running: true, pending: 0 } },
+      now: 2_000,
+    }),
+    { ok: false, reason: 'queue_active' },
+  )
+  // 切到本机 GPU 后，若后台 remote-gpu 车道仍挂着付费云端会话，必须拦截
+  assert.deepEqual(
+    canInstallNow({
+      state: downloadedState,
+      serverState: {
+        ...base,
+        provider: 'local-gpu',
+        session: { state: 'ready', provider: 'local-gpu' },
+        laneSessions: {
+          'local-gpu': { state: 'ready', provider: 'local-gpu' },
+          'remote-gpu': { state: 'ready', provider: 'salad' },
+        },
+      },
+      now: 2_000,
+    }),
+    { ok: false, reason: 'session_active' },
+  )
+  // 本地会话为空，但 cloudInventory 账本仍有未销毁计费实例，必须拦截
+  assert.deepEqual(
+    canInstallNow({
+      state: downloadedState,
+      serverState: {
+        ...base,
+        session: { state: 'absent' },
+        cloudInventory: { activeCount: 1, items: [{ provider: 'vast', resourceId: 'v-1', billing: true }] },
+      },
+      now: 2_000,
+    }),
+    { ok: false, reason: 'session_active' },
+  )
+})
+
 await check('更新说明归一与条目解析：支持 Markdown、HTML 与数组，并安全剥离标签', () => {
   assert.equal(normalizeReleaseNotes('<!-- 注释 -->\n\n'), null)
   assert.equal(
