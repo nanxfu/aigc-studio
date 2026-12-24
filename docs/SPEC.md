@@ -157,6 +157,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | `model_scan_failed` | 400 | 自定义底模在 Civitai 安全扫描（`pickleScanResult` / `virusScanResult`）中未通过 |
 | `model_file_missing` | 404 | 原地引用的本机自定义底模文件在磁盘上不存在或已被移动 |
 | `sha256_mismatch` | 400 | 自定义底模文件 SHA-256 校验失败，已清理损坏的临时文件 |
+| `download_incomplete` | 502 | 模型或引擎文件下载字节数不完整，保留临时分片供重试续传 |
 | `insufficient_disk` | 400 | 磁盘可用空间不足以容纳待下载的自定义底模权重与安全余量 |
 | `vlm_not_installed` | 503 | 端侧 VLM 复盘运行时（llama.cpp 或权重）尚未下载，复盘降级为白盒 |
 | `vlm_broken_engine` | 503 | 端侧复盘运行时解压后缺少 `llama-server`，需清理后重新下载 |
@@ -433,6 +434,7 @@ Host 会放弃当前会话、best-effort 删除旧 Kernel，然后推送一个�
 | GET | `/api/chat` | 读取当前工作区持久化的助手对话历史（`<workspace>/.aigc-studio/chat.json`） |
 | POST | `/api/chat` | 保存或清空当前工作区助手对话历史（body `{ messages }`） |
 | POST | `/api/feedback` | 提交应用内用户反馈（`{ category, message, contact?, includeDiagnostics?, clientContext? }`），Host 脱敏装配环境指纹后转发至云端端点；开发态未配自定义端点走 dry-run |
+| POST | `/api/telemetry-event` | 受限匿名遥测中继（仅白名单事件 `update_check_result` / `onboarding_shown` / `onboarding_choice` / `auth_modal_opened` / `auth_modal_cancelled` / `auth_check_result` / `feedback_opened`），复用本地隐私门禁与环境隔离 |
 | GET | `/api/mcp/status` | 桌面端 MCP 接入中心自检（`?refresh=1` 强制重测 Node 版本）：返回 `environment`（Node ≥ 20 / `mcp/server.mjs` / `runtime.json`）、标准 `mcpServers` 片段、各主流客户端配置状态及最近外部 MCP 调用动态 |
 | POST | `/api/mcp/install` | `{ clientId, action?: 'install'|'remove' }` 非破坏性合并写入或移除指定客户端（Cursor / Claude Code / Claude Desktop / Windsurf / Antigravity）的 `aigc-studio` MCP 配置，原文件 JSON 损坏时拒绝覆盖 |
 

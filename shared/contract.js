@@ -29,7 +29,7 @@ export {
  * 同步升级 Worker，「长驻」就失去意义。产品版本可以自由前进，协议版本只在
  * Host↔Worker 字段/语义不兼容时才提升主版本。
  */
-export const APP_VERSION = '0.26.0'
+export const APP_VERSION = '0.27.0'
 
 /**
  * Host ↔ Worker 协议版本（语义化）。
@@ -234,6 +234,8 @@ export const ROUTES = {
   tracesClear: { method: 'DELETE', path: '/api/traces' },
   // 应用内用户反馈：本地 Host 脱敏装配环境指纹后转发至 Cloudflare Pages Function。
   feedback: { method: 'POST', path: '/api/feedback' },
+  // 受限遥测中继：仅接受白名单 UI / Electron 更新检查事件，统一走本地 telemetry 隐私门禁。
+  telemetryEvent: { method: 'POST', path: '/api/telemetry-event' },
   // 桌面端 MCP 接入中心：环境自检 / 实时动态 / 主流客户端配置一键合并写入与移除。
   mcpStatus: { method: 'GET', path: '/api/mcp/status' },
   mcpInstall: { method: 'POST', path: '/api/mcp/install' },
@@ -1842,6 +1844,7 @@ export const ERROR_CODES = {
   model_scan_failed: { layer: 'host', status: 400 },
   model_file_missing: { layer: 'host', status: 404 },
   sha256_mismatch: { layer: 'host', status: 400 },
+  download_incomplete: { layer: 'host', status: 502 },
   insufficient_disk: { layer: 'host', status: 400 },
   // 远端日志拉取失败：会话在但 daemon 不可达 / 协议漂移，客户端降级展示原因。
   logs_unavailable: { layer: 'host' },

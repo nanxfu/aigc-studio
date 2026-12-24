@@ -1,5 +1,16 @@
 # 更新日志 (CHANGELOG)
 
+## 0.27.0 (2026-12-25)
+
+### 线上遥测排查修复、诊断闭环与稳定性基线（2026-12-25）
+
+- **本机模型下载错误分类与源状态可观测**：`server/local-gpu/setup.js` 新增 `classifyLocalDownloadFailure()`，将 `fetch failed` / `ECONNREFUSED` / `socket hang up`、停滞、超时、HTTP `429`/`5xx`/`4xx`、`sha256_mismatch`、`download_incomplete` 与 `sd_server_crash` 彻底分离，不再把下载断网误判为推理引擎崩溃；仅下载 Vulkan 引擎时 `presetId` 统一标记为 `'__engine__'`（修复库内为 `null` 的问题）；`local_model_download` 新增 `source` / `sourceSwitched` / `slowDetected` 字段；`server/local-gpu/assets.js`、`server/local-gpu/engine.js` 与 `server/net-stream.js` 补齐 `onSlow` 告警回调，避免备用源仍极慢时静默卡死。同步登记 `download_incomplete` 到 `shared/contract.js`、`web/dict/{zh,en}.js` 与 `docs/SPEC.md`。
+- **Kaggle / Colab 唤醒诊断与阶段心跳补齐**：`server/providers/provider.js` 新增 `classifyPushErrorKind()` 并在 `ProviderError` 上携带脱敏的 `detailCode` / `httpStatus`；`server/providers/kaggle.js` 与 `server/kaggle/direct.js` 区分 `401` / `403` / `429` / `5xx` / 响应体业务错误 / 元数据异常；`server/session.js` 与 `server/app-runtime.js` 在 `session_fail` 中透传 `detailCode` / `httpStatus` / `kernelStatus`；`worker/daemon.py` 与 `server/colab/provider.js` 补齐 Colab `ENDPOINT_FILE` 阶段心跳（保护 `ready` / `error` / 关机态不被覆盖），`worker/_entry.py` 在解包与导包前即上报 `unpacking` / `importing` 早期阶段；`server/telemetry.js` 与 `site/functions/api/telemetry.js` 将 `httpStatus` / `kernelStatus` 加入高优先级保留字段（无需迁移 D1 表结构）。
+- **Electron 更新检查与漏斗遥测闭环**：新增受限中继路由 `POST /api/telemetry-event`（`server/routes/telemetry.js`，已登记 `shared/contract.js` 与 `docs/SPEC.md`），统一复用本地隐私开关、环境隔离与 4 KiB 限制；`electron/updater.mjs` 与 `electron/main.mjs` 接入 `onCheckResult` 上报 `update_check_result`；`server/routes/{oauth-login,kaggle,colab}.js` 接入 `auth_modal_opened` / `auth_modal_cancelled` / `auth_check_result`；新增 `web/logic/telemetry.ts`，在 `Onboarding.jsx` 与 `FeedbackModal.tsx` 接入 `onboarding_shown` / `onboarding_choice` / `feedback_opened`。
+- **灵感墙骨架屏动画重名修复与 CSS 门禁**：修复 `web/styles/stage.css` 中因 `9ec7804` 新增同名 `@keyframes ofs-inspire-shimmer`（`translateX`）静默覆盖骨架屏渐变扫光动画（`background-position`），导致骨架屏卡片整体左右平移的缺陷（海报遮罩动画已重命名为 `ofs-inspire-res-shimmer`）；`test/check-contract.mjs` 新增校验 `r`，禁止全仓 `web/styles/*.css` 出现重复 `@keyframes`。
+- **工作区在途迭代收口与测试确定性修复**：整合自定义底模架构显式 fail-closed 拦截（SD 1.5 / SD 3.5）、LoRA 缓存/卡片/配方、`worker/boot_timing.py` 等改动，并修复 `test/worker/test_config.py` 中 `PipConstraintsTest` 受本机 `uv` 可用性影响的偶发失败（patch `pipeline_loader.detect_uv_bin` 为 `None`）。
+- **发版说明**：`v0.26.0` 未公开发布，本版本作为正式公开的稳定基线冷更新版（含 `SHELL_ABI=2` 冷/热双轨自动下载与退出后自动安装），请通过完整安装包升级；已归档 `docs/releases/v0.27.0.md`。
+
 ## 0.26.0 (2026-12-19)
 
 ### 冷/热双轨后台自动下载与退出后自动应用（`SHELL_ABI=2`，2026-12-18 至 2026-12-19）
