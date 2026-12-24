@@ -17,9 +17,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  verify:
+  # 并行拆分四个独立 job：将原单 job 串行 ~164s 压到关键路径 ~60s。
+  static:
+    name: static & build
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
     env:
       # PR CI 不下载 Electron 二进制：test/smoke-image.mjs 与 check-client-lightbox.mjs
       # 会按设计干净 SKIP；真实桌面窗口冒烟由 release.yml 在 windows-latest 上执行。
@@ -41,11 +43,10 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      # 零落盘用例要在 Linux 上真正跑 ffmpeg（+faststart 写 memfd），
-      # ubuntu-latest 默认没有装。
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          cache: pip
+          cache-dependency-path: |
+            test/requirements-lint.txt
+            test/requirements-test.txt
 
       - name: Install Node dependencies
         run: npm ci
@@ -54,13 +55,6 @@ jobs:
         # 版本必须钉死：ruff / ty 会随 minor 版本新增规则，历史多次 CI 红就是被上游新规则打中
         # （未改任何代码却 lint 失败）。升级版本要单独提 PR，并同步 lint/docs/工具配置。
         run: python -m pip install --disable-pip-version-check -r test/requirements-lint.txt
-
-      - name: Install Python test dependencies
-        # worker 单测声称「只依赖标准库」，但少数用例确实会 import numpy / packaging / Pillow
-        # （MOSS 依赖版本校验、固定方案 manifest、深度几何）。缺包时它们不是 SKIP 而是 ERROR，
-        # 历史 CI（release v0.19.0、master 多次）就是这样红的。这里装最小集合，复用 GPU 镜像
-        # 的 pin 口径，不做 GPU 栈安装。版本与 worker/requirements-gpu.txt 对齐。
-        run: python -m pip install --disable-pip-version-check -r test/requirements-test.txt
 
       - name: Check Python dependency pins
         # 单一来源守卫：requirements 与 workflow 的 pip 安装行只要漂移就直接失败，
@@ -99,11 +93,97 @@ jobs:
       - name: Contract tests
         run: npm run test:contract
 
+      - name: Build web
+        run: npm run build:web
+
+  client-tests:
+    name: client tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+
+      - name: Install Node dependencies
+        run: npm ci
+
       - name: Client tests
         run: npm run test:client
 
+  host-tests:
+    name: host tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      PYTHONUTF8: '1'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: '.nvmrc'
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: test/requirements-test.txt
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install Python test dependencies
+        # 部分 host 用例（如 e2ee-interop.mjs、check-verify-model.mjs）会 spawn python；
+        # 与 worker-tests 共用同一份锁定清单。
+        run: python -m pip install --disable-pip-version-check -r test/requirements-test.txt
+
       - name: Host tests
         run: npm run test:host
+
+  worker-tests:
+    name: worker tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: '1'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: test/requirements-test.txt
+
+      # 零落盘用例要在 Linux 上真正跑 ffmpeg（+faststart 写 memfd），
+      # ubuntu-latest 默认没有装。
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      - name: Install Python test dependencies
+        # worker 单测声称「只依赖标准库」，但少数用例确实会 import numpy / packaging / Pillow
+        # （MOSS 依赖版本校验、固定方案 manifest、深度几何）。缺包时它们不是 SKIP 而是 ERROR，
+        # 历史 CI（release v0.19.0、master 多次）就是这样红的。这里装最小集合，复用 GPU 镜像
+        # 的 pin 口径，不做 GPU 栈安装。版本与 worker/requirements-gpu.txt 对齐。
+        run: python -m pip install --disable-pip-version-check -r test/requirements-test.txt
 
       - name: Worker tests
         run: npm run test:worker
@@ -120,6 +200,3 @@ jobs:
           fi
         env:
           AIGC_WORKER_ZERO_DISK: "1"
-
-      - name: Build web
-        run: npm run build:web

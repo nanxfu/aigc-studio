@@ -43,6 +43,9 @@ jobs:
         with:
           node-version-file: '.nvmrc'
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            site/package-lock.json
 
       - name: Install Node dependencies
         run: npm ci
@@ -172,4 +175,4 @@ jobs:
           cp release/hot-manifest.json site/public/updates/hot-manifest.json
           npm --prefix site ci
           npm --prefix site run build
-          npx --yes wrangler@3 pages deploy site/dist --project-name=aigc-studio
+          npx --yes wrangler@3 pages deploy site/dist --project-name=aigc-studio --branch=master

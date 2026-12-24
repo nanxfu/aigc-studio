@@ -40,6 +40,18 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: pip
+          cache-dependency-path: test/requirements-test.txt
+
+      - name: Cache Electron & electron-builder downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
+          key: win-electron-builder-${{ hashFiles('package-lock.json', 'electron-builder.yml') }}
+          restore-keys: |
+            win-electron-builder-
 
       # Worker 单测只依赖标准库，但少数用例会读取 numpy / packaging / Pillow；Release runner
       # 不预装这些包，缺了就让用例从 SKIP 变成 ERROR（v0.19.0 就是这样红的）。

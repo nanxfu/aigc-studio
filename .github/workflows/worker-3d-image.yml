@@ -40,11 +40,19 @@ jobs:
       - name: Check image baseline
         run: python3 tools/check-worker-image.py
 
-      - name: Free disk space
+      # 仅在可用空间不足 45GB 时清理预装工具链（3D devel 镜像体积较大）；实测可用盘 >100GB。
+      - name: Free disk space (if needed)
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
-          sudo docker image prune -af
-          df -h /
+          avail_gb=$(df -BG --output=avail / | tail -1 | tr -dc '0-9')
+          echo "Available disk space on /: ${avail_gb}GB"
+          if [ "${avail_gb:-0}" -lt 45 ]; then
+            echo "Below 45GB threshold, pruning preinstalled toolchains and unused images..."
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+            sudo docker image prune -af
+            df -h /
+          else
+            echo "Sufficient disk space, skipping cleanup."
+          fi
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -73,6 +81,7 @@ jobs:
           fi
           echo "tags=${tags}" >> "$GITHUB_OUTPUT"
           echo "primary=${tags%%,*}" >> "$GITHUB_OUTPUT"
+          echo "cache_ref=${image}:buildcache" >> "$GITHUB_OUTPUT"
           echo "push=${push}" >> "$GITHUB_OUTPUT"
 
       - name: Log in to GHCR
@@ -122,6 +131,10 @@ jobs:
           print("Vendored pinned 3D ops ok:", expected[:12])
           PY
 
+      # 先 load 到本地 daemon 完成无卡冒烟后再 push：
+      # 1) 省去 push 后再从 GHCR 原样 docker pull 回来（~139s）；
+      # 2) 防止冒烟失败的镜像污染 edge/devel；
+      # 3) 使用 GHCR registry cache (mode=min) 替代共享 10GB GHA Cache 的 mode=max。
       - name: Build 3D devel image
         uses: docker/build-push-action@v6
         with:
@@ -131,15 +144,11 @@ jobs:
             BUILD_3D_OPS=1
             AIGC_WORKER_BUILD_ID=${{ github.sha }}
           tags: ${{ steps.tags.outputs.tags }}
-          push: ${{ steps.tags.outputs.push == 'true' }}
-          load: ${{ steps.tags.outputs.push != 'true' }}
-          cache-from: type=gha,scope=worker-3d
-          cache-to: type=gha,mode=max,scope=worker-3d
+          push: false
+          load: true
+          cache-from: type=registry,ref=${{ steps.tags.outputs.cache_ref }}
+          cache-to: ${{ steps.tags.outputs.push == 'true' && format('type=registry,ref={0},mode=min,image-manifest=true,oci-mediatypes=true', steps.tags.outputs.cache_ref) || '' }}
           provenance: false
-
-      - name: Pull image for smoke test
-        if: steps.tags.outputs.push == 'true'
-        run: docker pull "${{ steps.tags.outputs.primary }}"
 
       - name: Smoke test profile
         shell: bash
@@ -191,6 +200,15 @@ jobs:
           assert advert.get('version') == 'v1', doc
           assert len(str(advert.get('pub') or '')) >= 32, doc
           PY
+
+      - name: Push verified image
+        if: steps.tags.outputs.push == 'true'
+        run: |
+          set -eu
+          IFS=',' read -ra tag_list <<< "${{ steps.tags.outputs.tags }}"
+          for tag in "${tag_list[@]}"; do
+            docker push "$tag"
+          done
 
       - name: Cleanup smoke container
         if: always()

@@ -12,6 +12,9 @@ on:
         required: false
         default: 'master-1203-da1c031'
   push:
+    branches:
+      - master
+      - main
     paths:
       - 'patches/sd-cpp/**'
       - '.github/workflows/sdcpp-attribution-engine.yml'

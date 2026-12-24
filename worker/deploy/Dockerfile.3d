@@ -40,8 +40,6 @@ COPY worker/requirements-gpu-3d.txt /app/worker/requirements-gpu-3d.txt
 COPY worker/requirements-gpu-workshop.txt /app/worker/requirements-gpu-workshop.txt
 RUN python3 -m pip install -r /app/worker/requirements-gpu.txt -r /app/worker/requirements-gpu-3d.txt -r /app/worker/requirements-gpu-workshop.txt
 
-COPY worker /app/worker
-
 RUN python3 -c "\
 import torch, torchvision, diffusers, transformers, accelerate, peft, huggingface_hub, jinja2, trimesh, skimage, cv2, omegaconf, fast_simplification, vtracer, scipy; \
 assert torch.__version__.startswith('2.6.0'), torch.__version__; \
@@ -57,8 +55,9 @@ print('3d deps ok:', torch.__version__, torch.version.cuda, trimesh.__version__)
     && command -v nvcc
 
 # 3D CUDA/C++ 扩展（hy3dpaint/custom_rasterizer + DifferentiableRenderer/mesh_inpaint_processor）的唯一构建钩子。
-# CI 在 BUILD_3D_OPS=1 时将固定 revision 的扩展源码放入 /app/worker/third_party/3d_ops
-# 并按常见云卡架构预编译，构建期即验证可 import，运行期禁止现场编译。
+# CI 在 BUILD_3D_OPS=1 时将固定 revision 的扩展源码放入 /app/worker/third_party/3d_ops；
+# 只先 COPY third_party（仓库保留 .gitkeep 占位），避免业务 .py 改动触发 CUDA 扩展重编。
+COPY worker/third_party /app/worker/third_party
 ARG TORCH_CUDA_ARCH_LIST="8.0;8.6;8.9;9.0"
 RUN if [ "$BUILD_3D_OPS" = "1" ]; then \
       test -d /app/worker/third_party/3d_ops/custom_rasterizer || (echo 'custom_rasterizer source is not vendored' >&2; exit 1); \
@@ -74,6 +73,9 @@ RUN if [ "$BUILD_3D_OPS" = "1" ]; then \
     else \
       echo '3D ops precompile hook disabled (geometry-only profile)'; \
     fi
+
+# 业务代码放在 CUDA 扩展编译之后，改任意 worker/*.py 不再使前面的重型层缓存失效。
+COPY worker /app/worker
 
 RUN mkdir -p /models/hf/hub
 COPY worker/deploy/docker-entrypoint.sh /usr/local/bin/aigc-worker-entrypoint
