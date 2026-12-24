@@ -383,6 +383,12 @@ export class ColabProvider {
     } catch {
       return null
     }
+    if (payload?.type === 'stage' && typeof payload.stage === 'string' && payload.stage.trim()) {
+      run.session.lastRemoteStage = payload.stage.trim().slice(0, 48)
+      run.session.lastRemoteHeartbeatAt = Date.now()
+      run.session.remoteStartedAt ||= Date.now()
+      return null
+    }
     if (payload?.type === 'error') {
       throw new ProviderError(remoteBootFailureCode(String(payload.code), payload.message), String(payload.message || '远端启动失败').slice(0, 700))
     }

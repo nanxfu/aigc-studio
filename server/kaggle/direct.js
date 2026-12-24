@@ -420,15 +420,15 @@ export async function pushKernel(ctx, folder, options = {}) {
   try {
     metaText = await readFile(join(String(folder), 'kernel-metadata.json'), 'utf8')
   } catch {
-    return pushFailed(`读取 kernel-metadata.json 失败：目录 ${folder} 下没有可读的元数据文件`)
+    return { ...pushFailed(`读取 kernel-metadata.json 失败：目录 ${folder} 下没有可读的元数据文件`), errorKind: 'metadata_invalid' }
   }
   let meta
   try {
     meta = JSON.parse(metaText)
   } catch {
-    return pushFailed('kernel-metadata.json 不是合法 JSON')
+    return { ...pushFailed('kernel-metadata.json 不是合法 JSON'), errorKind: 'metadata_invalid' }
   }
-  if (!isPlainObject(meta)) return pushFailed('kernel-metadata.json 必须是 JSON 对象')
+  if (!isPlainObject(meta)) return { ...pushFailed('kernel-metadata.json 必须是 JSON 对象'), errorKind: 'metadata_invalid' }
 
   try {
     if (nonEmptyString(meta.title) && meta.title.trim().length < 5) throw new Error('title 至少需要 5 个字符')
@@ -471,9 +471,12 @@ export async function pushKernel(ctx, folder, options = {}) {
     )
 
     if (!result.ok) {
+      const failureStatus = result.failureStatus ?? result.status ?? 0
       return {
         ok: false,
-        code: result.failureStatus ?? result.status ?? 0,
+        code: failureStatus,
+        failureStatus: Number.isInteger(result.failureStatus) ? result.failureStatus : null,
+        errorKind: failureStatus ? (failureStatus === 401 ? 'http_401' : failureStatus === 403 ? 'http_403' : failureStatus === 429 ? 'http_429' : failureStatus >= 500 ? 'http_5xx' : `http_${failureStatus}`) : 'network_error',
         url: null,
         authFailed: result.errorCode === 'auth_required',
         output: logText(`Kernel push error: ${result.detail || '未知错误'}`, 1200),
@@ -482,7 +485,7 @@ export async function pushKernel(ctx, folder, options = {}) {
     const json = isPlainObject(result.json) ? result.json : {}
     const errorText = nonEmptyString(json.error)
     if (errorText) {
-      return { ok: false, code: result.status ?? 0, url: null, authFailed: false, output: logText(`Kernel push error: ${errorText}`, 1200) }
+      return { ok: false, code: result.status ?? 0, errorKind: 'body_error', url: null, authFailed: false, output: logText(`Kernel push error: ${errorText}`, 1200) }
     }
     const url = nonEmptyString(json.url) ?? (nonEmptyString(json.ref) ? `${WEB_ORIGIN}/code/${json.ref}` : null)
     const version = json.versionNumber ? `版本 ${json.versionNumber} ` : ''
@@ -498,7 +501,7 @@ export async function pushKernel(ctx, folder, options = {}) {
     const output = [`Kernel ${version}已推送${url ? `：${url}` : ''}`, ...invalid].join('\n')
     return { ok: true, code: result.status ?? 200, url, authFailed: false, output: logText(output, 1200) }
   } catch (error) {
-    return pushFailed(`Kernel 推送准备失败：${error?.message ?? error}`)
+    return { ...pushFailed(`Kernel 推送准备失败：${error?.message ?? error}`), errorKind: 'metadata_invalid' }
   }
 }
 

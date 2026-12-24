@@ -34,6 +34,8 @@ export function createOAuthLoginRoute({
   extraPayload = null,
   logPrefix,
   log,
+  provider = '',
+  onTelemetry = null,
 }) {
   const payload = () => ({
     ok: true,
@@ -74,6 +76,28 @@ export function createOAuthLoginRoute({
     }
     const view = login.view()
     log.info(`${logPrefix}_action action=${action} state=${view.state} mode=${view.mode ?? 'none'}`)
+    try {
+      const providerId = provider || (logPrefix.startsWith('colab') ? 'colab' : logPrefix.startsWith('kaggle') ? 'kaggle' : '')
+      if (action === 'start') {
+        onTelemetry?.('auth_modal_opened', {
+          provider: providerId,
+          ...(view.mode ? { mode: String(view.mode).slice(0, 32) } : {}),
+        })
+      } else if (action === 'cancel') {
+        onTelemetry?.('auth_modal_cancelled', { provider: providerId, reason: 'user_cancel' })
+      } else if (action === 'submit-code') {
+        const status = view.state === 'succeeded' || view.state === 'authenticated' || view.state === 'done'
+          ? 'ok'
+          : view.state === 'failed'
+            ? 'error'
+            : String(view.state || 'pending').slice(0, 32)
+        onTelemetry?.('auth_check_result', {
+          provider: providerId,
+          status,
+          ...(view.errorCode ? { errorCode: String(view.errorCode).slice(0, 48) } : {}),
+        })
+      }
+    } catch {}
     sendJson(res, 200, payload())
   }
 

@@ -1,12 +1,16 @@
 /** Regression coverage for production telemetry failures; no external network/GPU. */
 import assert from 'node:assert/strict'
+import { Readable } from 'node:stream'
 import { createServer } from 'node:http'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hostErrorCodes, TIMEOUTS } from '../shared/contract.js'
-import { ProviderError, providerFailureCode, remoteBootFailureCode, PROVIDER_ERROR_CODES } from '../server/providers/provider.js'
+import { ProviderError, classifyPushErrorKind, providerFailureCode, remoteBootFailureCode, PROVIDER_ERROR_CODES } from '../server/providers/provider.js'
 import { KaggleProvider } from '../server/providers/kaggle.js'
+import { classifyLocalDownloadFailure } from '../server/local-gpu/setup.js'
+import { createTelemetryRoutes } from '../server/routes/telemetry.js'
+import { createUpdater } from '../electron/updater.mjs'
 import { SessionManager } from '../server/session.js'
 import { emptySession } from '../server/session/state.js'
 import { buildSessionRecord, readSessionRecord, writeSessionRecord } from '../server/session/persistence.js'
@@ -284,6 +288,99 @@ try {
     assert.deepEqual(resolveDefaultProvider({ localGpuSupported: true, hardware: null }), { provider: 'local-gpu', reason: 'probe_pending' })
     assert.deepEqual(resolveDefaultProvider({ localGpuSupported: true, hardware: { primaryGpu: { vendor: 'nvidia', name: 'RTX 4060', vramMb: 8192, isIntegrated: false } } }), { provider: 'local-gpu', reason: 'detected_dgpu' })
     assert.deepEqual(resolveDefaultProvider({ localGpuSupported: true, hardware: { primaryGpu: { vendor: 'amd', name: 'Radeon 880M', isIntegrated: true } } }), { provider: 'colab', reason: 'no_dgpu_colab' })
+  })
+
+  await check('v0.27.0 download classifier, push error kinds, telemetry relay & electron check callback', async () => {
+    // 1. Download errors must never masquerade as sd_server_crash
+    for (const [err, expected] of [
+      [{ message: 'fetch failed', cause: { code: 'ECONNREFUSED' } }, 'download_network_error'],
+      [{ message: 'socket hang up' }, 'download_network_error'],
+      [{ streamReason: 'download_stalled', message: '下载停滞超时' }, 'download_stalled'],
+      [{ name: 'TimeoutError', message: 'timed out' }, 'download_timeout'],
+      [{ status: 429, message: 'too many requests' }, 'download_http_429'],
+      [{ status: 503, message: 'bad gateway' }, 'download_http_5xx'],
+      [{ status: 404, message: 'not found' }, 'download_http_4xx'],
+      [{ code: 'sha256_mismatch', message: '下载文件校验失败' }, 'sha256_mismatch'],
+      [{ code: 'download_incomplete', message: '下载不完整' }, 'download_incomplete'],
+      [{ code: 'ENOSPC', message: 'no space left' }, 'insufficient_disk'],
+      [{ code: 'EACCES', message: 'permission denied' }, 'path_permission_denied'],
+    ]) {
+      const actual = classifyLocalDownloadFailure(err)
+      assert.equal(actual, expected)
+      assert.notEqual(actual, 'sd_server_crash')
+    }
+
+    // 2. Push error kinds differentiate 401 vs 403 vs body_error vs timeout
+    assert.equal(classifyPushErrorKind('credentials_invalid', { failureStatus: 401 }), 'http_401')
+    assert.equal(classifyPushErrorKind('credentials_invalid', { failureStatus: 403 }), 'http_403')
+    assert.equal(classifyPushErrorKind('api_rate_limited', { failureStatus: 429 }), 'http_429')
+    assert.equal(classifyPushErrorKind('script_push_failed', { failureStatus: 502 }), 'http_5xx')
+    assert.equal(classifyPushErrorKind('script_push_failed', { output: 'Kernel push error: bad title' }), 'body_error')
+    assert.equal(classifyPushErrorKind('provider_network_error', { message: 'request timed out' }), 'network_timeout')
+
+    // 3. KaggleProvider preserves httpStatus and detailCode on 403 rejection
+    const kp = new KaggleProvider({
+      ctx,
+      log,
+      deps: {
+        kaggleUsername: async () => 'tester',
+        buildKernelFolder: async () => ({ dir: 'fake-folder', kernelId: 'tester/fake' }),
+        pushKernel: async () => ({ ok: false, code: 403, failureStatus: 403, authFailed: true, output: 'Kernel push error: Forbidden' }),
+        removeKernelFolder: async () => {},
+      },
+    })
+    await assert.rejects(
+      kp.provision({ isCurrent: () => true }, { daemonConfig: {}, pushRetryDelaysMs: [0, 0] }),
+      (err) => err instanceof ProviderError && err.code === 'credentials_invalid' && err.httpStatus === 403 && err.detailCode === 'http_403',
+    )
+
+    // 4. Client telemetry relay enforces strict whitelist
+    const relayed = []
+    const [route] = createTelemetryRoutes({ onTelemetry: (event, props) => relayed.push({ event, props }) })
+    const callRoute = async (payload) => {
+      let status = 200
+      let body = ''
+      const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(payload))]), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+      })
+      const res = {
+        headersSent: false,
+        statusCode: 200,
+        setHeader() {},
+        writeHead(s) { status = s; this.statusCode = s; this.headersSent = true },
+        end(chunk) { body = String(chunk ?? '') },
+      }
+      await route.handler(req, res)
+      return { status, json: body ? JSON.parse(body) : null }
+    }
+    assert.equal((await callRoute({ event: 'generate_done', props: {} })).status, 400)
+    assert.equal((await callRoute({ event: 'onboarding_shown', props: { defaultStep: 0 } })).status, 200)
+    assert.deepEqual(relayed, [{ event: 'onboarding_shown', props: { defaultStep: 0 } }])
+
+    // 5. Electron updater reports update_check_result once per check
+    const checks = []
+    const updater = await createUpdater({
+      policy: { form: 'nsis', mode: 'auto', canAutoUpdate: true, canColdUpdate: true, canHotUpdate: false },
+      currentVersion: '0.27.0',
+      log,
+      autoUpdater: {
+        autoDownload: false,
+        autoInstallOnAppQuit: false,
+        logger: null,
+        on(evt, fn) { if (evt === 'update-not-available') this._notAvail = fn },
+        setFeedURL() {},
+        async checkForUpdates() { this._notAvail?.({ version: '0.27.0' }) },
+      },
+      onCheckResult: (res) => checks.push(res),
+    })
+    await updater.check({ manual: true })
+    updater.dispose()
+    assert.equal(checks.length, 1)
+    assert.equal(checks[0].updateOwner, 'electron')
+    assert.equal(checks[0].status, 'ok')
+    assert.equal(checks[0].hasUpdate, false)
+    assert.equal(checks[0].latestVersion, '0.27.0')
   })
 } finally {
   await rm(root, { recursive: true, force: true })

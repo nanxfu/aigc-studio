@@ -12,6 +12,7 @@ import React from 'react'
 import { createPortal } from 'react-dom'
 
 import { FEEDBACK, VERSION } from '../../shared/contract.js'
+import { trackUiEvent } from '../logic/telemetry.ts'
 import { formatText } from '../logic/format.js'
 import {
   type ApiError,
@@ -134,9 +135,14 @@ export function FeedbackModal({
       setIncludeDiagnostics(true)
       setPreviewOpen(false)
       resetMutationRef.current()
+      trackUiEvent('feedback_opened', {
+        category: initialCategory,
+        ...(context?.view ? { source: String(context.view).slice(0, 32) } : { source: 'manual' }),
+        ...(context?.lastErrorCode ? { errorCode: String(context.lastErrorCode).slice(0, 48) } : {}),
+      })
     }
     prevOpenRef.current = open
-  }, [open, initialCategory])
+  }, [open, initialCategory, context?.view, context?.lastErrorCode])
 
   useSlidingThumb(segRef, category)
 

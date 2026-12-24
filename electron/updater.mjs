@@ -128,6 +128,7 @@ export async function createUpdater(options = {}) {
   const getServerState = typeof options.getServerState === 'function' ? options.getServerState : async () => null
   const checkColdFallback = typeof options.checkColdFallback === 'function' ? options.checkColdFallback : null
   const onStateChange = typeof options.onStateChange === 'function' ? options.onStateChange : null
+  const onCheckResult = typeof options.onCheckResult === 'function' ? options.onCheckResult : null
   const onInstallReady = typeof options.onInstallReady === 'function' ? options.onInstallReady : null
   const onHotInstallReady = typeof options.onHotInstallReady === 'function' ? options.onHotInstallReady : null
   const autoDownloadDelayMs =
@@ -622,6 +623,19 @@ export async function createUpdater(options = {}) {
         checkInFlight = null
       })
     await checkInFlight
+    if (onCheckResult) {
+      try {
+        onCheckResult({
+          source,
+          updateOwner: 'electron',
+          status: state.status === 'error' ? 'error' : 'ok',
+          hasUpdate: state.hasUpdate === true,
+          ...(state.updateKind ? { updateKind: state.updateKind } : {}),
+          ...(state.latest ? { latestVersion: state.latest } : {}),
+          ...(state.status === 'error' && state.error?.code ? { errorCode: String(state.error.code).slice(0, 48) } : {}),
+        })
+      } catch {}
+    }
     return state
   }
 

@@ -19,6 +19,7 @@ import { createChatRoutes } from './chat.js'
 import { createColabRoutes } from './colab.js'
 import { createEventsRoutes } from './events.js'
 import { createFeedbackRoutes } from './feedback.js'
+import { createTelemetryRoutes } from './telemetry.js'
 import { createFileRoutes } from './files.js'
 import { createImportRoutes } from './import.js'
 import { createImageModelRoutes } from './image-models.js'
@@ -115,6 +116,8 @@ export function registerAllRoutes({
     }),
     // 应用内用户反馈：本地脱敏装配诊断快照后转发云端，与被动遥测开关解耦。
     ...createFeedbackRoutes({ ctx, appConfig, config, settings, session, appVersion, log }),
+    // 受限遥测中继：供前端引导/反馈弹窗与 Electron 主进程更新检查共用隐私门禁。
+    ...createTelemetryRoutes({ onTelemetry: trackTelemetry }),
     // 桌面端 MCP 接入中心：环境自检、配置写入与实时活动。
     ...createMcpRoutes({ mcpBridge, log }),
     ...createJobRoutes({ ctx, queue, log, eventBus }),
@@ -177,9 +180,9 @@ export function registerAllRoutes({
     // 创作助手对话历史：GET 读 / POST 写 `<workspace>/.aigc-studio/chat.json`（跨重启保留）。
     ...createChatRoutes({ ctx, log, workspaceDbManager }),
     // Kaggle 直连登录（试验特性）：GET 读登录态 / POST 发起、取消或提交授权码（同一 path、method 分发）。
-    ...createKaggleRoutes({ login: kaggleLogin, log }),
+    ...createKaggleRoutes({ login: kaggleLogin, log, onTelemetry: trackTelemetry }),
     // Colab Google OAuth 登录：GET 读登录态与授权摘要 / POST 发起、取消或提交回调（同一 path、method 分发）。
-    ...createColabRoutes({ login: colabLogin, log }),
+    ...createColabRoutes({ login: colabLogin, log, onTelemetry: trackTelemetry }),
     // 桌面端多工作区：GET 读当前工作区，POST 切换（有活跃任务时 409 workspace_busy）。
     // 两个入口共用 workspaceSwitcher，保证队列 / 设置 / 日志 / runtime.json 同步。
     ...createWorkspaceRoutes({ workspaceManager, session, queue, settings, switcher: workspaceSwitcher, log }),

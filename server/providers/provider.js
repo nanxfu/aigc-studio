@@ -115,19 +115,45 @@ export function remoteBootFailureCode(code, message = '') {
   return providerFailureCode({ message }, 'remote_start_failed')
 }
 
+export function classifyPushErrorKind(code, context = null) {
+  const status = Number(context?.failureStatus ?? context?.status ?? context?.code)
+  const rawKind = String(context?.errorKind || '').trim()
+  if (rawKind) return rawKind.slice(0, 32)
+  if (Number.isFinite(status) && status >= 400 && status <= 599) {
+    if (status === 401) return 'http_401'
+    if (status === 403) return 'http_403'
+    if (status === 404) return 'http_404'
+    if (status === 409) return 'http_409'
+    if (status === 429) return 'http_429'
+    if (status >= 500) return 'http_5xx'
+    return `http_${status}`
+  }
+  const text = [context?.output, context?.body, context?.message].filter(Boolean).join(' ')
+  if (/timeout|timed out|ETIMEDOUT/i.test(text)) return 'network_timeout'
+  if (/fetch failed|network|ENOTFOUND|ECONN|socket hang up/i.test(text)) return 'network_error'
+  if (/Kernel push error:/i.test(text)) return 'body_error'
+  if (code === 'credentials_invalid') return 'auth_rejected'
+  if (code === 'slug_conflict') return 'slug_conflict'
+  if (code === 'api_rate_limited') return 'http_429'
+  return 'unknown'
+}
+
 export class ProviderError extends Error {
   /**
    * @param {string} code 失败码（见 PROVIDER_ERROR_CODES；内部还使用 'stale'）
    * @param {string} message 给用户看的原因
-   * @param {{ logsTail?: string | null, kernelId?: string | null, cause?: unknown }} [context]
+   * @param {{ logsTail?: string | null, kernelId?: string | null, cause?: unknown,
+   *           detailCode?: string | null, httpStatus?: number | null }} [context]
    */
-  constructor(code, message, { logsTail = null, kernelId = null, cause = null } = {}) {
+  constructor(code, message, { logsTail = null, kernelId = null, cause = null, detailCode = null, httpStatus = null } = {}) {
     super(message)
     this.name = 'ProviderError'
     this.code = code
     this.logsTail = logsTail
     this.kernelId = kernelId
     this.cause = cause
+    this.detailCode = typeof detailCode === 'string' && detailCode.trim() ? detailCode.trim().slice(0, 64) : null
+    this.httpStatus = Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599 ? httpStatus : null
   }
 }
 

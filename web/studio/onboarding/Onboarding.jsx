@@ -14,6 +14,7 @@ import {
   providerSwitchPatch,
 } from '../../logic/appSettings.js'
 import { settingsErrorText } from '../../logic/settings.js'
+import { trackUiEvent } from '../../logic/telemetry.ts'
 import { Icon } from '../icons.jsx'
 import { StudioIcon } from '../StudioIcon.jsx'
 import { SettingsLlmSection } from '../settings/SettingsAppSections.jsx'
@@ -75,6 +76,7 @@ export function Onboarding({
   )
   const headingRef = React.useRef(null)
   const mounted = React.useRef(true)
+  const shownTracked = React.useRef(false)
   const busy = React.useRef(false)
   const modelSeq = React.useRef(0)
   const appSettingsQuery = useAppSettingsQuery()
@@ -84,6 +86,10 @@ export function Onboarding({
 
   React.useEffect(() => {
     mounted.current = true
+    if (!shownTracked.current) {
+      shownTracked.current = true
+      trackUiEvent('onboarding_shown', { defaultStep })
+    }
     const media = window.matchMedia?.('(prefers-reduced-motion: reduce)')
     const onMotion = () => setReducedMotion(media?.matches === true)
     media?.addEventListener?.('change', onMotion)
@@ -223,6 +229,11 @@ export function Onboarding({
         onboarding: { version: 1, status: skipped ? 'skipped' : 'completed' },
       })
       if (!mounted.current) return
+      trackUiEvent('onboarding_choice', {
+        choice: skipped ? 'skip' : 'finish',
+        ...(selectedPath ? { provider: selectedPath } : {}),
+        ...(settingsTab ? { settingsTab } : {}),
+      })
       // 新手引导完成时默认在后台静默准备提示词语义找词包（L2-A），
       // 生图时自动让路，不阻塞首图进入工作台。
       if (!skipped) {
@@ -514,6 +525,10 @@ export function Onboarding({
                 onError={setError}
                 onBusyChange={setComputeBusy}
                 onDone={(provider) => {
+                  trackUiEvent('onboarding_choice', {
+                    choice: provider ? 'save_compute' : 'defer',
+                    ...(provider ? { provider } : {}),
+                  })
                   setSelectedPath(provider)
                   setDraftPath(provider)
                   compute.refreshState?.()

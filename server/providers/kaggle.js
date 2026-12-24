@@ -25,7 +25,7 @@ import {
 } from '../session/pending-cleanup.js'
 import { pollTunnel } from '../session/tunnel-watcher.js'
 import { buildPendingCleanupRecord } from '../session/pending-cleanup.js'
-import { ProviderError, isRetryablePushError, providerFailureCode } from './provider.js'
+import { ProviderError, classifyPushErrorKind, isRetryablePushError, providerFailureCode } from './provider.js'
 
 const DEFAULT_PUSH_RETRY_DELAYS_MS = Object.freeze([2000, 6000])
 
@@ -213,8 +213,12 @@ export class KaggleProvider {
             await sleepWithAbort(delayMs, run.signal)
             continue
           }
+          const rawStatus = Number(error?.failureStatus ?? error?.status ?? error?.code)
+          const httpStatus = Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : null
           throw new ProviderError(code, `Kernel 推送异常：${error?.message ?? error}`, {
             kernelId: folder?.kernelId ?? null,
+            detailCode: classifyPushErrorKind(code, error),
+            httpStatus,
           })
         }
         if (!run.isCurrent()) throw new ProviderError('stale', '启动流程已作废', { kernelId: folder?.kernelId ?? null })
@@ -250,11 +254,17 @@ export class KaggleProvider {
         }
         // A rejected push has no running Kernel. Fetching its logs adds up to 45s
         // and cannot explain an API/CLI rejection; retain the push response itself.
+        const rawStatus = Number(pushed?.failureStatus ?? pushed?.status ?? pushed?.code)
+        const httpStatus = Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : null
         const reason = String(pushed?.output || '').slice(-600)
         throw new ProviderError(
           code,
           `Kernel 推送失败：${reason || '未知原因'}`,
-          { kernelId: folder?.kernelId ?? null },
+          {
+            kernelId: folder?.kernelId ?? null,
+            detailCode: classifyPushErrorKind(code, pushed),
+            httpStatus,
+          },
         )
       }
 

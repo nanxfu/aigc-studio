@@ -11,7 +11,7 @@ import { createOAuthLoginRoute } from './oauth-login.js'
 /**
  * @param {{ login: object, log: object }} deps
  */
-export function createColabRoutes({ login, log }) {
+export function createColabRoutes({ login, log, onTelemetry = null }) {
   return createOAuthLoginRoute({
     name: 'colab-login',
     path: ROUTES.colabLogin.path,
@@ -21,5 +21,7 @@ export function createColabRoutes({ login, log }) {
     extraPayload: () => (typeof login.authSummary === 'function' ? { auth: login.authSummary() } : {}),
     logPrefix: 'colab_login',
     log,
+    provider: 'colab',
+    onTelemetry,
   })
 }

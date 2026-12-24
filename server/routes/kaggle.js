@@ -11,7 +11,7 @@ import { createOAuthLoginRoute } from './oauth-login.js'
 /**
  * @param {{ login: object, log: object }} deps
  */
-export function createKaggleRoutes({ login, log }) {
+export function createKaggleRoutes({ login, log, onTelemetry = null }) {
   return createOAuthLoginRoute({
     name: 'kaggle-login',
     path: ROUTES.kaggleLogin.path,
@@ -20,5 +20,7 @@ export function createKaggleRoutes({ login, log }) {
     login,
     logPrefix: 'kaggle_login',
     log,
+    provider: 'kaggle',
+    onTelemetry,
   })
 }

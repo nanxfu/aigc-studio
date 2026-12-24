@@ -45,7 +45,7 @@ const FORBIDDEN_PROP_KEYS = new Set([
 ])
 
 const PRIORITY_PROP_KEYS = [
-  'provider', 'errorCode', 'detailCode', 'stage', 'lastStage', 'attemptIndex', 'attempts',
+  'provider', 'errorCode', 'detailCode', 'httpStatus', 'kernelStatus', 'stage', 'lastStage', 'attemptIndex', 'attempts',
   'presetId', 'modelId', 'device', 'reason', 'status', 'phase', 'durationMs',
   'elapsedMs', 'provisionMs', 'defaultReason', 'updateOwner', 'source',
 ]

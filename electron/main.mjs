@@ -1108,6 +1108,15 @@ async function initUpdater() {
           app.quit()
         },
         onStateChange: (state) => broadcastUpdaterState(state),
+        onCheckResult: (result) => {
+          const host = serverHost
+          if (!host?.isReady()) return
+          void host.request('/api/telemetry-event', {
+            method: 'POST',
+            body: { event: 'update_check_result', props: result },
+            timeoutMs: 3_000,
+          }).catch(() => {})
+        },
       })
     } catch (error) {
       logger.warn(`更新器初始化失败，降级为只读：${error?.message ?? error}`)

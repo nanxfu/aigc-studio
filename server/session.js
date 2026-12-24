@@ -430,7 +430,7 @@ export class SessionManager {
    *
    * 本地账本与云端遥测共用同一份脱敏结构；关闭匿名遥测只影响上报，本地照常记录。
    */
-  emitSessionTrace(status) {
+  emitSessionTrace(status, meta = {}) {
     if (!this.onTrace || this.session.sessionTraceEmitted) return
     if (!['ready', 'provisioning', 'connecting', 'warming', 'error'].includes(this.session.state)) return
     const startedAt = Number(this.session.provisionStartedAt) || 0
@@ -453,6 +453,9 @@ export class SessionManager {
         attempts: Number(snapshot.provisionAttempt) || 1,
         lastStage: snapshot.lastRemoteStage ?? null,
         heartbeatAgeMs,
+        kernelStatus: snapshot.kernelStatus ?? null,
+        ...(meta?.detailCode ? { detailCode: meta.detailCode } : {}),
+        ...(Number.isInteger(meta?.httpStatus) ? { httpStatus: meta.httpStatus } : {}),
       })
     } catch (error) {
       this.log.debug('会话埋点写入失败（忽略）', logText(error?.message ?? error, 200))
@@ -1223,7 +1226,11 @@ export class SessionManager {
       // provider 已经把临时目录清干净，这里只需丢弃本地引用。
       if (error?.name === 'ProviderError') {
         this.kernelFolder = null
-        return this.fail(error.code, error.message, { logsTail: error.logsTail })
+        return this.fail(error.code, error.message, {
+          logsTail: error.logsTail,
+          detailCode: error.detailCode ?? null,
+          httpStatus: error.httpStatus ?? null,
+        })
       }
       // 兜底：任何未预期的异常都必须收敛为可重试的 error 状态并清理临时目录，
       // 绝不能让会话停在 provisioning（那时没有定时器，start() 又会直接命中 ACTIVE_STATES）。
@@ -1431,7 +1438,10 @@ export class SessionManager {
     } catch (error) {
       if (this.isStale(epoch) || error?.code === 'stale') return
       const code = error?.name === 'ProviderError' ? error.code : 'push_failed'
-      this.fail(code, `自动重排第 ${nextAttempt}/${maxAttempts} 轮失败：${error?.message ?? error}`)
+      this.fail(code, `自动重排第 ${nextAttempt}/${maxAttempts} 轮失败：${error?.message ?? error}`, {
+        detailCode: error?.detailCode ?? null,
+        httpStatus: error?.httpStatus ?? null,
+      })
     } finally {
       this.requeueing = false
     }
@@ -1700,7 +1710,7 @@ export class SessionManager {
    * @param {{ logsTail?: string | null }} [context]
    *   调用方已经拉到的 Kernel 日志尾：失败现场抢救直接复用它，避免再打一次远端。
    */
-  fail(code, message, { logsTail = null } = {}) {
+  fail(code, message, { logsTail = null, detailCode = null, httpStatus = null } = {}) {
     // 会话已判死：取消在飞请求并让 provider 立刻断开长连接（Colab 的 WS 心跳）。
     this.renewAbort()
     const from = this.session.state
@@ -1711,9 +1721,9 @@ export class SessionManager {
     this.startingEpoch = null
     writeFailure(this.session, code, text)
     this.log.warn(
-      `fail code=${code} from=${from} elapsedMs=${Math.max(0, Math.round(elapsedMs))} message=${logText(text)}`,
+      `fail code=${code}${detailCode ? ` detailCode=${detailCode}` : ''}${Number.isInteger(httpStatus) ? ` httpStatus=${httpStatus}` : ''} from=${from} elapsedMs=${Math.max(0, Math.round(elapsedMs))} message=${logText(text)}`,
     )
-    this.emitSessionTrace('failed')
+    this.emitSessionTrace('failed', { detailCode, httpStatus })
     // 记录保留：失败/超时后远端 Kernel 可能仍在运行，下次启动 restore() 才能据此清理。
     this.persistSession({ force: true })
     // 失败时远端可能仍在运行（push 超时 / 隧道超时 / 503 后容器还活着）：尽力通知它退出，
