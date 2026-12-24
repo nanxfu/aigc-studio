@@ -1,5 +1,14 @@
 # 更新日志 (CHANGELOG)
 
+## 0.28.1 (2026-12-25)
+
+### 自动更新通道与错误分类修复（`SHELL_ABI=3`）
+
+- **修复冷更新检查误拉 `stable.yml` 导致 404 失败**：移除 `electron/updater.mjs` 中显式的 `autoUpdater.channel = 'stable'`，使 `electron-updater` 在 GitHub 与自定义镜像源均使用默认 `latest` 通道读取 `latest.yml`。
+- **补齐更新错误分类**：`shared/update-state.js` 补齐 `ERR_UPDATER_CHANNEL_FILE_NOT_FOUND`（`http_404`）、`ERR_UPDATER_INVALID_UPDATE_INFO`（`feed_invalid`）及消息中 `HttpError: <code>` / `stable.yml` 识别，避免清单缺失时被兜底提示为「更新失败：请稍后重试，或切换更新源」。
+- **回归测试**：`test/updater-main.mjs` 与 `test/update-policy.mjs` 补充默认通道与错误分类断言。
+- **发版说明**：触及冷更新层 `electron/updater.mjs`，保持 `SHELL_ABI=3`，走完整冷更新 Tag `v0.28.1`；归档 `docs/releases/v0.28.1.md`。
+
 ## 0.28.0 (2026-12-25)
 
 ### 内置离线模型、统一存储、后台自动准备与更新体验升级（`SHELL_ABI=3`）
