@@ -70,6 +70,8 @@ win:
       to: local-gpu
     - from: .tmp/local-gpu/licenses/
       to: licenses/stable-diffusion.cpp
+    - from: .tmp/builtin-models/
+      to: builtin-models
   target:
     - target: nsis
       arch:

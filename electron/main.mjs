@@ -458,6 +458,7 @@ function buildServerEnv({ port, token }) {
     AIGC_STUDIO_BUNDLE_VERSION: bundleManager?.getActiveVersion?.() || app.getVersion(),
     AIGC_STUDIO_SHELL_ABI: String(SHELL_ABI),
     ...(app.isPackaged ? { AIGC_STUDIO_BUNDLED_SD_DIR: join(process.resourcesPath, 'local-gpu') } : {}),
+    ...(app.isPackaged ? { AIGC_STUDIO_BUNDLED_MODELS_DIR: join(process.resourcesPath, 'builtin-models') } : {}),
     // 开发态（Vite 5173 页面）放宽 Origin 校验，排障时渲染进程可能直连本地服务。
     AIGC_STUDIO_DEV: process.env.AIGC_STUDIO_DEV ?? (loadMode === 'dev-server' ? '1' : '0'),
     // 未打包运行（npm run dev / npx electron .）一律不上报匿名遥测：本机重复启动与
