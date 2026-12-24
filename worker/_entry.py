@@ -56,11 +56,41 @@ def unpack() -> str:
     return root
 
 
+def report_launcher_stage(stage: str) -> None:
+    """Best-effort early boot stage heartbeat before daemon imports finish."""
+    try:
+        if "@@" in EMBEDDED_CONFIG_B64 or not stage:
+            return
+        config = json.loads(base64.b64decode(EMBEDDED_CONFIG_B64))
+        payload = {
+            "type": "stage",
+            "stage": str(stage)[:48],
+            **({"attempt_id": config["attempt_id"]} if config.get("attempt_id") else {}),
+        }
+        endpoint_file = config.get("endpoint_file")
+        if endpoint_file:
+            Path(endpoint_file).write_text(json.dumps(payload), encoding="utf-8")
+        topic = config.get("ntfy_topic")
+        if topic:
+            request = Request(
+                f"https://ntfy.sh/{topic}",
+                data=json.dumps(payload).encode(),
+                method="POST",
+                headers={"Content-Type": "text/plain"},
+            )
+            with urlopen(request, timeout=3):
+                pass
+    except Exception:  # noqa: BLE001 - reporting cannot interfere with launcher boot
+        pass
+
+
 def run() -> None:
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    report_launcher_stage("unpacking")
     root = unpack()
     print(f"[bundle] 源码包已解压：{root}（入口 {ENTRY_MODULE}.{ENTRY_FUNCTION}）", flush=True)
+    report_launcher_stage("importing")
     module = importlib.import_module(ENTRY_MODULE)
     # 配置只走显式函数注入（不走源码文本替换）：入口模块搬家或再导出时，函数对象仍然
     # 指向真正的实现，不会出现"赋值改到了同名的影子变量"这种静默丢配置。

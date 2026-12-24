@@ -6,6 +6,12 @@ a newer compatible build.  Keep one evaluator for both shapes:
 * ``version``: exact normalized version (local build metadata is ignored);
 * ``minVersion``: inclusive lower bound.
 
+The release portion is what gets compared, so ``2.6.0+cu124`` (Kaggle / Colab
+torch wheels carry a CUDA local tag) still equals ``2.6.0``.  ``+`` and ``!``
+are accepted by :data:`VERSION_RE` for exactly that reason: rejecting them made
+every CUDA-tagged torch fail the exact pin, so ``resolve_install_packages``
+always considered it unsatisfied and reinstalled ~3 GB on each cold start.
+
 No third-party dependency is allowed here: the Worker must be importable before
 torch/diffusers are installed.
 """
@@ -14,7 +20,7 @@ from __future__ import annotations
 
 import re
 
-VERSION_RE = re.compile(r"^\d+(?:\.\d+)*(?:[A-Za-z0-9._-]*)?$")
+VERSION_RE = re.compile(r"^\d+(?:\.\d+)*(?:[A-Za-z0-9.+!_-]*)?$")
 _RELEASE_RE = re.compile(r"^(\d+(?:\.\d+)*)")
 
 

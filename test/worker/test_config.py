@@ -395,7 +395,9 @@ class PipConstraintsTest(DaemonUnitTest):
                 return 1, ["ERROR: Could not find a version that satisfies the requirement"]
             return 0, []
 
-        with mock.patch.object(d, "run_streaming_tail", side_effect=fake_install), mock.patch.object(
+        with mock.patch("pipeline_loader.detect_uv_bin", return_value=None), mock.patch.object(
+            d, "run_streaming_tail", side_effect=fake_install
+        ), mock.patch.object(
             d, "run_streaming", return_value=0
         ), mock.patch.object(d, "write_constraints_file", return_value=constraints_path), mock.patch.object(
             d, "verify_dependencies", side_effect=lambda: verified.append(True)
@@ -410,7 +412,9 @@ class PipConstraintsTest(DaemonUnitTest):
     def test_maintained_dependency_failure_never_drops_version_constraint(self) -> None:
         d.CONFIG.pip_constraints = ["diffusers==0.43.0"]
         d.CONFIG.preload = {"loader": "flux2", "maintainedPlan": {"engine": "diffusers", "version": "0.43.0"}}
-        with mock.patch.object(d, "run_streaming_tail", return_value=(1, ["fixed dependency unavailable"])) as install, mock.patch.object(
+        with mock.patch("pipeline_loader.detect_uv_bin", return_value=None), mock.patch.object(
+            d, "run_streaming_tail", return_value=(1, ["fixed dependency unavailable"])
+        ) as install, mock.patch.object(
             d, "run_streaming", return_value=0
         ), mock.patch.object(d, "verify_dependencies") as verify:
             with self.assertRaisesRegex(d.LoadError, "未放弃版本约束"):

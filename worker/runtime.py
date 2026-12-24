@@ -14,6 +14,7 @@ from __future__ import annotations
 import time
 
 from log_ring import log
+from worker.boot_timing import format_boot_timing, to_ms
 from worker.text import short
 
 # M3.3：Kaggle 未绑定手机号或未启用 GPU 加速器时会静默降级成 CPU 容器。这里必须立刻
@@ -101,7 +102,13 @@ def runtime_boot(
     preload_sec = time.monotonic() - t_preload
     total_sec = time.monotonic() - t_boot
     log_fn(
-        f"[boot-timing] cuda_probe={cuda_probe_sec:.2f}s "
-        f"install_deps={deps_sec:.2f}s preload={preload_sec:.2f}s total={total_sec:.2f}s"
+        format_boot_timing(
+            "runtime",
+            probe_ms=to_ms(cuda_probe_sec),
+            install_ms=to_ms(deps_sec),
+            load_ms=to_ms(preload_sec),
+            total_ms=to_ms(total_sec),
+            preloaded=int(bool(preload)),
+        )
     )
     log_fn("[boot] 运行时就绪，可以接单")

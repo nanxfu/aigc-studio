@@ -419,6 +419,15 @@ def run_birefnet_cutout(
     from torchvision import transforms
     from transformers import AutoModelForImageSegmentation
 
+    # BiRefNet / RMBG-2.0 的 remote code 在 `from_pretrained(trust_remote_code=True)` 里
+    # 就 import kornia / timm（其 ConvNeXt 主干与损失工具）。Phase 1 起这两个包不再随
+    # 文生图会话无条件安装，所以必须在**模型加载前**补齐：缺包时这里给出"要装什么"，
+    # 而不是让 from_pretrained 抛一个看不出根因的 ImportError。
+    # 固定镜像可用 AIGC_WORKSHOP_AUTO_INSTALL=off 把它变成显式失败（见 _ensure_pip_packages）。
+    _ensure_pip_packages(
+        [("kornia", "kornia"), ("timm", "timm")], purpose="BiRefNet / RMBG-2.0 抠图"
+    )
+
     target_device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     model = AutoModelForImageSegmentation.from_pretrained(repo_id, trust_remote_code=True)
     try:
@@ -571,7 +580,6 @@ def _ensure_pip_packages(requirements: list[tuple[str, str]], *, purpose: str) -
     import os
     import shutil
     import subprocess
-    import sys
 
     missing = []
     for import_name, pip_spec in requirements:
@@ -594,23 +602,31 @@ def _ensure_pip_packages(requirements: list[tuple[str, str]], *, purpose: str) -
         )
     has_git = shutil.which("git") is not None
     specs_to_install = [_normalize_pip_spec(spec, has_git=has_git) for _, spec in missing]
-    try:
-        uv_bin = (os.environ.get("AIGC_STUDIO_UV_PATH") or "").strip() or shutil.which("uv")
-        if uv_bin:
-            cmd = [uv_bin, "pip", "install", "--python", sys.executable, "--system", "-q", *specs_to_install]
-        elif importlib.util.find_spec("pip") is not None:
-            cmd = [sys.executable, "-m", "pip", "install", "-q", "--progress-bar", "off", *specs_to_install]
-        else:
-            raise RuntimeError("当前 Python 环境既没有 pip，也未找到 uv")
-        subprocess.check_call(cmd)
-        for import_name, _ in missing:
-            importlib.import_module(import_name)
-    except Exception as exc:  # noqa: BLE001 - 统一转成缺失依赖可读提示
-        specs = " ".join(specs_to_install)
-        raise MissingDependencyError(
-            f"{purpose} 需要依赖 {specs}（自动安装失败：{type(exc).__name__}: {exc}）；"
-            f"请执行 `pip install {specs}` 后重试"
-        ) from exc
+    # argv 构造与 uv/pip 选择只有一份实现（`pipeline_loader.pip_install_argv`）：
+    # 这里曾自己拼一条 `--system`，在 venv / conda 解释器下必然失败，而且与
+    # 启动期的安装路径口径不一致。
+    from pipeline_loader import pip_fallback_argv, pip_install_argv
+
+    base_argv = pip_install_argv(packages=specs_to_install)
+    candidates = [base_argv]
+    fallback = pip_fallback_argv(base_argv)
+    if fallback is not None:
+        candidates.append(fallback)
+    last_error: Exception | None = None
+    for cmd in candidates:
+        try:
+            subprocess.check_call(cmd)
+            for import_name, _ in missing:
+                importlib.import_module(import_name)
+            return
+        except Exception as exc:  # noqa: BLE001 - 逐个候选尝试，最后统一转成可读提示
+            last_error = exc
+    specs = " ".join(specs_to_install)
+    raise MissingDependencyError(
+        f"{purpose} 需要依赖 {specs}"
+        f"（自动安装失败：{type(last_error).__name__}: {last_error}）；"
+        f"请执行 `pip install {specs}` 后重试"
+    ) from last_error
 
 
 def _ensure_omegaconf() -> None:

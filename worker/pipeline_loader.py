@@ -18,12 +18,32 @@ import os
 import shutil
 import sys
 
-# 与 bench/lightning/run.py 完全一致：镜像自带 torchao 0.10.0 与新版 diffusers 冲突，
-# 必须先卸载；随后升级这 4 个包。
-PIP_UNINSTALL = ("torchao",)
+# ── 依赖分层（Phase 1） ────────────────────────────────────────────────────────
+#
+# 核心必装集：任何扩散会话都要，缺一不可。
+#   diffusers / transformers / accelerate / peft。
+# 按需扩展集：只由「实际要跑的 loader / 算子」决定，不再随每次冷启动无条件安装
+#   （Colab 基线里这 3 个包占 ~21.6s 的 pip 时间，其中 kornia/gguf 对多数文生图模型
+#    完全用不到）。
+#   - gguf==0.19.0：只有 `sdxl-gguf` / `quantization.scheme=gguf` / `ggufFile` 需要；
+#   - kornia / timm：只有工坊 / 3D 类伪 loader 需要（BiRefNet remote code 与
+#     Apple SHARP 3DGS）；文生图预加载一律不装。
 PIP_INSTALL_CORE = ("diffusers", "transformers", "accelerate", "peft")
 PIP_INSTALL_OPTIONAL = ("kornia", "timm", "gguf==0.19.0")
 PIP_INSTALL = PIP_INSTALL_CORE
+
+# 工坊 / 3D 伪 loader（真源在 worker/transport/validator.py，这里只按名字判定，
+# 不反向 import 协议层：validator 会连带拉起参考图编解码模块）。测试
+# test_cold_start_phase1.py 断言这两组常量与 validator 逐字一致。
+WORKSHOP_EXTRA_LOADERS = ("workshop", "mesh3d", "mesh3d-paint", "spatial3dgs")
+WORKSHOP_EXTRA_PACKAGES = ("kornia", "timm")
+
+# torchao 冲突下限：diffusers 0.43 的 TorchAoConfig 走 `torchao.core.config` 与
+# `torchao.prototype.safetensors`（>=0.16.0 才有）。低于该版本的预装包（Kaggle 镜像
+# 自带 0.10.0）会在 `import diffusers` 阶段撞 C++ ABI；达到下限的版本必须保留——
+# 视频镜像的 NVFP4 档位依赖它（见 docs/plans/LTX25_MATRIX_AND_5090_PLAN.md）。
+TORCHAO_CONFLICT_BELOW = "0.16.0"
+PIP_UNINSTALL = ("torchao",)
 
 # When a maintained plan is active, every package it names becomes an exact
 # constraint instead of a floating reinstall.  Otherwise a dynamic host's
@@ -98,23 +118,75 @@ def pip_env() -> dict[str, str]:
     return env
 
 
+def _declares_gguf(spec: dict) -> bool:
+    """该 spec 是否真的会用到 ``gguf``：loader 名、量化 scheme、GGUF 权重文件名。"""
+    loader = str(spec.get("loader") or "").strip().lower()
+    if loader == "sdxl-gguf" or loader.startswith("video"):
+        # video-* 与伪 loader ``video`` 的权重走 Q4_K_M / Q8_0 的 .gguf 文件
+        # （见 worker/inference/video_wan22.py 与 video_ltx25.py），缺包即加载失败。
+        return True
+    if bool(spec.get("ggufFile")):
+        return True
+    quant = spec.get("quantization")
+    if isinstance(quant, dict) and str(quant.get("scheme") or "").strip().lower() == "gguf":
+        return True
+    assets = spec.get("videoAssets")
+    if isinstance(assets, dict):
+        for key in ("highNoiseTransformer", "lowNoiseTransformer", "textEncoder"):
+            block = assets.get(key)
+            if isinstance(block, dict) and str(block.get("file") or "").lower().endswith(".gguf"):
+                return True
+    return False
+
+
 def optional_dependency_packages(spec: dict | None) -> tuple[str, ...]:
-    """按模型加载器或量化配置返回按需依赖（不再无条件随文生图预加载安装）。"""
+    """按模型加载器 / 算子返回按需依赖（不再无条件随每次冷启动安装）。
+
+    判定规则（全部来自 spec 本身，不看环境）：
+
+    - ``gguf==0.19.0``：``sdxl-gguf``、``video*``、``quantization.scheme=gguf``、
+      顶层 ``ggufFile``，或 ``videoAssets`` 里出现 ``.gguf`` 权重；
+    - ``kornia`` / ``timm``：工坊与 3D 类伪 loader。BiRefNet 的 remote code 与
+      Apple SHARP 3DGS 都直接 import 它们（``worker/local_workshop.py`` 的探针为此
+      显式断言），文生图 / 图生图公共路径完全用不到。
+
+    返回顺序固定：先 gguf 再 kornia/timm，便于日志与测试逐字断言。
+    """
     if not isinstance(spec, dict):
         return ()
+    packages: list[str] = []
+    if _declares_gguf(spec):
+        packages.append("gguf==0.19.0")
     loader = str(spec.get("loader") or "").strip().lower()
-    quant = spec.get("quantization")
-    needs_gguf = (
-        loader == "sdxl-gguf"
-        or bool(spec.get("ggufFile"))
-        or (isinstance(quant, dict) and str(quant.get("scheme") or "").strip().lower() == "gguf")
-    )
-    return ("gguf==0.19.0",) if needs_gguf else ()
+    if loader in WORKSHOP_EXTRA_LOADERS:
+        packages.extend(WORKSHOP_EXTRA_PACKAGES)
+    return tuple(packages)
 
 
 def detect_uv_bin() -> str | None:
     """探测环境中可用的 uv 可执行文件；不存在时返回 None（回退 pip）。"""
     return (os.environ.get("AIGC_STUDIO_UV_PATH") or "").strip() or shutil.which("uv")
+
+
+def uv_needs_system_flag() -> bool:
+    """uv 是否要给 ``--system``：只有**非虚拟环境**的系统解释器才需要。
+
+    ``uv pip install --python <venv>/bin/python --system`` 会直接报
+    ``No system Python installation found``——Kaggle / Colab 的系统解释器要这个标志，
+    而 AutoDL 的 conda 环境、本机 venv 与 Colab 的 ``/content/.venv`` 都不能带。
+    判定与 pip 自己的口径一致：``sys.prefix == sys.base_prefix`` 且没有 ``CONDA_PREFIX``。
+    """
+    if os.environ.get("CONDA_PREFIX"):
+        return False
+    return sys.prefix == sys.base_prefix
+
+
+def _uv_argv(uv_bin: str, action: str) -> list[str]:
+    """``uv pip <action> --python <sys.executable>``（按环境决定是否附 ``--system``）。"""
+    argv = [uv_bin, "pip", action, "--python", sys.executable]
+    if uv_needs_system_flag():
+        argv.append("--system")
+    return argv
 
 
 def pip_uninstall_argv(
@@ -126,7 +198,7 @@ def pip_uninstall_argv(
     targets = PIP_UNINSTALL if packages is None else tuple(packages)
     uv_bin = None if use_uv is False else detect_uv_bin()
     if uv_bin:
-        return [uv_bin, "pip", "uninstall", "--python", sys.executable, "--system", *targets]
+        return [*_uv_argv(uv_bin, "uninstall"), *targets]
     return [sys.executable, "-m", "pip", "uninstall", "-y", "-q", *targets]
 
 
@@ -138,10 +210,10 @@ def pip_install_argv(
     upgrade: bool = False,
     use_uv: bool | None = None,
 ) -> list[str]:
-    """返回安装依赖的 argv：优先 uv pip install --system，不可用时回退 pip；默认不加 -U。"""
+    """返回安装依赖的 argv：优先 uv pip install，不可用时回退 pip；默认不加 -U。"""
     uv_bin = None if use_uv is False else detect_uv_bin()
     if uv_bin:
-        argv = [uv_bin, "pip", "install", "--python", sys.executable, "--system"]
+        argv = _uv_argv(uv_bin, "install")
     else:
         argv = [sys.executable, "-m", "pip", "install", "--progress-bar", "off"]
     if upgrade:
@@ -151,6 +223,33 @@ def pip_install_argv(
     argv.extend(PIP_INSTALL if packages is None else packages)
     argv.extend(extra_packages)
     return argv
+
+
+def pip_fallback_argv(argv: list[str]) -> list[str] | None:
+    """把一条 uv argv 换成等价的 ``python -m pip`` argv；本来就不是 uv 时返回 None。
+
+    用途：``uv`` 存在但不可用（镜像里是 pipx 装的老版本、pip 配置把索引锁死、
+    ``--system`` 与解释器不匹配……）时，安装与卸载都要能平稳退回标准 pip，
+    而不是把整次会话判成 ``dependency_install_failed``。参数顺序保持语义等价：
+    ``-U`` / ``-c <path>`` / 包列表原样搬过去，只替换可执行前缀。
+    """
+    if not argv:
+        return None
+    action = argv[2] if len(argv) > 2 else ""
+    if len(argv) < 3 or argv[1] != "pip" or action not in ("install", "uninstall"):
+        return None
+    rest: list[str] = []
+    index = 3
+    while index < len(argv):
+        item = argv[index]
+        if item in ("--python", "-p", "--system"):
+            index += 2 if item in ("--python", "-p") else 1
+            continue
+        rest.append(item)
+        index += 1
+    if action == "uninstall":
+        return [sys.executable, "-m", "pip", "uninstall", "-y", "-q", *rest]
+    return [sys.executable, "-m", "pip", "install", "--progress-bar", "off", *rest]
 
 
 def _loader_short(exc: BaseException, limit: int = 600) -> str:

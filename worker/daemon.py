@@ -532,15 +532,25 @@ def publish_error(code: str, message: str) -> None:
 
 
 def publish_stage(stage: str) -> None:
-    """Async best-effort boot stage heartbeat for ntfy (Kaggle) without delaying boot."""
-    topic = getattr(CONFIG, "ntfy_topic", "") or ""
-    if not topic or not stage:
+    """Async best-effort boot stage heartbeat for ntfy (Kaggle) and endpoint_file (Colab)."""
+    if not stage:
         return
+    clean_stage = str(stage)[:48]
     payload = {
         "type": "stage",
-        "stage": str(stage)[:48],
+        "stage": clean_stage,
         **({"attempt_id": CONFIG.attempt_id} if getattr(CONFIG, "attempt_id", "") else {}),
     }
+    # Colab uses endpoint_file instead of ntfy; never overwrite a ready/error payload.
+    endpoint_file = getattr(CONFIG, "endpoint_file", "") or ""
+    if endpoint_file and clean_stage != "ready" and not STATE.shutting_down and STATE.phase != "error":
+        try:
+            write_endpoint_file(payload)
+        except Exception:  # noqa: BLE001 - heartbeat must never interfere with boot
+            pass
+    topic = getattr(CONFIG, "ntfy_topic", "") or ""
+    if not topic:
+        return
 
     def _send() -> None:
         try:
@@ -634,7 +644,8 @@ def _cleanup_before_exit() -> None:
 # 原处才能继续被替换。等切片⑥的 app.py 落地再连同 phase 一起搬。
 # ─────────────────────────────────────────────────────────────────────────────
 
-from pipeline_loader import PIP_INSTALL, PIP_UNINSTALL, detect_uv_bin, filter_call_kwargs, is_gated_repo_error, is_oom_error, maintained_dependency_constraints, optional_dependency_packages, pipeline_dependency_packages, pip_install_argv, pip_uninstall_argv, pipe_signature_params  # noqa: E402
+from pipeline_loader import PIP_INSTALL, PIP_UNINSTALL, TORCHAO_CONFLICT_BELOW, detect_uv_bin, filter_call_kwargs, is_gated_repo_error, is_oom_error, maintained_dependency_constraints, optional_dependency_packages, pipeline_dependency_packages, pip_fallback_argv, pip_install_argv, pip_uninstall_argv, pipe_signature_params  # noqa: E402
+from worker.boot_timing import format_boot_timing, to_ms  # noqa: E402
 from worker.infra.process import (  # noqa: E402
     IMPORT_CHECK_CODE,
     IMPORT_CHECK_MODULES,  # noqa: F811
@@ -686,7 +697,11 @@ def verify_dependencies(*, packages_changed: bool | None = None, isolated: bool 
     if changed is None:
         changed = True
 
-    if not changed and CONFIG.preload:
+    if not changed:
+        # 本会话一个包都没动过：只做 metadata 探测（毫秒级），不起子进程、也不在本进程
+        # 里冷导入 torch/diffusers。真正的 import 会在 ensure_pipeline 里发生，其异常
+        # 已经由 classify_failure 归一成 load_failed（见 worker/jobs/models.py），
+        # 所以这里的"重复冷导入"对失败归因没有增量信息，只白烧十几秒。
         from worker.dependency_plan import installed_version
 
         missing: list[str] = []
@@ -699,7 +714,8 @@ def verify_dependencies(*, packages_changed: bool | None = None, isolated: bool 
                 found.append(f"{name}=={ver}")
         if missing:
             raise LoadError(f"依赖导入自检失败：缺少 {', '.join(missing)}")
-        log(f"[verify] 未改动依赖且即将预加载，跳过子进程重导（metadata：{' / '.join(found)}）")
+        reason = "即将预加载" if CONFIG.preload else "首次请求时再导入"
+        log(f"[verify] 未改动依赖，跳过冷导入（{reason}；metadata：{' / '.join(found)}）")
         log("[verify] 依赖导入自检通过")
         return
 
@@ -735,6 +751,36 @@ def verify_plan_dependencies(spec: dict | None = None) -> None:
     log("[verify] 执行方案依赖版本匹配")
 
 
+def _install_with_uv_fallback(argv: list[str], prefix: str, tail_lines: int) -> tuple[int, list[str]]:
+    """跑安装命令；uv argv 非零退出时自动用等价 pip argv 重试一次。
+
+    为什么在编排层做而不是在 `pip_install_argv` 里做：argv 的构造是纯函数（可单测），
+    "失败了换一条命令再跑"是启动策略，需要日志与重试；两者混在一起会让纯函数开始读
+    环境、读日志。回退只在 argv 确实来自 uv 时发生（`pip_fallback_argv` 返回 None 即
+    标准 pip），所以标准 pip 失败仍是原样失败，不会多跑一遍。
+    """
+    code, tail = run_streaming_tail(argv, prefix, tail_lines)
+    if code == 0:
+        return code, tail
+    fallback = pip_fallback_argv(argv)
+    if fallback is None:
+        return code, tail
+    log(f"{prefix} WARN uv 执行失败（退出码 {code}），回退标准 pip 重试一次")
+    return run_streaming_tail(fallback, prefix, tail_lines)
+
+
+def _uninstall_with_uv_fallback(argv: list[str], prefix: str) -> int:
+    """同上，用于卸载：不需要尾部输出，保持 `run_streaming` 的既有打桩点。"""
+    code = run_streaming(argv, prefix)
+    if code == 0:
+        return code
+    fallback = pip_fallback_argv(argv)
+    if fallback is None:
+        return code
+    log(f"{prefix} WARN uv 卸载失败（退出码 {code}），回退标准 pip 重试一次")
+    return run_streaming(fallback, prefix)
+
+
 def install_dependencies() -> None:
     """按需检查并增量安装依赖（Phase 1 冷启动优化）。"""
     global _LAST_INSTALL_CHANGED
@@ -746,7 +792,9 @@ def install_dependencies() -> None:
 
     set_phase("installing", "检查并按需安装 diffusers 相关依赖")
     t_check = time.monotonic()
-    conflicts = conflicting_packages_installed(PIP_UNINSTALL)
+    conflicts = conflicting_packages_installed(
+        PIP_UNINSTALL, conflict_below={"torchao": TORCHAO_CONFLICT_BELOW}
+    )
     constraints = merge_pip_constraints(CONFIG.pip_constraints)
     optional_packages = optional_dependency_packages(CONFIG.preload)
     extra_packages = pipeline_dependency_packages(CONFIG.preload)
@@ -760,16 +808,25 @@ def install_dependencies() -> None:
 
     if skipped:
         log(f"[pip] 已满足版本要求，跳过安装：{', '.join(skipped)}")
+    if optional_packages:
+        log(f"[pip] 本会话按需依赖：{', '.join(optional_packages)}")
 
     t_pip = time.monotonic()
     packages_changed = False
     if conflicts:
         conflict_desc = ", ".join(f"{name}=={ver}" for name, ver in conflicts)
-        log(f"[pip] 检测到冲突预装包（{conflict_desc}），执行卸载")
-        run_streaming(pip_uninstall_argv([name for name, _ in conflicts]), "[pip]")
+        log(
+            f"[pip] 检测到冲突预装包（{conflict_desc}；低于 {TORCHAO_CONFLICT_BELOW} 与新版"
+            "diffusers 的 ABI 不兼容），执行卸载"
+        )
+        _uninstall_with_uv_fallback(
+            pip_uninstall_argv([name for name, _ in conflicts]), "[pip]"
+        )
         packages_changed = True
     else:
-        log("[pip] 未检测到冲突预装包（torchao），跳过卸载")
+        log(
+            f"[pip] 未检测到冲突预装包（torchao 缺失或 >= {TORCHAO_CONFLICT_BELOW}），跳过卸载"
+        )
 
     uv_bin = detect_uv_bin()
     installer_label = "skipped(all_satisfied)"
@@ -789,7 +846,7 @@ def install_dependencies() -> None:
                 log("[pip] 未配置版本约束：按需安装缺失或低于基线的依赖（需要复现时用 pipConstraints 钉死已验证版本）")
                 install_argv = plain_argv
 
-            code, tail = run_streaming_tail(install_argv, "[pip]", 12)
+            code, tail = _install_with_uv_fallback(install_argv, "[pip]", 12)
             if code != 0 and constraints and (CONFIG.preload or {}).get("maintainedPlan") is not None:
                 raise LoadError(f"固定执行方案依赖安装失败，未放弃版本约束：{tail_summary(tail)}")
             if code == 0:
@@ -824,9 +881,17 @@ def install_dependencies() -> None:
     verify_dependencies()
     verify_sec = time.monotonic() - t_verify
     log(
-        f"[boot-timing] deps_check={deps_check_sec:.2f}s "
-        f"pip={pip_sec:.2f}s({installer_label}) "
-        f"verify={verify_sec:.2f}s"
+        format_boot_timing(
+            "deps",
+            probe_ms=to_ms(deps_check_sec),
+            install_ms=to_ms(pip_sec),
+            verify_ms=to_ms(verify_sec),
+            installer=installer_label,
+            changed=int(packages_changed),
+            conflicts=len(conflicts),
+            optional=len(optional_packages),
+            skipped=len(skipped),
+        )
     )
 
 
@@ -1101,6 +1166,10 @@ def ensure_pipeline(pipeline_spec: dict) -> tuple[object, float]:
         )
         previous_phase = "ready" if STATE.phase == "ready" else STATE.phase
 
+    # 本次调用进来时进程里是否已有管线：`has_existing` 会在下面的释放分支里被改成 False，
+    # 而 `[boot-timing] cold=` 要回答的是"这次是不是进程内首次装配"，所以先留一份快照。
+    had_pipeline = has_existing
+
     if same_base:
         switched = _try_switch_adapters(
             pipeline_spec, base_key, adapter_key, previous_phase
@@ -1138,6 +1207,9 @@ def ensure_pipeline(pipeline_spec: dict) -> tuple[object, float]:
     CACHE.log_probe_once()
     check_host_ram_for_load(pipeline_spec)
     started = time.time()
+    # 观测口径另用 monotonic：`elapsed` 要沿用既有 0.1s 精度的对外返回值，
+    # 而 `[boot-timing] load_ms` 要的是亚秒精度（冷启动 A/B 里 300ms 也要能看出来）。
+    started_mono = time.monotonic()
     try:
         # M4.1：真正下载/加载前按需清理旧模型缓存。切模型时 release_pipeline 已先执行
         # （其中含 gc.collect() 与 torch.cuda.empty_cache()），这里只删磁盘上的旧权重。
@@ -1166,6 +1238,16 @@ def ensure_pipeline(pipeline_spec: dict) -> tuple[object, float]:
     reset_peak_memory_stats()
     set_phase("ready")
     log(f"[load] 模型就绪，用时 {elapsed}s（{identity}）")
+    # 与启动期两段共用同一份 `[boot-timing]` schema：`load_ms` 就是 traces.js 的 loadMs，
+    # `cold` 区分首次装配（A/B 只该比 cold=1 的那条）与切模型重载。
+    log(
+        format_boot_timing(
+            "model",
+            load_ms=to_ms(time.monotonic() - started_mono),
+            cold=int(not had_pipeline),
+            loader=str(pipeline_spec.get("loader") or ""),
+        )
+    )
     return pipe, elapsed
 
 

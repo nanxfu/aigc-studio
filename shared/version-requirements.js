@@ -9,7 +9,14 @@
  * The Python mirror is `worker/version_requirements.py`; keep both in sync.
  */
 
-const VERSION_RE = /^\d+(?:\.\d+)*(?:[A-Za-z0-9._-]*)?$/
+/** PEP-440-ish: an optional `v` prefix, a numeric release, then an optional
+ * pre-release / local-build suffix.  `+` (local build metadata, i.e. the CUDA
+ * tag in `2.6.0+cu124`) and `!` (epoch) must be accepted here — otherwise every
+ * Kaggle/Colab torch version fails normalization and an exact pin can never be
+ * satisfied, which silently turns "already installed" into a 3 GB reinstall on
+ * every cold start.
+ */
+const VERSION_RE = /^\d+(?:\.\d+)*(?:[A-Za-z0-9.+!_-]*)?$/
 
 /** Extract the numeric release portion of a PEP-440-ish version string.
  * Build metadata (`+cu124`), pre-release suffixes and a leading `v` are kept

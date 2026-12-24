@@ -97,13 +97,31 @@ def spec_satisfies(actual: str | None, spec: str) -> bool:
     return True
 
 
-def conflicting_packages_installed(packages: tuple[str, ...] = ("torchao",)) -> list[tuple[str, str]]:
-    """Detect conflicting preinstalled packages via ``importlib.metadata``."""
+def conflicting_packages_installed(
+    packages: tuple[str, ...] = ("torchao",),
+    *,
+    conflict_below: dict[str, str] | None = None,
+) -> list[tuple[str, str]]:
+    """Detect conflicting preinstalled packages via ``importlib.metadata``.
+
+    ``conflict_below`` maps a distribution name to the first *compatible* version:
+    a package installed at or above it is not a conflict.  Without that bound the
+    old behavior remains ("installed at all ⇒ uninstall"), which is what the
+    Kaggle image needed for ``torchao 0.10.0`` — but it also deleted the newer
+    ``torchao`` that the video image's NVFP4 tier depends on.  Keeping the
+    version gate here (instead of in the caller) keeps "what counts as a
+    conflict" next to the metadata probe that decides it.
+    """
+    bounds = {normalize_package_name(k): v for k, v in (conflict_below or {}).items()}
     found: list[tuple[str, str]] = []
     for pkg in packages:
         ver = installed_version(pkg)
-        if ver is not None:
-            found.append((pkg, ver))
+        if ver is None:
+            continue
+        floor = bounds.get(normalize_package_name(pkg))
+        if floor and version_satisfies(ver, {"minVersion": floor}):
+            continue
+        found.append((pkg, ver))
     return found
 
 
