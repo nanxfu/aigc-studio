@@ -1801,10 +1801,8 @@ export const en = {
   'studio.feedback.contactLabel': 'Contact',
   'studio.feedback.contactPlaceholder': 'Email or handle (optional)',
   'studio.feedback.contactHint': 'Optional; used only if we need details to follow up',
-  'studio.feedback.includeDiagnostics': 'Include sanitized diagnostics',
   'studio.feedback.diagnosticsHint':
-    'Includes app version, OS, active compute provider, model preset, and recent error code. Excludes prompts, images, local paths, and credentials.',
-  'studio.feedback.previewToggle': 'View payload preview',
+    'Automatically includes app version, OS, active compute provider, model preset, and recent error code. Excludes prompts, images, local paths, and credentials.',
   'studio.feedback.githubLink': 'Prefer GitHub? Open an issue',
   'studio.feedback.submit': 'Submit feedback',
   'studio.feedback.submitting': 'Submitting…',

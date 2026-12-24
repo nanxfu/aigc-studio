@@ -1634,10 +1634,8 @@ export const zh = {
   'studio.feedback.contactLabel': '联系方式',
   'studio.feedback.contactPlaceholder': '邮箱 / 微信 / QQ（选填）',
   'studio.feedback.contactHint': '选填，仅在需要进一步定位或回复时联系你',
-  'studio.feedback.includeDiagnostics': '附带脱敏诊断信息',
   'studio.feedback.diagnosticsHint':
-    '包含应用版本、系统、当前算力来源、模型预设与最近错误码，不含提示词、图片、本地路径或密钥。',
-  'studio.feedback.previewToggle': '查看将发送的信息',
+    '提交时会附带应用版本、系统、当前算力来源、模型预设与最近错误码，不含提示词、图片、本地路径或密钥。',
   'studio.feedback.githubLink': '习惯用 GitHub？前往提交 Issue',
   'studio.feedback.submit': '提交反馈',
   'studio.feedback.submitting': '提交中…',

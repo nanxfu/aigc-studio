@@ -4,14 +4,14 @@
  * 视觉与交互遵循「Monochrome Print Room」规范：
  *  - Portal 挂入 `.ofs-root`，使用 `usePresence` + `useFocusTrap` 支持 Esc / 遮罩关闭与焦点归还；
  *  - 分段控件复用 `.ofs-seg` + `useSlidingThumb` 选择反馈类型；
- *  - 诊断信息默认勾选但提供透明 JSON 预览折叠区，取消勾选后请求中 `includeDiagnostics: false`；
+ *  - 默认附带脱敏诊断信息（白名单环境与错误码快照），底部仅保留一行说明文案以降低心智负担；
  *  - 提交失败（429 限流 / 网络异常）保留用户输入并在弹窗内联提示原因，同时保留 GitHub Issue 外链。
  */
 
 import React from 'react'
 import { createPortal } from 'react-dom'
 
-import { FEEDBACK, VERSION } from '../../shared/contract.js'
+import { FEEDBACK } from '../../shared/contract.js'
 import { trackUiEvent } from '../logic/telemetry.ts'
 import { formatText } from '../logic/format.js'
 import {
@@ -20,7 +20,7 @@ import {
   type FeedbackClientContext,
   useFeedbackMutation,
 } from '../query/useFeedbackMutation.ts'
-import { bootstrap, desktop } from '../runtime.ts'
+import { desktop } from '../runtime.ts'
 import { type FeedbackContext } from '../stores/useUiStore.ts'
 import { useFocusTrap } from './hooks/useFocusTrap.js'
 import { usePresence } from './hooks/usePresence.js'
@@ -107,8 +107,6 @@ export function FeedbackModal({
   const [category, setCategory] = React.useState<FeedbackCategory>('bug')
   const [message, setMessage] = React.useState('')
   const [contact, setContact] = React.useState('')
-  const [includeDiagnostics, setIncludeDiagnostics] = React.useState(true)
-  const [previewOpen, setPreviewOpen] = React.useState(false)
 
   const panelRef = React.useRef<HTMLDivElement | null>(null)
   const messageRef = React.useRef<HTMLTextAreaElement | null>(null)
@@ -116,8 +114,6 @@ export function FeedbackModal({
   const titleId = React.useId()
   const messageId = React.useId()
   const contactId = React.useId()
-  const diagCheckId = React.useId()
-  const previewId = React.useId()
 
   const resetMutationRef = React.useRef(mutation.reset)
   resetMutationRef.current = mutation.reset
@@ -132,8 +128,6 @@ export function FeedbackModal({
       setCategory(initialCategory)
       setMessage('')
       setContact('')
-      setIncludeDiagnostics(true)
-      setPreviewOpen(false)
       resetMutationRef.current()
       trackUiEvent('feedback_opened', {
         category: initialCategory,
@@ -155,19 +149,6 @@ export function FeedbackModal({
   })
 
   const clientContext = React.useMemo(() => buildSanitizedClientContext(context), [context])
-
-  const previewJson = React.useMemo(() => {
-    const runtimeInfo = bootstrap()
-    const payload = {
-      category,
-      version: VERSION,
-      os: runtimeInfo.platform || 'desktop',
-      lang,
-      includeDiagnostics,
-      context: includeDiagnostics ? clientContext : {},
-    }
-    return JSON.stringify(payload, null, 2)
-  }, [category, lang, includeDiagnostics, clientContext])
 
   const portalHost = React.useMemo(
     () => (presence.mounted && typeof document !== 'undefined' ? document.querySelector('.ofs-root') || document.body : null),
@@ -202,8 +183,8 @@ export function FeedbackModal({
         category,
         message: cleanedMessage,
         contact: contact.trim().slice(0, FEEDBACK.maxContactChars),
-        includeDiagnostics,
-        ...(includeDiagnostics ? { clientContext } : {}),
+        includeDiagnostics: true,
+        clientContext,
       })
       onClose()
       onSubmitted?.()
@@ -317,39 +298,7 @@ export function FeedbackModal({
               <p className="ofs-feedback-hint">{t('studio.feedback.contactHint')}</p>
             </div>
 
-            <div className="ofs-feedback-diag">
-              <label className="ofs-feedback-check" htmlFor={diagCheckId}>
-                <input
-                  id={diagCheckId}
-                  type="checkbox"
-                  checked={includeDiagnostics}
-                  onChange={(event) => setIncludeDiagnostics(event.target.checked)}
-                />
-                <span>{t('studio.feedback.includeDiagnostics')}</span>
-              </label>
-              <p className="ofs-feedback-hint">{t('studio.feedback.diagnosticsHint')}</p>
-
-              <button
-                type="button"
-                className="ofs-feedback-preview-toggle"
-                aria-expanded={previewOpen}
-                aria-controls={previewId}
-                onClick={() => setPreviewOpen((prev) => !prev)}
-              >
-                <Icon
-                  name="chevronDown"
-                  size={13}
-                  className={previewOpen ? 'ofs-feedback-chevron is-open' : 'ofs-feedback-chevron'}
-                />
-                {t('studio.feedback.previewToggle')}
-              </button>
-
-              {previewOpen ? (
-                <pre id={previewId} className="ofs-feedback-preview">
-                  {previewJson}
-                </pre>
-              ) : null}
-            </div>
+            <p className="ofs-feedback-hint">{t('studio.feedback.diagnosticsHint')}</p>
 
             {errorMessage ? (
               <div className="ofs-feedback-error" role="alert">

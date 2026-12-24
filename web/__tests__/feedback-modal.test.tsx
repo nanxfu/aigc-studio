@@ -217,7 +217,7 @@ describe('FeedbackModal & triggers', () => {
     })
   })
 
-  it('blocks empty submission, toggles diagnostic preview, and respects unchecking diagnostics', async () => {
+  it('blocks empty submission, hides diagnostic toggles, and attaches sanitized context by default', async () => {
     const user = userEvent.setup()
     apiMock.submitFeedback.mockResolvedValue({ ok: true, status: 200, data: { ok: true } })
     const onSubmitted = vi.fn()
@@ -236,18 +236,10 @@ describe('FeedbackModal & triggers', () => {
     const submitBtn = within(dialog).getByRole('button', { name: t('studio.feedback.submit') })
     expect(submitBtn).toBeDisabled()
 
-    // Expand diagnostic preview
-    const previewToggle = within(dialog).getByRole('button', { name: t('studio.feedback.previewToggle') })
-    await user.click(previewToggle)
-    expect(previewToggle.getAttribute('aria-expanded')).toBe('true')
-    const previewPre = dialog.querySelector('.ofs-feedback-preview')
-    expect(previewPre?.textContent).toContain('"provider": "kaggle"')
-    expect(previewPre?.textContent).toContain('"lastErrorCode": "oom"')
-
-    // Uncheck diagnostics -> preview context becomes {} and payload sends includeDiagnostics: false
-    const diagCheckbox = within(dialog).getByRole('checkbox')
-    await user.click(diagCheckbox)
-    expect(previewPre?.textContent).toContain('"includeDiagnostics": false')
+    // No checkbox or expandable JSON preview; only the concise privacy hint remains
+    expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument()
+    expect(dialog.querySelector('.ofs-feedback-preview')).toBeNull()
+    expect(within(dialog).getByText(t('studio.feedback.diagnosticsHint'))).toBeInTheDocument()
 
     // Switch category & enter message
     await user.click(within(dialog).getByRole('radio', { name: t('studio.feedback.category.feature') }))
@@ -260,7 +252,13 @@ describe('FeedbackModal & triggers', () => {
       category: 'feature',
       message: '希望新增快捷键说明',
       contact: '',
-      includeDiagnostics: false,
+      includeDiagnostics: true,
+      clientContext: {
+        view: 'studio',
+        provider: 'kaggle',
+        presetId: 'sdxl-base',
+        lastErrorCode: 'oom',
+      },
     })
     await waitFor(() => expect(onSubmitted).toHaveBeenCalledTimes(1))
     expect(onClose).toHaveBeenCalledTimes(1)
