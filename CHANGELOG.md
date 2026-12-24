@@ -1,5 +1,17 @@
 # 更新日志 (CHANGELOG)
 
+## 0.28.0 (2026-12-25)
+
+### 内置离线模型、统一存储、后台自动准备与更新体验升级（`SHELL_ABI=3`）
+
+- **常用能力随包内置离线可用**：`electron-builder.yml` 与 `tools/prepare-local-gpu-engine.mjs` 将步进预览解码器、提示词语义找词默认模型与预建向量库，以及工坊常用深度/超分/视觉感知/去背模型一并随安装包分发（`33a08fa`）。
+- **统一存储目录与策略 B 空闲预热**：收口语义找词与姿势缓存至「本机模型目录」并兼容旧路径；便携版与非系统受保护盘安装版默认就近存储避免灌爆 C 盘（`f41d4ff`）；移除左栏手动下载姿势引擎按钮，新增队列「后台准备」分组、≥10 GB 空间保护与空闲自动预热（`5c594eb`、`f1d58c9`、`78b6fe7`）。
+- **问题反馈弹窗简化**：默认附带脱敏诊断信息并移除冗长勾选项与预览折叠区（`e9bd9e3`）。
+- **更新应用与算力断开衔接**：`shared/session-activity.js`、`shared/update-state.js`、`electron/main.mjs`、`server/compute/lanes.ts`、`server/routes/session.js` 与前端更新组件不再误拦空闲本机 GPU / 私有 Worker / 商业 API，对付费/配额型云端会话提供明确来源提示与一键「断开并立即更新」。
+- **热更新界面降噪与异常防护**：精简 `UpdateEntry.jsx` 与中英文文案（移除冗余复选框、内部 `hot-v*` tag 与实现细节小字）；`electron/updater/hot-updater.mjs` 识别 Cloudflare Pages HTTP 200 HTML 回退页为 `unavailable`，防止阻塞后续冷更新检查。
+- **CI / Worker 构建与发布流程优化**：优化 `.github/workflows/*` 缓存与构建配置（含 `hot-release.yml` 固定 `--branch=master` 与 `release.yml` Electron/pip 缓存）及 `worker/deploy/Dockerfile.3d*`。
+- **发版说明**：`SHELL_ABI` 由 `2` 递增至 `3`，走完整冷更新 Tag `v0.28.0`；归档 `docs/releases/v0.28.0.md`。
+
 ## 0.27.1 (2026-12-25) · `hot-v0.27.1`
 
 ### 灵感墙外部媒体 CSP 修复（热更新通道验证）
