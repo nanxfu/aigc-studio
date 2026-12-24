@@ -25,7 +25,7 @@ import {
   createCustomModelStore,
   customModelAuthHeaderFor,
 } from '../server/local-gpu/custom-models.js'
-import { inspectCustomBaseModel } from '../server/local-gpu/model-reader.js'
+import { inferArchetypeFromHeader, inspectCustomBaseModel, inspectLocalModelFile } from '../server/local-gpu/model-reader.js'
 import { httpStream } from '../server/net-stream.js'
 
 function makeSafetensorsBuffer(metadata = {}, tensorKeys = ['conditioner.embedders.1.model']) {
@@ -87,8 +87,32 @@ function makeGgufBuffer(hint = 'flux') {
   assert.equal(classifyBaseModelFamily('Flux.2 D').supported, true)
   assert.equal(classifyBaseModelFamily('Flux.2 D').archetype, 'flux2')
   assert.equal(classifyBaseModelFamily('SD 1.5').supported, false)
+  assert.equal(classifyBaseModelFamily('SD 1.5').archetype, 'sd15')
   assert.equal(classifyBaseModelFamily('SD 3.5').supported, false)
+  assert.equal(classifyBaseModelFamily('SD 3.5').archetype, 'sd35')
   assert.equal(classifyBaseModelFamily('Illustrious').archetype, 'sdxl')
+  assert.equal(inferArchetypeFromBaseModel('SD 1.5').archetype, 'sd15')
+  assert.equal(inferArchetypeFromBaseModel('SD 3.5 Large').archetype, 'sd35')
+  // 本地文件头嗅探同样 fail-closed：不得把 SD 1.5 误判为 SDXL
+  const sd15Sniff = inferArchetypeFromHeader({
+    fileName: 'v1-5-pruned.safetensors',
+    metadata: { 'modelspec.architecture': 'stable-diffusion-v1' },
+    tensorKeys: ['model.diffusion_model.input_blocks.0.weight', 'cond_stage_model.transformer'],
+  })
+  assert.equal(sd15Sniff.unsupported, true)
+  assert.equal(sd15Sniff.archetype, 'sd15')
+  const sd35Sniff = inferArchetypeFromHeader({
+    metadata: { 'modelspec.architecture': 'stable-diffusion-3.5-large' },
+    tensorKeys: ['joint_blocks.0.x_block.attn.qkv.weight'],
+  })
+  assert.equal(sd35Sniff.unsupported, true)
+  assert.equal(sd35Sniff.archetype, 'sd35')
+  const sdxlSniff = inferArchetypeFromHeader({
+    metadata: { 'modelspec.architecture': 'sdxl-base/v1' },
+    tensorKeys: ['conditioner.embedders.1.model.transformer', 'model.diffusion_model.input_blocks.0.weight'],
+  })
+  assert.equal(sdxlSniff.unsupported || false, false)
+  assert.equal(sdxlSniff.archetype, 'sdxl')
 
   const sdxlCloudPreset = customModelToPreset({
     id: 'sdxl-cloud',
@@ -326,6 +350,18 @@ try {
   assert.equal(localInspected.format, 'gguf')
   assert.equal(localInspected.archetype, 'flux2')
   assert.ok(localInspected.warning)
+
+  // 本地磁盘 SD 1.5 权重同样 fail-closed 拒绝导入
+  const sd15File = join(tmpRoot, 'sd15-custom.safetensors')
+  await writeFile(
+    sd15File,
+    makeSafetensorsBuffer(
+      { 'modelspec.architecture': 'stable-diffusion-v1' },
+      ['model.diffusion_model.input_blocks.0.weight'],
+    ),
+  )
+  const sd15Res = await inspectLocalModelFile(sd15File).catch((e) => e)
+  assert.equal(sd15Res.code, 'unsupported_architecture')
 
   const badLocal = await inspectCustomBaseModel({ path: join(tmpRoot, 'bad.ckpt') }).catch((e) => e)
   assert.equal(badLocal.code, 'unsafe_model_format')

@@ -91,6 +91,28 @@ export function inferArchetypeFromHeader({ fileName = '', metadata = {}, tensorK
     .join(' ')
     .toLowerCase()
 
+  if (/\bsd[\s._-]*3(?:\.5)?\b|sd3\.5|sd35|stable[-_ ]diffusion[-_ ]3|mmdit/i.test(joined)) {
+    return {
+      archetype: 'sd35',
+      subtype: 'SD 3 / 3.5',
+      unsupported: true,
+      warning:
+        '检测到 SD 3 / 3.5（MMDiT + T5-XXL + 16 通道 VAE）权重特征，与当前 SDXL / FLUX.2 管线不兼容，暂不支持导入。',
+    }
+  }
+  if (
+    /\bsd[\s._-]*1(?:\.5)?\b|sd1\.5|sd15|sd_v1|stable[-_ ]diffusion[-_ ]v?1|\bsd[\s._-]*2(?:\.1)?\b|sd2\.1|sd21/i.test(
+      joined,
+    )
+  ) {
+    return {
+      archetype: 'sd15',
+      subtype: 'SD 1.5 / 2.x',
+      unsupported: true,
+      warning:
+        '检测到 SD 1.5 / 2.x（单 CLIP-L + 512 基线 UNet）权重特征，与当前 SDXL / FLUX.2 管线不兼容，暂不支持导入。',
+    }
+  }
   if (/wan\s*2\.?2|wan22|wan_i2v|blocks\.\d+\.cross_attn\.k_img/.test(joined)) {
     return { archetype: 'wan22', subtype: 'Wan 2.2', warning: '' }
   }
@@ -117,8 +139,26 @@ export function inferArchetypeFromHeader({ fileName = '', metadata = {}, tensorK
   if (/illustrious/.test(joined)) return { archetype: 'sdxl', subtype: 'Illustrious', warning: '' }
   if (/pony/.test(joined)) return { archetype: 'sdxl', subtype: 'Pony', warning: '' }
   if (/noobai/.test(joined)) return { archetype: 'sdxl', subtype: 'NoobAI', warning: '' }
-  if (/sdxl|conditioner\.embedders\.1|model\.diffusion_model/.test(joined)) {
+  const hasSdxlMarkers =
+    /sdxl|sd_xl|conditioner\.embedders\.1|text_encoder_2|label_emb\.|add_embedding\./.test(joined)
+  if (hasSdxlMarkers) {
     return { archetype: 'sdxl', subtype: 'SDXL', warning: '' }
+  }
+  if (/model\.diffusion_model\.input_blocks|cond_stage_model\./.test(joined)) {
+    return {
+      archetype: 'sd15',
+      subtype: 'SD 1.x',
+      unsupported: true,
+      warning:
+        '检测到传统 SD 1.x / 2.x 单 UNet 结构（缺少 SDXL 双文本编码器与 label_emb 标记），与当前 SDXL / FLUX.2 管线不兼容，暂不支持导入。',
+    }
+  }
+  if (/\bflux\b|double_blocks|single_blocks|img_in\.weight/.test(joined)) {
+    return {
+      archetype: 'flux2',
+      subtype: 'FLUX',
+      warning: '检测到 FLUX 类双/单流 DiT 结构，但无法区分 FLUX.1 与 FLUX.2，请确认后再保存。',
+    }
   }
   if (/\bflux\b|double_blocks|single_blocks|img_in\.weight/.test(joined)) {
     return {

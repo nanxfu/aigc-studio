@@ -12,6 +12,7 @@ import {
   readLoraHeader,
 } from '../../shared/lora-card.js'
 import { httpStream } from '../net-stream.js'
+import { createLoraCardAiCache, createLoraLookupCache } from './lora-cache.js'
 import { civitaiTypeMessage, enrichLoraCardWithLlm, lookupLoraByHash } from './lora-reader.js'
 
 const ALLOWED_DOWNLOAD_HOSTS = Object.freeze([
@@ -367,6 +368,13 @@ export function createLocalLoraStore({
   onDownloadChange = null,
 }) {
   const dir = () => join(root || modelsDir(), 'local-loras')
+  const cacheRoot = () => root || modelsDir() || ''
+  const lookupCache = createLoraLookupCache({
+    file: cacheRoot() ? join(cacheRoot(), 'cache', 'lora-hash-lookups.json') : '',
+  })
+  const aiCache = createLoraCardAiCache({
+    file: cacheRoot() ? join(cacheRoot(), 'cache', 'lora-ai-cards.json') : '',
+  })
   const downloads = new Map()
   let downloadSeq = 0
 
@@ -504,6 +512,8 @@ export function createLocalLoraStore({
     allowLlm = true,
     ctx = null,
     locale = 'zh',
+    hfToken = '',
+    civitaiApiKey = '',
   }) {
     if (
       !/\.safetensors$/i.test(path || '') ||
@@ -577,27 +587,49 @@ export function createLocalLoraStore({
     await rename(part, dest)
 
     // 读卡器第 2 层：SHA-256 哈希反查（仅在用户显式允许时外发，严守隐私红线）。
-    const layer2 = allowRemoteLookup
-      ? await lookupByHash(id, { allowRemoteLookup: true }).catch(() => ({
+    // 按文件身份 `(inode, mtime, size)` 命中缓存，离线 / 失败优雅降级回第 1 层不阻塞导入。
+    const identity = {
+      ino: Number.isFinite(info.ino) && info.ino > 0 ? info.ino : 0,
+      mtimeMs: Number.isFinite(info.mtimeMs) ? info.mtimeMs : Number(info.mtime || 0) * 1000,
+      size: info.size,
+    }
+    let layer2 = null
+    if (allowRemoteLookup) {
+      const cached = lookupCache.getByIdentity(path, identity)
+      if (cached) {
+        layer2 = { ...cached, cached: true }
+      } else {
+        layer2 = await lookupByHash(id, {
+          allowRemoteLookup: true,
+          cache: lookupCache,
+          civitaiApiKey,
+          hfToken,
+        }).catch(() => ({
           ok: false,
           reason: 'network_error',
         }))
-      : null
+        if (layer2?.ok) lookupCache.setIdentity(path, identity, id, layer2)
+      }
+    }
     if (layer2 && !layer2.ok && ['checkpoint', 'not_lora'].includes(layer2.reason)) {
       await rm(dest, { force: true })
       throw new Error(layer2.message || civitaiTypeMessage(layer2.reason, layer2.modelType))
     }
 
-    // 读卡器第 3 层：AI 语义读卡（有说明原文且已配置 LLM 时启用，未配置静默跳过绝不编造）。
+    // 读卡器第 3 层：AI 语义读卡（已配置 LLM 且前两层缺少触发词 / 中文标签时按需触发一次，
+    // 结果按资源哈希落盘缓存，未配置时静默跳过绝不编造）。
     const layer3 =
-      allowLlm && layer2?.ok && layer2.description
+      allowLlm && layer2?.ok && (layer2.description || (layer2.triggers?.length ?? 0) > 0)
         ? await enrichWithLlm({
             name: layer2.name || basename(path),
             family: layer1.ok ? layer1.family : layer2.family || family,
             triggers: layer2.triggers?.length ? layer2.triggers : layer1.triggers || [],
+            zhTags: layer2.zhTags || [],
             description: layer2.description,
             ctx,
             locale,
+            cache: aiCache,
+            cacheKey: id,
           }).catch(() => ({ ok: false, reason: 'llm_error' }))
         : null
 
@@ -636,6 +668,7 @@ export function createLocalLoraStore({
             triggers: card.triggers,
             requiredTriggers: card.requiredTriggers,
             optionalTriggers: card.optionalTriggers,
+            zhTags: card.zhTags || [],
             weightRange: card.weightRange,
             summary: card.summary,
             conflicts: card.conflicts,
@@ -923,6 +956,8 @@ export function createLocalLoraStore({
         allowLlm,
         ctx,
         locale,
+        hfToken,
+        civitaiApiKey,
       })
       const mergedCard =
         existingCard && typeof existingCard === 'object'

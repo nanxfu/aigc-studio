@@ -3,18 +3,21 @@
 // 运行：node test/check-lora-card.mjs
 
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   enrichLoraCardWithLlm,
   inspectLoraUrl,
   lookupLoraByHash,
+  lookupLoraByPath,
 } from '../server/local-gpu/lora-reader.js'
+import { createLoraCardAiCache, createLoraLookupCache } from '../server/local-gpu/lora-cache.js'
 import { createLoraRecipeStore } from '../server/local-gpu/lora-recipes.js'
 import {
   applyLoraCard,
   civitaiVersionToCard,
+  extractWeightRangeFromText,
   familiesCompatible,
   isLegacyUnverifiedCivitaiCard,
   isNonLoraAsset,
@@ -29,9 +32,14 @@ import {
 } from '../shared/lora-card.js'
 import {
   buildRecipeFromForm,
+  buildRecipeFromInspirationResource,
+  linkRecipeBaseModel,
+  mergeRecipeTriggers,
+  mergeTriggerPrefix,
   normalizeLoraRecipe,
   normalizeLoraSlot,
   recipeToFormPatch,
+  setRecipeLoraScale,
 } from '../shared/lora-recipes.js'
 import { lintPrompt } from '../shared/prompt-linter.js'
 import { createCheckRunner } from './helpers/check.mjs'
@@ -536,6 +544,340 @@ await check('自定义配方：single 与 Wan 2.2 dual 双专家槽、表单互�
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+await check('第 2 层：Civitai 哈希反查 .com→.red 双域回退并回填完整元数据', async () => {
+  assert.deepEqual(extractWeightRangeFromText('Recommended weight: 0.6-0.85 for best look'), {
+    min: 0.6,
+    max: 0.85,
+  })
+  assert.deepEqual(extractWeightRangeFromText('推荐权重：0.55~0.8'), { min: 0.55, max: 0.8 })
+  assert.equal(extractWeightRangeFromText('great style no numbers'), null)
+
+  const calls = []
+  const payload = {
+    id: 202,
+    modelId: 101,
+    name: 'v2.0',
+    baseModel: 'Illustrious',
+    trainedWords: ['PX_STYLE, soft glow'],
+    description: '<p>Use PX_STYLE. Recommended weight: 0.6-0.85.</p>',
+    model: { id: 101, name: 'Pixel Glow', type: 'LORA', nsfw: true },
+    files: [
+      {
+        name: 'pixel_glow.safetensors',
+        type: 'Model',
+        primary: true,
+        sizeKB: 1024,
+        hashes: { SHA256: 'c'.repeat(64) },
+      },
+    ],
+    images: [{ url: 'https://img.example/pixel-glow.png' }],
+  }
+  const fetchImpl = async (url) => {
+    calls.push(url)
+    if (url.startsWith('https://civitai.com/')) {
+      return { ok: false, status: 404, headers: { get: () => '' }, json: async () => ({}) }
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => '' },
+      json: async () => payload,
+    }
+  }
+  const res = await lookupLoraByHash('c'.repeat(64), {
+    fetchImpl,
+    cache: createLoraLookupCache(),
+  })
+  assert.equal(res.ok, true)
+  assert.equal(res.name, 'Pixel Glow (v2.0)')
+  assert.equal(res.family, 'sdxl')
+  assert.deepEqual(res.triggers, ['PX_STYLE', 'soft glow'])
+  assert.deepEqual(res.weightRange, { min: 0.6, max: 0.85 })
+  assert.equal(res.previewUrl, 'https://img.example/pixel-glow.png')
+  assert.equal(res.sha256, 'c'.repeat(64))
+  assert.ok(calls[0].startsWith('https://civitai.com/api/v1/model-versions/by-hash/'))
+  assert.ok(calls[1].startsWith('https://civitai.red/api/v1/model-versions/by-hash/'))
+})
+
+await check('第 2 层：按 (inode, mtime, size) 缓存命中 / 持久化 / 文件变化失效 / 离线降级', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aigc-lora-l2-cache-'))
+  try {
+    const file = join(dir, 'style.safetensors')
+    writeFileSync(file, Buffer.from('fake-safetensors-payload-1'))
+    const cacheFile = join(dir, 'cache', 'lookup.json')
+    let fetchCalls = 0
+    const payload = {
+      id: 303,
+      modelId: 404,
+      name: 'v1',
+      baseModel: 'SDXL',
+      trainedWords: ['cache_style'],
+      model: { id: 404, name: 'Cache Style', type: 'LORA' },
+      files: [{ name: 'cache.safetensors', type: 'Model', primary: true, sizeKB: 512 }],
+    }
+    const fetchImpl = async () => {
+      fetchCalls += 1
+      return { ok: true, status: 200, headers: { get: () => '' }, json: async () => payload }
+    }
+    const cache = createLoraLookupCache({ file: cacheFile })
+    const first = await lookupLoraByPath(file, { fetchImpl, cache })
+    assert.equal(first.ok, true)
+    assert.equal(fetchCalls, 1)
+
+    // 同进程命中：不重复算哈希 / 不联网
+    const hit = await lookupLoraByPath(file, { fetchImpl, cache })
+    assert.equal(hit.ok, true)
+    assert.equal(hit.cached, true)
+    assert.equal(fetchCalls, 1)
+
+    // 新实例从磁盘缓存恢复后仍命中
+    const diskCache = createLoraLookupCache({ file: cacheFile })
+    const diskHit = await lookupLoraByPath(file, { fetchImpl, cache: diskCache })
+    assert.equal(diskHit.ok, true)
+    assert.equal(diskHit.cached, true)
+    assert.equal(fetchCalls, 1)
+
+    // mtime 变化使 (inode, mtime, size) 失效并重新反查
+    const later = new Date(Date.now() + 5000)
+    utimesSync(file, later, later)
+    const refreshed = await lookupLoraByPath(file, { fetchImpl, cache })
+    assert.equal(refreshed.ok, true)
+    assert.equal(fetchCalls, 2)
+
+    // 隐私模式零外发
+    const skipped = await lookupLoraByPath(file, {
+      allowRemoteLookup: false,
+      fetchImpl,
+      cache,
+    })
+    assert.equal(skipped.reason, 'privacy_disabled')
+    assert.equal(fetchCalls, 2)
+
+    // 离线 / 断网不得抛出，返回明确失败原因供上层回退第 1 层
+    const offline = await lookupLoraByPath(file, {
+      fetchImpl: async () => {
+        throw new Error('offline')
+      },
+      cache: createLoraLookupCache(),
+    })
+    assert.equal(offline.ok, false)
+    assert.equal(offline.reason, 'network_error')
+    const missing = await lookupLoraByPath(join(dir, 'missing.safetensors'), { fetchImpl, cache })
+    assert.equal(missing.ok, false)
+    assert.equal(missing.reason, 'file_missing')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await check('第 3 层：模拟 LLM 读卡生成中文标签/摘要/权重并落盘缓存，原词锁定过滤幻觉', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aigc-lora-l3-cache-'))
+  try {
+    const cacheFile = join(dir, 'cache', 'ai.json')
+    let calls = 0
+    const invoke = async () => {
+      calls += 1
+      return JSON.stringify({
+        summary: '柔光像素风格',
+        zhTags: ['柔光', '像素风', '柔光'],
+        requiredTriggers: ['PX_STYLE', 'hallucinated_synonym'],
+        optionalTriggers: ['soft glow'],
+        weightRange: { min: 0.55, max: 0.85 },
+        conflicts: ['3d'],
+        strongTags: ['pixel art'],
+      })
+    }
+    const args = {
+      name: 'Pixel Glow',
+      family: 'sdxl',
+      triggers: ['PX_STYLE'],
+      description: 'Stack PX_STYLE and soft glow at recommended weight 0.55-0.85.',
+      ctx: { dummy: true },
+      hasConfiguredLlmImpl: () => true,
+      invokeLlmImpl: invoke,
+    }
+    const cache = createLoraCardAiCache({ file: cacheFile })
+    const first = await enrichLoraCardWithLlm({
+      ...args,
+      cache,
+      cacheKey: 'e'.repeat(64),
+    })
+    assert.equal(first.ok, true)
+    assert.equal(first.summary, '柔光像素风格')
+    assert.deepEqual(first.zhTags, ['柔光', '像素风'])
+    assert.deepEqual(first.weightRange, { min: 0.55, max: 0.85 })
+    assert.equal(calls, 1)
+
+    // 落盘缓存：新实例从磁盘恢复，缓存命中不再调用 LLM
+    const reloaded = createLoraCardAiCache({ file: cacheFile })
+    const second = await enrichLoraCardWithLlm({
+      ...args,
+      cache: reloaded,
+      cacheKey: 'e'.repeat(64),
+    })
+    assert.equal(second.ok, true)
+    assert.equal(second.cached, true)
+    assert.equal(calls, 1)
+
+    // 前两层已有触发词与中文标签时静默跳过（already_complete）
+    const complete = await enrichLoraCardWithLlm({
+      ...args,
+      zhTags: ['柔光'],
+      cache: reloaded,
+      cacheKey: 'f'.repeat(64),
+    })
+    assert.equal(complete.ok, false)
+    assert.equal(complete.reason, 'already_complete')
+    assert.equal(calls, 1)
+
+    // 合并时仍执行原词锁定：LLM 编造的 requiredTrigger 不在原文 / 已知触发词中，被过滤
+    const l1 = readLoraHeader(sdxlHeader, { fileName: 'myStyle.safetensors' })
+    const l2 = civitaiVersionToCard({
+      id: 1,
+      modelId: 2,
+      name: 'v1',
+      baseModel: 'Illustrious',
+      trainedWords: ['PX_STYLE'],
+      description: 'Stack PX_STYLE and soft glow at recommended weight 0.55-0.85.',
+      model: { id: 2, name: 'Pixel Glow', type: 'LORA' },
+      files: [{ name: 'px.safetensors', type: 'Model', primary: true, sizeKB: 100 }],
+    })
+    const merged = mergeLoraCard(l1, l2, first)
+    assert.deepEqual(merged.requiredTriggers, ['PX_STYLE'])
+    assert.deepEqual(merged.zhTags, ['柔光', '像素风'])
+    assert.deepEqual(merged.weightRange, { min: 0.55, max: 0.85 })
+    assert.equal(merged.summary, '柔光像素风格')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await check('注入式 AI 读卡缓存：enrichLoraCardWithLlm 通过 cacheFile 落盘复用', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'aigc-lora-l3-file-'))
+  try {
+    const cacheFile = join(dir, 'ai-cache.json')
+    let calls = 0
+    const invokeLlmImpl = async () => {
+      calls += 1
+      return JSON.stringify({
+        summary: '厚涂插画',
+        zhTags: ['厚涂'],
+        requiredTriggers: [],
+        optionalTriggers: [],
+        weightRange: null,
+        conflicts: [],
+        strongTags: [],
+      })
+    }
+    const opts = {
+      name: 'Paint',
+      description: 'Thick painterly brush strokes.',
+      ctx: { dummy: true },
+      hasConfiguredLlmImpl: () => true,
+      invokeLlmImpl,
+      cacheFile,
+    }
+    const a = await enrichLoraCardWithLlm(opts)
+    const b = await enrichLoraCardWithLlm({ ...opts, cacheFile })
+    assert.equal(a.ok, true)
+    assert.equal(b.ok, true)
+    assert.equal(b.cached, true)
+    assert.equal(calls, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+await check('多 LoRA 配方：触发词自动合并去重、权重微调钳制、底模联动与灵感资源一键建配方', () => {
+  const built = normalizeLoraRecipe({
+    name: '多风格配方',
+    basePresetId: 'flux2-klein-4b',
+    family: 'flux2',
+    loras: [
+      {
+        id: 'a',
+        source: 'url',
+        downloadUrl: 'https://civitai.com/api/download/models/1',
+        name: 'Style A',
+        family: 'flux2',
+        scale: 0.8,
+        trigger: 'TAG_A, shared_tag',
+        weightRange: { min: 0.5, max: 0.9 },
+        card: { ok: true, requiredTriggers: ['need_a'], triggers: ['need_a', 'extra_a'] },
+      },
+      {
+        id: 'b',
+        source: 'url',
+        downloadUrl: 'https://civitai.com/api/download/models/2',
+        name: 'Style B',
+        family: 'flux2',
+        scale: 0.7,
+        trigger: 'SHARED_TAG, tag_b',
+      },
+    ],
+    promptPrefix: 'masterpiece',
+  })
+  assert.equal(built.ok, true)
+  assert.equal(built.value.loras.length, 2)
+  assert.equal(built.value.loras[0].source, 'url')
+  assert.deepEqual(mergeRecipeTriggers(built.value), [
+    'TAG_A',
+    'shared_tag',
+    'need_a',
+    'extra_a',
+    'tag_b',
+  ])
+  assert.deepEqual(built.value.triggers, ['TAG_A', 'shared_tag', 'need_a', 'extra_a', 'tag_b'])
+  assert.equal(
+    mergeTriggerPrefix('shared_tag', ['TAG_A', 'shared_tag', 'need_a']),
+    'shared_tag, TAG_A, need_a',
+  )
+
+  const clampedHigh = setRecipeLoraScale(built.value, 0, 1.5)
+  assert.equal(clampedHigh.ok, true)
+  assert.equal(clampedHigh.value.loras[0].scale, 0.9)
+  const tunedLow = setRecipeLoraScale(clampedHigh.value, 1, 0.1)
+  assert.equal(tunedLow.ok, true)
+  assert.equal(tunedLow.value.loras[1].scale, 0.1)
+
+  const linkedSame = linkRecipeBaseModel(tunedLow.value, {
+    id: 'flux2-klein-4b',
+    pipeline: { loader: 'flux2' },
+  })
+  assert.equal(linkedSame.ok, true)
+  assert.equal(linkedSame.compatible, true)
+  assert.deepEqual(linkedSame.incompatible, [])
+  const linkedMismatch = linkRecipeBaseModel(tunedLow.value, {
+    id: 'sdxl-lightning',
+    pipeline: { loader: 'sdxl' },
+  })
+  assert.equal(linkedMismatch.ok, true)
+  assert.equal(linkedMismatch.value.basePresetId, 'sdxl-lightning')
+  assert.equal(linkedMismatch.value.family, 'sdxl')
+  assert.equal(linkedMismatch.compatible, false)
+  assert.deepEqual(linkedMismatch.incompatible, ['Style A', 'Style B'])
+
+  const patch = recipeToFormPatch(built.value, { prompt: '1girl' }, { mergeTriggers: true })
+  assert.match(patch.prompt, /masterpiece/)
+  assert.match(patch.prompt, /TAG_A/)
+  assert.match(patch.prompt, /tag_b/)
+  assert.equal(patch.recipeLoras.length, 2)
+
+  const fromInspiration = buildRecipeFromInspirationResource({
+    resource: { modelVersionId: 555, modelName: 'Inspiration Pixel', weight: 0.75 },
+    detail: { trainedWords: ['PXART, neon ink'] },
+    preset: { id: 'flux2-klein-4b', pipeline: { loader: 'flux2' } },
+    rating: 'sfw',
+  })
+  assert.equal(fromInspiration.ok, true)
+  assert.equal(fromInspiration.value.basePresetId, 'flux2-klein-4b')
+  assert.equal(fromInspiration.value.loras[0].downloadUrl, 'https://civitai.com/api/download/models/555')
+  assert.equal(fromInspiration.value.loras[0].trigger, 'PXART')
+  assert.equal(fromInspiration.value.loras[0].scale, 0.75)
+  assert.equal(fromInspiration.value.promptPrefix, 'PXART, neon ink')
+  assert.deepEqual(fromInspiration.value.triggers, ['PXART', 'neon ink'])
 })
 
 await check('只收纳 LoRA：拒绝非 LoRA 资产并拦截 HF 底座文件头', async () => {

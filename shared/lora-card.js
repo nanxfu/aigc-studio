@@ -416,6 +416,33 @@ export function parseLoraUrl(rawUrl) {
 }
 
 /**
+ * 从社区说明文本中提取推荐权重区间（仅接受显式区间，绝不猜测单值或编造）。
+ * 支持中英文写法：`weight 0.6-0.85`、`推荐权重：0.6~0.9`、`between 0.5 and 0.8` 等。
+ *
+ * @param {unknown} rawText
+ * @returns {{ min: number, max: number } | null}
+ */
+export function extractWeightRangeFromText(rawText) {
+  if (typeof rawText !== 'string' || !rawText.trim()) return null
+  const corpus = rawText.slice(0, 4000)
+  const patterns = [
+    /(?:推荐|建议)?\s*(?:权重|强度|weight|scale|strength)[^\d\n]{0,18}(\d+(?:\.\d+)?)\s*(?:-|–|—|~|～|至|到|to|and)\s*(\d+(?:\.\d+)?)/gi,
+    /between\s+(\d+(?:\.\d+)?)\s+and\s+(\d+(?:\.\d+)?)/gi,
+    /(?:use|run|set)\s+(?:it\s+)?(?:at|around|with)\s+(?:weight|scale|strength)?\s*(\d+(?:\.\d+)?)\s*(?:-|–|—|~|～|to)\s*(\d+(?:\.\d+)?)/gi,
+  ]
+  for (const pattern of patterns) {
+    let match
+    while ((match = pattern.exec(corpus)) !== null) {
+      const min = Number(match[1])
+      const max = Number(match[2])
+      const range = validWeightRange({ min, max })
+      if (range) return range
+    }
+  }
+  return null
+}
+
+/**
  * 将 Civitai `/api/v1/model-versions/*` 响应规范化为第 2 层能力卡。
  *
  * @param {object} versionPayload Civitai ModelVersion 对象
@@ -475,11 +502,17 @@ export function civitaiVersionToCard(versionPayload, modelPayload = null) {
   const preview = images.find((img) => img && typeof img.url === 'string' && img.url.trim())
   const sha256 = text(primaryFile?.hashes?.SHA256, 64).toLowerCase()
   const bytes = Math.round(Number(primaryFile.sizeKB) * 1024)
+  const weightRange =
+    validWeightRange(versionPayload.weightRange) ||
+    validWeightRange(modelInfo.weightRange) ||
+    extractWeightRangeFromText(description) ||
+    extractWeightRangeFromText(versionPayload.name)
 
   return {
     ok: true,
     assetType: 'lora',
     ...(Number.isSafeInteger(bytes) && bytes > 0 ? { bytes } : {}),
+    ...(weightRange ? { weightRange } : {}),
     layer: 'hash_lookup',
     provider: 'civitai',
     modelId,
@@ -577,8 +610,14 @@ export function mergeLoraCard(layer1 = null, layer2 = null, layer3 = null) {
     [verifiedRequired, baseTriggers, verifiedOptional],
     MAX_TRIGGERS,
   )
-  const weightRange = (hasL3 && validWeightRange(layer3.weightRange)) ||
-    (hasL1 && validWeightRange(layer1.weightRange)) || { ...DEFAULT_WEIGHT_RANGE }
+  const zhTags = hasL3
+    ? dedupeExactTerms([layer3.zhTags, layer3.usageTags], 12)
+    : []
+  const weightRange =
+    (hasL3 && validWeightRange(layer3.weightRange)) ||
+    (hasL2 && validWeightRange(layer2.weightRange)) ||
+    (hasL1 && validWeightRange(layer1.weightRange)) ||
+    { ...DEFAULT_WEIGHT_RANGE }
 
   return {
     ok: true,
@@ -596,6 +635,7 @@ export function mergeLoraCard(layer1 = null, layer2 = null, layer3 = null) {
     triggers,
     requiredTriggers: verifiedRequired,
     optionalTriggers: verifiedOptional,
+    zhTags,
     weightRange,
     summary: hasL3 ? text(layer3.summary, 160) : '',
     conflicts: hasL3 ? dedupeExactTerms([layer3.conflicts], 8) : [],

@@ -152,3 +152,37 @@ export function useImportLoraFromUrlMutation() {
     },
   })
 }
+
+/** 一键保存 LoRA 配方（灵感墙资源卡片 / 工作台配方管理共用），成功后同步配方缓存。 */
+export function useSaveLoraRecipeMutation() {
+  const queryClient = useQueryClient()
+  return useMutation<
+    { recipe: Record<string, unknown> | null; recipes: Record<string, unknown>[] },
+    ApiError,
+    Record<string, unknown>
+  >({
+    mutationFn: async (recipe) => {
+      const result = assertOk(await saveLoraRecipe(recipe)) as {
+        recipe?: unknown
+        recipes?: unknown
+      }
+      return {
+        recipe:
+          result.recipe && typeof result.recipe === 'object'
+            ? (result.recipe as Record<string, unknown>)
+            : null,
+        recipes: Array.isArray(result.recipes)
+          ? (result.recipes as Record<string, unknown>[])
+          : [],
+      }
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(studioQueryKeys.loraRecipes(), data.recipes)
+    },
+  })
+}
+
+/** 调整配方内 LoRA 权重后保存更新（保持同一配方 id 覆盖写）。 */
+export function useUpdateLoraRecipeMutation() {
+  return useSaveLoraRecipeMutation()
+}

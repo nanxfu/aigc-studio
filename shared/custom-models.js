@@ -296,6 +296,12 @@ export function inferArchetypeFromBaseModel(baseModel = '') {
   const raw = String(baseModel || '').trim()
   const lower = raw.toLowerCase()
   if (!lower) return { archetype: 'sdxl', subtype: '' }
+  if (/sd\s*3(?:\.5)?|sd3\.5|sd35|stable[-_ ]diffusion[-_ ]3|mmdit/.test(lower)) {
+    return { archetype: 'sd35', subtype: raw }
+  }
+  if (/sd\s*1(?:\.5)?|sd1\.5|sd15|sd_v1|stable[-_ ]diffusion[-_ ]v?1|sd\s*2(?:\.1)?|sd2\.1|sd21/.test(lower)) {
+    return { archetype: 'sd15', subtype: raw }
+  }
   if (/wan\s*2\.?2|wan\s*video\s*2\.?2|wan22/.test(lower)) {
     return { archetype: 'wan22', subtype: raw }
   }
@@ -337,6 +343,22 @@ export function classifyBaseModelFamily(baseModel = '') {
   if (/wan\s*2\.?2|wan\s*video\s*2\.?2|wan22/.test(lower)) {
     return { archetype: 'wan22', subtype: raw, supported: true, reason: '' }
   }
+  if (/sd\s*3(?:\.5)?|sd3\.5|sd35|stable[-_ ]diffusion[-_ ]3|mmdit/.test(lower)) {
+    return {
+      archetype: 'sd35',
+      subtype: raw,
+      supported: false,
+      reason: `检测到「${raw}」（SD 3 / 3.5 MMDiT 体系，依赖 T5-XXL + CLIP-L/G + 16 通道 VAE），与当前 SDXL / FLUX.2 管线不兼容，暂不支持导入。`,
+    }
+  }
+  if (/sd\s*1(?:\.5)?|sd1\.5|sd15|sd_v1|stable[-_ ]diffusion[-_ ]v?1|sd\s*2(?:\.1)?|sd2\.1|sd21/.test(lower)) {
+    return {
+      archetype: 'sd15',
+      subtype: raw,
+      supported: false,
+      reason: `检测到「${raw}」（SD 1.5 / 2.x 体系，单 CLIP-L 文本端 + 512 基线 UNet），与当前 SDXL / FLUX.2 管线不兼容，暂不支持导入。`,
+    }
+  }
   if (/z-?image/.test(lower)) {
     return { archetype: 'z-image', subtype: raw, supported: true, reason: '' }
   }
@@ -373,8 +395,7 @@ export function classifyBaseModelFamily(baseModel = '') {
     archetype: 'unsupported',
     subtype: raw,
     supported: false,
-    reason: `当前底模架构「${raw}」尚未接入运行时，无法套用 SDXL 管线（仅支持 SDXL / Illustrious / Pony / NoobAI / FLUX.2 / Z-Image / Chroma / Qwen-Image / Wan 2.2）。`,
-  }
+    reason: `当前底模架构「${raw}」尚未接入运行时，无法套用 SDXL 管线（仅支持 SDXL / Illustrious / Pony / NoobAI / FLUX.2 / Z-Image / Chroma / Qwen-Image / Wan 2.2）。`,  }
 }
 
 /** 校验文件名或路径是否为安全的权重扩展名（拒绝 `.ckpt`/`.pt`/`.bin`/`.pkl`）。 */

@@ -27,7 +27,7 @@ import {
   styleLoraCompatibility,
 } from '../../../shared/game-styles.js'
 import { customModelToPreset } from '../../../shared/custom-models.js'
-import { recipeToFormPatch } from '../../../shared/lora-recipes.js'
+import { mergeRecipeTriggers, recipeToFormPatch, setRecipeLoraScale } from '../../../shared/lora-recipes.js'
 import { modeSwitchPatch } from '../../../shared/variants.js'
 import { formatText } from '../../logic/format.js'
 import { desktop } from '../../runtime.js'
@@ -157,6 +157,7 @@ export function LoraPickerModal({
   onApplyCard,
   onRemoveCard,
   onSaveRecipe,
+  onUpdateRecipe,
   onRemoveRecipe,
   onCatalogChanged = null,
   onOpenSettings = null,
@@ -1097,30 +1098,127 @@ export function LoraPickerModal({
                   {recipes.length > 0 ? (
                     <div className="ofs-lora-index-list">
                       {recipes.map((recipe) => {
-                        const firstLora = Array.isArray(recipe.loras) ? recipe.loras[0] : null
+                        const recipeLoras = Array.isArray(recipe.loras) ? recipe.loras : []
+                        const firstLora = recipeLoras[0] || null
+                        const recipeTriggers = mergeRecipeTriggers(recipe)
+                        const recipeBase = (presets || []).find((preset) => preset?.id === recipe.basePresetId)
+                        const baseLabel =
+                          recipeBase?.short ||
+                          recipeBase?.label ||
+                          recipe.basePresetId ||
+                          ''
                         const recipeMeta = [
-                          recipe.basePresetId,
+                          baseLabel,
                           firstLora
                             ? `${firstLora.name || firstLora.id || firstLora.weight} ${Number(
                                 firstLora.scale ?? LORA_SCALE_BOUNDS.default,
                               ).toFixed(2)}`
                             : '',
-                          recipe.steps ? `${recipe.steps} steps` : '',
-                          recipe.guidanceScale ? `CFG ${recipe.guidanceScale}` : '',
+                          recipeLoras.length > 1
+                            ? formatText(t('studio.style.recipeLoraCount'), { count: recipeLoras.length })
+                            : '',
+                          recipe.params?.steps ? `${recipe.params.steps} steps` : '',
+                          recipe.params?.cfg !== undefined ? `CFG ${recipe.params.cfg}` : '',
                         ]
                           .filter(Boolean)
                           .join(' · ')
+                        const recipeTargets = []
+                        recipeLoras.forEach((slot, index) => {
+                          if (!slot || typeof slot !== 'object') return
+                          if (slot.mode === 'dual') {
+                            for (const key of ['highNoise', 'lowNoise']) {
+                              if (slot[key]) {
+                                recipeTargets.push({
+                                  index,
+                                  slotKey: key,
+                                  target: { index, slot: key },
+                                  entry: slot[key],
+                                })
+                              }
+                            }
+                          } else {
+                            recipeTargets.push({ index, slotKey: '', target: index, entry: slot })
+                          }
+                        })
                         return (
                           <div key={recipe.id} className="ofs-lora-index-row">
                             <div className="ofs-lora-index-copy">
                               <strong>{recipe.name}</strong>
                               <span>{recipeMeta}</span>
+                              {recipeTriggers.length > 0 ? (
+                                <span className="ofs-lora-recipe-triggers" title={recipeTriggers.join(', ')}>
+                                  {formatText(t('studio.style.recipeTriggers'), {
+                                    triggers: recipeTriggers.join(', '),
+                                  })}
+                                </span>
+                              ) : null}
+                              {recipeTargets.length > 0 ? (
+                                <div className="ofs-lora-recipe-loras">
+                                  {recipeTargets.map((item) => {
+                                    const scale = Number(item.entry.scale ?? 0.8)
+                                    const name =
+                                      item.entry.name ||
+                                      item.entry.id ||
+                                      item.entry.weight ||
+                                      'LoRA'
+                                    return (
+                                      <div
+                                        key={`${recipe.id}-${item.index}-${item.slotKey || 'single'}`}
+                                        className="ofs-lora-recipe-lora"
+                                      >
+                                        <span className="ofs-lora-recipe-lora-name" title={name}>
+                                          {name}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          className="ofs-icon-btn"
+                                          aria-label={formatText(t('studio.style.recipeScaleDown'), { name })}
+                                          disabled={recipeState.busy}
+                                          onClick={() => {
+                                            const tuned = setRecipeLoraScale(recipe, item.target, scale - 0.05)
+                                            if (tuned.ok && tuned.value) void onUpdateRecipe?.(tuned.value)
+                                          }}
+                                        >
+                                          −
+                                        </button>
+                                        <span className="ofs-lora-recipe-lora-scale">{scale.toFixed(2)}</span>
+                                        <button
+                                          type="button"
+                                          className="ofs-icon-btn"
+                                          aria-label={formatText(t('studio.style.recipeScaleUp'), { name })}
+                                          disabled={recipeState.busy}
+                                          onClick={() => {
+                                            const tuned = setRecipeLoraScale(recipe, item.target, scale + 0.05)
+                                            if (tuned.ok && tuned.value) void onUpdateRecipe?.(tuned.value)
+                                          }}
+                                        >
+                                          +
+                                        </button>
+                                      </div>
+                                    )
+                                  })}
+                                </div>
+                              ) : null}
                             </div>
                             <div className="ofs-lora-recipe-actions">
                               <button
                                 type="button"
                                 className="ofs-chip"
-                                onClick={() => onPatchForm(recipeToFormPatch(recipe, fields))}
+                                onClick={() => {
+                                  const recipePreset = (presets || []).find(
+                                    (preset) => preset?.id === recipe.basePresetId,
+                                  )
+                                  if (
+                                    recipePreset &&
+                                    recipePreset.id !== activePreset?.id &&
+                                    typeof selectPreset === 'function'
+                                  ) {
+                                    selectPreset(recipePreset)
+                                  }
+                                  onPatchForm(
+                                    recipeToFormPatch(recipe, fields, { mergeTriggers: true }),
+                                  )
+                                }}
                               >
                                 {t('studio.style.applyRecipe')}
                               </button>

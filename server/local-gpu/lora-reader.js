@@ -8,6 +8,7 @@
  *  4. 零全量下载：HF / ModelScope `.safetensors` 链接通过 HTTP Range 只拉文件头（8B + header）。
  */
 
+import { createHash } from 'node:crypto'
 import { basename } from 'node:path'
 
 import {
@@ -20,12 +21,58 @@ import {
 import { hasConfiguredLlm, invokeLlm } from '../host-llm.js'
 import { extractJsonObject } from '../json.js'
 import { createLogger } from '../log.js'
+import {
+  createLoraCardAiCache,
+  createLoraLookupCache,
+  fileIdentityOf,
+  fileSha256Of,
+} from './lora-cache.js'
 
 const log = createLogger({ scope: 'lora-reader' })
 
-const CIVITAI_API_BASE = 'https://civitai.com/api/v1'
+const CIVITAI_ORIGINS = Object.freeze(['https://civitai.com', 'https://civitai.red'])
 const DEFAULT_HTTP_TIMEOUT_MS = 8000
 const MAX_REMOTE_HEADER_BYTES = 4 * 1024 * 1024
+const SHA256_RE = /^[a-f0-9]{64}$/i
+
+const defaultLookupCache = createLoraLookupCache()
+const fileLookupCaches = new Map()
+
+function lookupCacheOf(options = {}) {
+  if (options.cache && typeof options.cache.getByIdentity === 'function') return options.cache
+  const cacheFile = typeof options.cacheFile === 'string' ? options.cacheFile.trim() : ''
+  if (!cacheFile) return defaultLookupCache
+  if (!fileLookupCaches.has(cacheFile)) {
+    fileLookupCaches.set(cacheFile, createLoraLookupCache({ file: cacheFile }))
+  }
+  return fileLookupCaches.get(cacheFile)
+}
+
+function aiCacheOf(options = {}) {
+  if (options.cache && typeof options.cache.get === 'function') return options.cache
+  const cacheFile = typeof options.cacheFile === 'string' ? options.cacheFile.trim() : ''
+  if (!cacheFile) return null
+  if (!fileLookupCaches.has(cacheFile)) {
+    fileLookupCaches.set(cacheFile, createLoraCardAiCache({ file: cacheFile }))
+  }
+  return fileLookupCaches.get(cacheFile)
+}
+
+function sanitizeTerms(raw, limit = 12) {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set()
+  const out = []
+  for (const item of raw) {
+    const term = typeof item === 'string' ? item.trim().slice(0, 120) : ''
+    if (!term) continue
+    const key = term.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(term)
+    if (out.length >= limit) break
+  }
+  return out
+}
 
 function timeoutSignal(ms) {
   if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
@@ -96,10 +143,13 @@ function civitaiHttpFailure(res, hasKey) {
 }
 
 /**
- * 第 2 层：按 SHA-256 向 Civitai 反查 LoRA 元数据。
+ * 第 2 层：按 SHA-256 向 Civitai 反查 LoRA 元数据（`.com` → `.red` 双域回退，失败优雅降级）。
  *
  * @param {string} sha256 64 位小写或大写十六进制哈希
- * @param {{ fetchImpl?: Function, allowRemoteLookup?: boolean, timeoutMs?: number, log?: object }} [options]
+ * @param {{
+ *   fetchImpl?: Function, allowRemoteLookup?: boolean, timeoutMs?: number, log?: object,
+ *   civitaiApiKey?: string, origins?: string[], cache?: object, cacheFile?: string,
+ * }} [options]
  */
 export async function lookupLoraByHash(sha256, options = {}) {
   if (options.allowRemoteLookup === false) {
@@ -111,29 +161,102 @@ export async function lookupLoraByHash(sha256, options = {}) {
   if (!/^[a-f0-9]{64}$/.test(normalized)) {
     return { ok: false, skipped: true, reason: 'invalid_hash' }
   }
+  const cache = options.cache && typeof options.cache.getByHash === 'function' ? options.cache : null
+  const cached = cache?.getByHash?.(normalized)
+  if (cached) return { ...cached, cached: true }
+
   const logger = options.log ?? log
+  const fetchImpl = options.fetchImpl ?? fetch
+  const timeoutMs = options.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS
+  const apiKey = typeof options.civitaiApiKey === 'string' ? options.civitaiApiKey.trim() : ''
+  const headers = apiKey ? { Authorization: `Bearer ${apiKey}` } : {}
+  const origins =
+    Array.isArray(options.origins) && options.origins.length > 0
+      ? options.origins
+      : CIVITAI_ORIGINS
+  let lastFail = null
   try {
-    const res = await fetchJson(
-      `${CIVITAI_API_BASE}/model-versions/by-hash/${normalized.toUpperCase()}`,
-      {
-        fetchImpl: options.fetchImpl ?? fetch,
-        timeoutMs: options.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS,
-      },
-    )
-    if (!res.ok) return { ok: false, reason: res.reason }
-    let card = civitaiVersionToCard(res.data)
-    if (!card.ok && card.reason === 'unknown_model_type' && res.data.modelId) {
-      const modelRes = await fetchJson(`${CIVITAI_API_BASE}/models/${res.data.modelId}`, {
-        fetchImpl: options.fetchImpl ?? fetch,
-        timeoutMs: options.timeoutMs ?? DEFAULT_HTTP_TIMEOUT_MS,
-      })
-      if (modelRes.ok) card = civitaiVersionToCard(res.data, modelRes.data)
+    for (const origin of origins) {
+      const res = await fetchJson(
+        `${origin}/api/v1/model-versions/by-hash/${normalized.toUpperCase()}`,
+        { fetchImpl, headers, timeoutMs },
+      )
+      if (!res.ok) {
+        lastFail = res
+        continue
+      }
+      let card = civitaiVersionToCard(res.data)
+      if (!card.ok && card.reason === 'unknown_model_type' && res.data?.modelId) {
+        const modelRes = await fetchJson(`${origin}/api/v1/models/${res.data.modelId}`, {
+          fetchImpl,
+          headers,
+          timeoutMs,
+        })
+        if (modelRes.ok) card = civitaiVersionToCard(res.data, modelRes.data)
+      }
+      if (card.ok) {
+        const withHash = card.sha256 ? card : { ...card, sha256: normalized }
+        cache?.setHash?.(normalized, withHash)
+        return withHash
+      }
+      // 平台类型缺失时允许另一域补全模型类型；已明确是非 LoRA / Checkpoint 则立即返回。
+      if (card.reason === 'unknown_model_type' && origin !== origins[origins.length - 1]) {
+        continue
+      }
+      return { ...card, message: civitaiTypeMessage(card.reason, card.modelType) }
     }
-    return card.ok ? card : { ...card, message: civitaiTypeMessage(card.reason, card.modelType) }
+    if (lastFail) {
+      const failure = civitaiHttpFailure(lastFail, Boolean(apiKey))
+      if (failure) return failure
+      return {
+        ok: false,
+        status: lastFail.status || 0,
+        reason: lastFail.reason || 'lookup_failed',
+      }
+    }
+    return { ok: false, reason: 'not_found' }
   } catch (error) {
     logger?.warn?.(`lora_hash_lookup_failed detail=${String(error?.message || error)}`)
     return { ok: false, reason: 'network_error' }
   }
+}
+
+/**
+ * 按本地文件身份 `(inode, mtime, size)` 缓存第 2 层反查结果：
+ *  - 缓存命中直接返回，不重复计算 SHA-256、不重复联网；
+ *  - 文件被替换 / 大小或 mtime 变化自动失效；
+ *  - 离线 / 上游失败返回 `{ ok: false, reason }`，由调用方回退第 1 层，绝不抛出。
+ */
+export async function lookupLoraByPath(filePath, options = {}) {
+  const target = String(filePath || '').trim()
+  if (!target) return { ok: false, skipped: true, reason: 'invalid_path' }
+  if (options.allowRemoteLookup === false) {
+    return { ok: false, skipped: true, reason: 'privacy_disabled' }
+  }
+  let identity
+  try {
+    identity = await fileIdentityOf(target)
+  } catch {
+    return { ok: false, reason: 'file_missing' }
+  }
+  const cache = lookupCacheOf(options)
+  const cached = cache?.getByIdentity?.(target, identity)
+  if (cached) return { ...cached, cached: true }
+  let sha = SHA256_RE.test(String(options.sha256 || '')) ? String(options.sha256).toLowerCase() : ''
+  if (!sha) {
+    try {
+      sha = await fileSha256Of(target, { signal: options.signal })
+    } catch {
+      return { ok: false, reason: 'hash_failed' }
+    }
+  }
+  const result = await lookupLoraByHash(sha, { ...options, cache: null })
+  if (result?.ok) {
+    const clean = { ...result, sha256: result.sha256 || sha }
+    cache?.setIdentity?.(target, identity, sha, clean)
+    return clean
+  }
+  return result
 }
 
 export function civitaiTypeMessage(reason, modelType = '') {
@@ -211,36 +334,70 @@ function semanticReaderSystemPrompt(locale = 'zh') {
     '2. 不编造参数：只有当作者说明里明确提到推荐权重（如 0.6-0.8、weight 0.7）时才填 weightRange；否则填 null。',
     '3. conflicts 只列出明确与该 LoRA 风格冲突的英文标签（如写实 LoRA 冲突 anime），不确定则留空数组。',
     `4. summary 用一句话（${lang}，不超过 40 字）概括该 LoRA 的核心风格/角色/动作定位。`,
+    `5. zhTags 用 ${lang} 输出 2~6 个简洁的中文用途/风格标签（如「柔光人像」「像素游戏」「厚涂插画」），用于界面展示与检索。`,
     '',
     '只输出一个 JSON 对象，不要解释、不要 Markdown 围栏：',
-    '{"summary":"一句话定位","requiredTriggers":[],"optionalTriggers":[],"weightRange":{"min":0.6,"max":0.9},"conflicts":[],"strongTags":[]}',
+    '{"summary":"一句话定位","zhTags":["中文用途标签"],"requiredTriggers":[],"optionalTriggers":[],"weightRange":{"min":0.6,"max":0.9},"conflicts":[],"strongTags":[]}',
   ].join('\n')
+}
+
+function semanticCacheKeyOf({ name, family, triggers, description }) {
+  const hash = createHash('sha256')
+  hash.update(String(name || ''))
+  hash.update('\u0000')
+  hash.update(String(family || ''))
+  hash.update('\u0000')
+  hash.update((Array.isArray(triggers) ? triggers : []).join(','))
+  hash.update('\u0000')
+  hash.update(String(description || '').slice(0, 4000))
+  return hash.digest('hex').slice(0, 40)
 }
 
 /**
  * 第 3 层：AI 语义读卡（复用 `server/host-llm.js`）。
+ *
+ * 触发条件：已配置宿主 LLM，且前两层缺少触发词或中文用途标签（`zhTags`）；
+ * 结果按内容键（或显式 `cacheKey` 如资源 SHA-256）落盘缓存，二次读取不再调用 LLM。
  * 未配置外部 LLM 时静默跳过，绝不编造。
  */
 export async function enrichLoraCardWithLlm({
   name = '',
   family = '',
   triggers = [],
+  zhTags = [],
   description = '',
   ctx = null,
   locale = 'zh',
+  force = false,
+  cache = null,
+  cacheFile = '',
+  cacheKey = '',
   hasConfiguredLlmImpl = hasConfiguredLlm,
   invokeLlmImpl = invokeLlm,
   log: logger = log,
 } = {}) {
-  if (!ctx || !hasConfiguredLlmImpl(ctx)) {
-    return { ok: false, skipped: true, reason: 'llm_unconfigured' }
-  }
   const cleanDesc = stripHtmlToText(description, 3200)
-  const knownTriggers = Array.isArray(triggers)
-    ? triggers.filter((t) => typeof t === 'string' && t.trim()).slice(0, 12)
-    : []
+  const knownTriggers = sanitizeTerms(triggers, 12)
+  const existingZhTags = sanitizeTerms(zhTags, 12)
   if (!cleanDesc && knownTriggers.length === 0) {
     return { ok: false, skipped: true, reason: 'no_source_text' }
+  }
+  if (!force && knownTriggers.length > 0 && existingZhTags.length > 0) {
+    return { ok: false, skipped: true, reason: 'already_complete' }
+  }
+  const store = aiCacheOf({ cache, cacheFile })
+  const contentKey = String(cacheKey || '').trim().slice(0, 128) || semanticCacheKeyOf({
+    name,
+    family,
+    triggers: knownTriggers,
+    description: cleanDesc,
+  })
+  const cached = store?.get?.(contentKey)
+  if (cached && typeof cached === 'object') {
+    return { ...cached, ok: true, cached: true }
+  }
+  if (!ctx || !hasConfiguredLlmImpl(ctx)) {
+    return { ok: false, skipped: true, reason: 'llm_unconfigured' }
   }
 
   const userLines = [
@@ -254,7 +411,7 @@ export async function enrichLoraCardWithLlm({
     const raw = await invokeLlmImpl(ctx, {
       systemPrompt: semanticReaderSystemPrompt(locale),
       prompt: userLines.join('\n\n'),
-      maxTokens: 450,
+      maxTokens: 500,
       timeoutMs: 15000,
       purpose: 'imagen-lora-card',
       log: logger,
@@ -263,17 +420,20 @@ export async function enrichLoraCardWithLlm({
     if (!raw || typeof raw !== 'string') return { ok: false, reason: 'empty_llm_reply' }
     const parsed = extractJsonObject(raw)
     if (!parsed || typeof parsed !== 'object') return { ok: false, reason: 'invalid_llm_json' }
-    return {
+    const result = {
       ok: true,
       layer: 'ai_semantic',
-      summary: typeof parsed.summary === 'string' ? parsed.summary.trim() : '',
-      requiredTriggers: Array.isArray(parsed.requiredTriggers) ? parsed.requiredTriggers : [],
-      optionalTriggers: Array.isArray(parsed.optionalTriggers) ? parsed.optionalTriggers : [],
+      summary: typeof parsed.summary === 'string' ? parsed.summary.trim().slice(0, 160) : '',
+      zhTags: sanitizeTerms(parsed.zhTags ?? parsed.usageTags, 8),
+      requiredTriggers: sanitizeTerms(parsed.requiredTriggers, 6),
+      optionalTriggers: sanitizeTerms(parsed.optionalTriggers, 8),
       weightRange:
         parsed.weightRange && typeof parsed.weightRange === 'object' ? parsed.weightRange : null,
-      conflicts: Array.isArray(parsed.conflicts) ? parsed.conflicts : [],
-      strongTags: Array.isArray(parsed.strongTags) ? parsed.strongTags : [],
+      conflicts: sanitizeTerms(parsed.conflicts, 8),
+      strongTags: sanitizeTerms(parsed.strongTags, 10),
     }
+    store?.set?.(contentKey, result)
+    return result
   } catch (error) {
     logger?.warn?.(`lora_ai_card_failed detail=${String(error?.message || error)}`)
     return { ok: false, reason: 'llm_error' }
@@ -392,9 +552,13 @@ export async function inspectLoraUrl(rawUrl, options = {}) {
           name: layer2.name,
           family: layer2.family,
           triggers: layer2.triggers,
+          zhTags: layer2.zhTags,
           description: layer2.description,
           ctx: options.ctx,
           locale: options.locale,
+          cache: options.aiCache,
+          cacheFile: options.aiCacheFile,
+          cacheKey: layer2.sha256 || parsed.versionId,
           hasConfiguredLlmImpl: options.hasConfiguredLlmImpl,
           invokeLlmImpl: options.invokeLlmImpl,
           log: options.log,
@@ -459,9 +623,13 @@ export async function inspectLoraUrl(rawUrl, options = {}) {
         name: layer2.name,
         family: layer1?.family || layer2.family,
         triggers: layer1?.triggers || [],
+        zhTags: layer2.zhTags,
         description: readme,
         ctx: options.ctx,
         locale: options.locale,
+        cache: options.aiCache,
+        cacheFile: options.aiCacheFile,
+        cacheKey: options.sha256 || '',
         hasConfiguredLlmImpl: options.hasConfiguredLlmImpl,
         invokeLlmImpl: options.invokeLlmImpl,
         log: options.log,

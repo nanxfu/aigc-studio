@@ -17,6 +17,7 @@ import {
 } from '../../../shared/game-styles.js'
 import { customModelToPreset, parseBaseModelUrl } from '../../../shared/custom-models.js'
 import { buildCivitaiDownloadUrl, familiesCompatible } from '../../../shared/lora-card.js'
+import { buildRecipeFromInspirationResource } from '../../../shared/lora-recipes.js'
 import {
   flattenInspirations,
   useInspirationBookmarksQuery,
@@ -27,6 +28,7 @@ import {
 import {
   useImportLoraFromUrlMutation,
   useInspectLoraUrlMutation,
+  useSaveLoraRecipeMutation,
 } from '../../query/useLoraLibraryQueries.ts'
 import { formatText } from '../../logic/format.js'
 import {
@@ -375,8 +377,15 @@ function InspirationPreviewModal({
     activeLora: null,
   })
   const [detailResource, setDetailResource] = React.useState(null)
+  const [recipeState, setRecipeState] = React.useState({
+    busyId: '',
+    message: '',
+    error: false,
+    savedVersionId: '',
+  })
   const inspectLoraMutation = useInspectLoraUrlMutation()
   const importLoraMutation = useImportLoraFromUrlMutation()
+  const saveLoraRecipeMutation = useSaveLoraRecipeMutation()
 
   React.useEffect(() => {
     setDetailResource(null)
@@ -389,6 +398,7 @@ function InspirationPreviewModal({
       downloadedVersionId: '',
       activeLora: null,
     })
+    setRecipeState({ busyId: '', message: '', error: false, savedVersionId: '' })
   }, [item.id])
 
   function constrainView(next) {
@@ -738,6 +748,77 @@ function InspirationPreviewModal({
     }
   }
 
+  async function handleSaveLoraRecipeResource(res, detail = null) {
+    if (!res?.modelVersionId || recipeState.busyId) return
+    const versionId = String(res.modelVersionId)
+    const targetPreset = matchedPreset || activePreset
+    if (!targetPreset?.id) {
+      setRecipeState({
+        busyId: '',
+        message: t('studio.inspire.recipeNeedsBaseModel'),
+        error: true,
+        savedVersionId: '',
+      })
+      return
+    }
+    const targetUrl = buildCivitaiDownloadUrl(versionId, { nsfw: item.rating === 'nsfw' })
+    const targetFamily = loraFamilyOf(targetPreset)
+    setRecipeState({ busyId: versionId, message: '', error: false, savedVersionId: '' })
+    try {
+      const data = await inspectLoraMutation.mutateAsync({
+        url: targetUrl,
+        family: targetFamily,
+        saveCard: true,
+      })
+      const info = data?.inspected || {}
+      const inspectedFamily = info?.card?.family || info?.family || ''
+      if (inspectedFamily && targetFamily && !familiesCompatible(inspectedFamily, targetFamily)) {
+        setRecipeState({
+          busyId: '',
+          message: formatText(t('studio.inspire.loraIncompatible'), {
+            expected: loraFamilyLabel(inspectedFamily) || inspectedFamily,
+            current: loraFamilyLabel(targetFamily) || targetFamily,
+          }),
+          error: true,
+          savedVersionId: '',
+        })
+        return
+      }
+      const draft = buildRecipeFromInspirationResource({
+        resource: res,
+        detail: detail || detailResource?.detail || null,
+        inspected: info,
+        preset: targetPreset,
+        rating: item.rating,
+      })
+      if (!draft.ok) {
+        setRecipeState({
+          busyId: '',
+          message: draft.message || t('studio.style.recipeSaveFailed'),
+          error: true,
+          savedVersionId: '',
+        })
+        return
+      }
+      const saved = await saveLoraRecipeMutation.mutateAsync(draft.value)
+      setRecipeState({
+        busyId: '',
+        message: formatText(t('studio.inspire.recipeSaved'), {
+          name: saved.recipe?.name || draft.value.name,
+        }),
+        error: false,
+        savedVersionId: versionId,
+      })
+    } catch (err) {
+      setRecipeState({
+        busyId: '',
+        message: err?.message || t('studio.style.recipeSaveFailed'),
+        error: true,
+        savedVersionId: '',
+      })
+    }
+  }
+
   async function handleDownloadLoraResource(res) {
     if (!res?.modelVersionId || !loraState.activeLora || loraState.busyId) return
     const versionId = String(res.modelVersionId)
@@ -976,6 +1057,8 @@ function InspirationPreviewModal({
             const isDownloaded = loraState.downloadedVersionId === targetVersionId
             const modelUrl = buildCivitaiDownloadUrl(targetVersionId, { nsfw: item.rating === 'nsfw' })
             const alreadyRegistered = registeredVersionIds.has(targetVersionId)
+            const statusMessage = recipeState.message || loraState.message
+            const statusError = recipeState.message ? recipeState.error : loraState.error
             return (
               <InspirationResourceDetailView
                 target={detailResource}
@@ -983,12 +1066,12 @@ function InspirationPreviewModal({
                 t={t}
                 onBack={() => setDetailResource(null)}
                 statusNode={
-                  isLoraDetail && loraState.message ? (
+                  isLoraDetail && statusMessage ? (
                     <p
-                      className={`ofs-inspire-lora-status${loraState.error ? ' is-error' : ''}`}
+                      className={`ofs-inspire-lora-status${statusError ? ' is-error' : ''}`}
                       role="status"
                     >
-                      {loraState.message}
+                      {statusMessage}
                     </p>
                   ) : null
                 }
@@ -1009,6 +1092,26 @@ function InspirationPreviewModal({
                               : isApplied
                                 ? 'studio.inspire.loraAppliedBtn'
                                 : 'studio.inspire.applyLora',
+                          )}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="ofs-inspire-cta-secondary"
+                        disabled={Boolean(loraState.busyId) || Boolean(recipeState.busyId) || loraApplyBlocked}
+                        onClick={() => void handleSaveLoraRecipeResource(targetRes, detailResource.detail)}
+                      >
+                        <Icon
+                          name={recipeState.savedVersionId === targetVersionId ? 'check' : 'bookmark'}
+                          size={14}
+                        />
+                        <span>
+                          {t(
+                            recipeState.busyId === targetVersionId
+                              ? 'studio.inspire.savingRecipe'
+                              : recipeState.savedVersionId === targetVersionId
+                                ? 'studio.inspire.recipeSavedBtn'
+                                : 'studio.inspire.saveAsRecipe',
                           )}
                         </span>
                       </button>
@@ -1239,18 +1342,40 @@ function InspirationPreviewModal({
                                 </span>
                               </button>
                             ) : null}
+                            <button
+                              type="button"
+                              className="ofs-chip"
+                              disabled={Boolean(loraState.busyId) || Boolean(recipeState.busyId) || loraApplyBlocked}
+                              onClick={() => void handleSaveLoraRecipeResource(res)}
+                            >
+                              <Icon
+                                name={recipeState.savedVersionId === versionId ? 'check' : 'bookmark'}
+                                size={12}
+                              />
+                              <span>
+                                {t(
+                                  recipeState.busyId === versionId
+                                    ? 'studio.inspire.savingRecipe'
+                                    : recipeState.savedVersionId === versionId
+                                      ? 'studio.inspire.recipeSavedBtn'
+                                      : 'studio.inspire.saveAsRecipe',
+                                )}
+                              </span>
+                            </button>
                           </>
                         }
                       />
                     )
                   })}
                 </div>
-                {loraState.message ? (
+                {loraState.message || recipeState.message ? (
                   <p
-                    className={`ofs-inspire-lora-status${loraState.error ? ' is-error' : ''}`}
+                    className={`ofs-inspire-lora-status${
+                      (recipeState.message ? recipeState.error : loraState.error) ? ' is-error' : ''
+                    }`}
                     role="status"
                   >
-                    {loraState.message}
+                    {recipeState.message || loraState.message}
                   </p>
                 ) : null}
                 {loraState.authRequired && typeof onOpenSettings === 'function' ? (

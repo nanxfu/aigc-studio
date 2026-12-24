@@ -9,6 +9,8 @@
  * @module server/routes/local-gpu
  */
 
+import { join } from 'node:path'
+
 import { LIMITS, ROUTES, TIMEOUTS } from '../../shared/contract.js'
 import { localGpuModelKeyOf } from '../../shared/local-gpu-assets.js'
 import { readJsonBody, sendError, sendJson } from '../http.js'
@@ -265,7 +267,9 @@ export function createLocalGpuRoutes({
         try {
           const body = await readJsonBody(req, { maxBytes: 16 * 1024, strictObject: true })
           if (!loras) return sendError(res, 400, 'invalid_request', '当前模式不支持导入本地 LoRA')
-          const lora = await loras.importFile({ ...body, ctx })
+          const hfToken = typeof getHfToken === 'function' ? String(getHfToken() || '').trim() : ''
+          const civitaiApiKey = typeof getCivitaiApiKey === 'function' ? String(getCivitaiApiKey() || '').trim() : ''
+          const lora = await loras.importFile({ ...body, ctx, hfToken, civitaiApiKey })
           const cards = typeof loras.listCards === 'function' ? loras.listCards() : []
           sendJson(res, 200, { ok: true, lora, cards })
         } catch (error) {
@@ -365,6 +369,7 @@ export function createLocalGpuRoutes({
             )
           const hfToken = typeof getHfToken === 'function' ? String(getHfToken() || '').trim() : ''
           const civitaiApiKey = typeof getCivitaiApiKey === 'function' ? String(getCivitaiApiKey() || '').trim() : ''
+          const root = rootOf()
           const result = await inspectLoraUrlImpl(url, {
             declaredFamily: typeof body?.family === 'string' ? body.family : '',
             locale: body?.locale === 'en' ? 'en' : 'zh',
@@ -372,6 +377,8 @@ export function createLocalGpuRoutes({
             ctx,
             hfToken,
             civitaiApiKey,
+            aiCacheFile: root ? join(root, 'cache', 'lora-ai-cards.json') : '',
+            sha256: typeof body?.sha256 === 'string' ? body.sha256 : '',
             log,
           })
           if (!result.ok) {

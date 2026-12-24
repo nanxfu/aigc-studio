@@ -188,6 +188,22 @@ export function StyleSection({
     }
   }
 
+  async function updateRecipe(recipe) {
+    if (!recipe?.id || recipeState.busy) return
+    setRecipeState({ busy: true, message: '' })
+    try {
+      const res = await saveLoraRecipeAndCards(recipe)
+      if (res.ok) {
+        if (res.value) setRecipes(res.value)
+        setRecipeState({ busy: false, message: t('studio.style.recipeUpdated') })
+      } else {
+        setRecipeState({ busy: false, message: res.message || t('studio.style.recipeSaveFailed') })
+      }
+    } catch {
+      setRecipeState({ busy: false, message: t('studio.style.recipeSaveFailed') })
+    }
+  }
+
   async function removeRecipe(id) {
     if (!id || recipeState.busy) return
     setRecipeState({ busy: true, message: '' })
@@ -905,6 +921,7 @@ export function StyleSection({
         onApplyCard={applyCard}
         onRemoveCard={removeCard}
         onSaveRecipe={saveCurrentRecipe}
+        onUpdateRecipe={updateRecipe}
         onRemoveRecipe={removeRecipe}
         onCatalogChanged={onCatalogChanged}
         onOpenSettings={onOpenSettings}
