@@ -27,6 +27,7 @@ import {
   parseLoraUrl,
   pinLoraSuggestions,
   readLoraHeader,
+  splitTriggerWords,
   styleLoraToActiveLoras,
   tagFrequencyOf,
 } from '../shared/lora-card.js'
@@ -927,6 +928,40 @@ await check('只收纳 LoRA：拒绝非 LoRA 资产并拦截 HF 底座文件头'
   )
   assert.equal(rejected.ok, false)
   assert.equal(rejected.reason, 'not_lora')
+})
+
+await check('splitTriggerWords：仅在括号层级为 0 时拆逗号，避免拆碎模板备选词', () => {
+  assert.deepEqual(
+    splitTriggerWords([
+      'Medium Pectoral Muscles.',
+      'Large Pectoral Muscle. Big Pectoral Muscles.',
+      'His chest size is (AVGMALECHST, MALECHEST-AVERAGE, AVERAGEMALECHESTPECTORALSIZE)',
+      'His Chest Size is (Medium Chest Pectorals, MEDMALECHST, MALECHEST-MEDIUM, MEDIUMMALECHESTPECTORALSIZE)',
+      'His chest size is (Oversized, OVRSZDMLECHST, EXTRA)',
+    ]),
+    [
+      'Medium Pectoral Muscles.',
+      'Large Pectoral Muscle. Big Pectoral Muscles.',
+      'His chest size is (AVGMALECHST, MALECHEST-AVERAGE, AVERAGEMALECHESTPECTORALSIZE)',
+      'His Chest Size is (Medium Chest Pectorals, MEDMALECHST, MALECHEST-MEDIUM, MEDIUMMALECHESTPECTORALSIZE)',
+      'His chest size is (Oversized, OVRSZDMLECHST, EXTRA)',
+    ],
+  )
+  // 顶层英文/中文逗号正常拆分，嵌套 () / [] / {} / （） 内逗号保留
+  assert.deepEqual(
+    splitTriggerWords(['alpha, beta，(gamma, delta), [eps, zeta], {eta, theta}，（中, 括）']),
+    ['alpha', 'beta', '(gamma, delta)', '[eps, zeta]', '{eta, theta}', '（中, 括）'],
+  )
+  // 未闭合左括号后不误拆；孤立右括号不破坏后续顶层拆分
+  assert.deepEqual(
+    splitTriggerWords(['one, (two, three', 'four), five']),
+    ['one', '(two, three', 'four)', 'five'],
+  )
+  // 大小写不敏感去重并保留首次大小写、过滤非字符串、尊重 limit
+  assert.deepEqual(
+    splitTriggerWords([null, '  TAG_A , tag_a , TAG_B , TAG_C '], 2),
+    ['TAG_A', 'TAG_B'],
+  )
 })
 
 summary()

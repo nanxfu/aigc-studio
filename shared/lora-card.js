@@ -280,6 +280,53 @@ export function stripHtmlToText(raw, limit = 4000) {
     .slice(0, limit)
 }
 
+/** 仅在括号/方括号/花括号层级为 0 时按逗号切分，避免拆碎模板词如 `chest is (A, B, C)`。 */
+function splitTopLevelCommas(raw) {
+  const parts = []
+  let start = 0
+  let paren = 0
+  let bracket = 0
+  let brace = 0
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i]
+    if (ch === '(' || ch === '（') paren += 1
+    else if (ch === ')' || ch === '）') paren = Math.max(0, paren - 1)
+    else if (ch === '[' || ch === '【') bracket += 1
+    else if (ch === ']' || ch === '】') bracket = Math.max(0, bracket - 1)
+    else if (ch === '{') brace += 1
+    else if (ch === '}') brace = Math.max(0, brace - 1)
+    else if ((ch === ',' || ch === '，') && paren === 0 && bracket === 0 && brace === 0) {
+      parts.push(raw.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(raw.slice(start))
+  return parts
+}
+
+/**
+ * 切分、去空白并大小写不敏感去重触发词列表（原词锁定，不截断、不改写）。
+ * 括号内的逗号会被保留在同一条目中，防止把同组备选词拆成残缺片段。
+ */
+export function splitTriggerWords(sources, limit = 0) {
+  if (!Array.isArray(sources)) return []
+  const merged = []
+  const seen = new Set()
+  for (const raw of sources) {
+    if (typeof raw !== 'string') continue
+    for (const part of splitTopLevelCommas(raw)) {
+      const word = part.trim()
+      if (!word) continue
+      const key = word.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      merged.push(word)
+      if (limit > 0 && merged.length >= limit) return merged
+    }
+  }
+  return merged
+}
+
 /** 去重并规范化触发词列表（只做去空白，严守原词锁定原则，绝不做近义词改写）。 */
 function dedupeExactTerms(lists, limit = MAX_TRIGGERS) {
   const seen = new Set()
@@ -473,15 +520,7 @@ export function civitaiVersionToCard(versionPayload, modelPayload = null) {
   const rawTrainedWords = Array.isArray(versionPayload.trainedWords)
     ? versionPayload.trainedWords
     : []
-  const splitWords = []
-  for (const entry of rawTrainedWords) {
-    if (typeof entry !== 'string') continue
-    for (const part of entry.split(',')) {
-      const cleaned = part.trim()
-      if (cleaned) splitWords.push(cleaned)
-    }
-  }
-  const triggers = dedupeExactTerms([splitWords], MAX_TRIGGERS)
+  const triggers = dedupeExactTerms([splitTriggerWords(rawTrainedWords)], MAX_TRIGGERS)
 
   const modelId = String(versionPayload.modelId ?? modelInfo.id ?? '').trim()
   const versionId = String(versionPayload.id ?? '').trim()

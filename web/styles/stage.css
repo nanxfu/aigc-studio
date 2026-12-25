@@ -4894,7 +4894,7 @@
   padding: 8px 10px;
   border-radius: 10px;
   border: 1px solid var(--ofs-hairline);
-  background: var(--ofs-surface-2, rgba(255, 255, 255, 0.04));
+  background: var(--ofs-sunken);
 }
 
 .ofs-inspire-lora-name {
@@ -4919,13 +4919,13 @@
   padding: 8px;
   border-radius: 12px;
   border: 1px solid var(--ofs-hairline);
-  background: var(--ofs-surface-2, rgba(255, 255, 255, 0.04));
+  background: var(--ofs-sunken);
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
 .ofs-inspire-res-card:hover {
-  border-color: var(--ofs-hairline-strong, rgba(255, 255, 255, 0.16));
-  background: var(--ofs-surface-3, rgba(255, 255, 255, 0.06));
+  border-color: color-mix(in oklab, var(--ofs-ink) 20%, transparent);
+  background: color-mix(in oklab, var(--ofs-ink) 4%, var(--ofs-sunken));
 }
 
 .ofs-inspire-res-poster {
@@ -4937,7 +4937,7 @@
   border-radius: 8px;
   overflow: hidden;
   border: 1px solid var(--ofs-hairline);
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--ofs-mat);
   cursor: pointer;
 }
 
@@ -4948,7 +4948,7 @@
   background: linear-gradient(
     90deg,
     transparent 0%,
-    rgba(255, 255, 255, 0.08) 50%,
+    color-mix(in oklab, var(--ofs-ink) 8%, transparent) 50%,
     transparent 100%
   );
   animation: ofs-inspire-res-shimmer 1.3s ease-in-out infinite;
@@ -5021,8 +5021,8 @@
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
   color: var(--ofs-ink);
-  background: rgba(255, 255, 255, 0.09);
-  border: 1px solid var(--ofs-hairline);
+  background: var(--ofs-accent-soft);
+  border: 1px solid var(--ofs-accent-soft-border);
 }
 
 .ofs-inspire-res-meta {
@@ -5047,32 +5047,35 @@
   border-radius: 999px;
   font-size: 10px;
   color: var(--ofs-ink-2);
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--ofs-hairline);
+  background: var(--ofs-sunken);
+  border: 1px solid var(--ofs-sunken-border);
 }
 
 .ofs-inspire-res-triggers {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
   min-width: 0;
 }
 
 .ofs-inspire-res-trigger {
+  appearance: none;
   display: inline-flex;
   align-items: center;
   gap: 3px;
   max-width: 100%;
   min-width: 0;
-  padding: 1px 6px;
+  padding: 2px 7px;
   border-radius: 6px;
-  border: 1px solid var(--ofs-hairline);
-  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--ofs-sunken-border);
+  background: var(--ofs-sunken);
   color: var(--ofs-ink-2);
+  font: inherit;
   font-size: 10.5px;
   line-height: 1.4;
   cursor: pointer;
   overflow: hidden;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
 }
 
 .ofs-inspire-res-trigger > span {
@@ -5088,7 +5091,8 @@
 
 .ofs-inspire-res-triggers.is-expanded .ofs-inspire-res-trigger {
   align-items: flex-start;
-  padding: 3px 8px;
+  padding: 3px 9px;
+  font-size: 11px;
   text-align: left;
   white-space: normal;
   overflow-wrap: anywhere;
@@ -5109,12 +5113,92 @@
 
 .ofs-inspire-res-trigger:hover {
   color: var(--ofs-ink);
-  border-color: var(--ofs-hairline-strong, rgba(255, 255, 255, 0.2));
+  border-color: color-mix(in oklab, var(--ofs-ink) 26%, transparent);
+  background: color-mix(in oklab, var(--ofs-ink) 5%, var(--ofs-sunken));
+}
+
+.ofs-inspire-res-trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
 }
 
 .ofs-inspire-res-trigger.is-copied {
-  color: var(--ofs-ok, #3fb950);
-  border-color: var(--ofs-ok, #3fb950);
+  color: var(--ofs-ok);
+  border-color: color-mix(in oklab, var(--ofs-ok) 45%, transparent);
+  background: var(--ofs-ok-soft);
+}
+
+.ofs-inspire-res-trigger-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ofs-inspire-res-trigger-row {
+  appearance: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ofs-sunken-border);
+  background: var(--ofs-sunken);
+  color: var(--ofs-ink-2);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.ofs-inspire-res-trigger-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.ofs-inspire-res-trigger-row-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+  border-radius: 4px;
+  color: var(--ofs-ink-3);
+  transition: color 140ms ease;
+}
+
+.ofs-inspire-res-trigger-row:hover {
+  color: var(--ofs-ink);
+  border-color: color-mix(in oklab, var(--ofs-ink) 26%, transparent);
+  background: color-mix(in oklab, var(--ofs-ink) 5%, var(--ofs-sunken));
+}
+
+.ofs-inspire-res-trigger-row:hover .ofs-inspire-res-trigger-row-icon {
+  color: var(--ofs-ink);
+}
+
+.ofs-inspire-res-trigger-row:focus-visible {
+  outline: none;
+  box-shadow: var(--ofs-focus-ring);
+}
+
+.ofs-inspire-res-trigger-row.is-copied {
+  color: var(--ofs-ink);
+  border-color: color-mix(in oklab, var(--ofs-ok) 45%, transparent);
+  background: var(--ofs-ok-soft);
+}
+
+.ofs-inspire-res-trigger-row.is-copied .ofs-inspire-res-trigger-row-icon {
+  color: var(--ofs-ok);
 }
 
 .ofs-inspire-res-actions {
@@ -5141,7 +5225,7 @@
 
 .ofs-inspire-res-detail-btn:hover {
   color: var(--ofs-ink);
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--ofs-sunken);
 }
 
 .ofs-inspire-res-ext {
@@ -5158,7 +5242,7 @@
 
 .ofs-inspire-res-ext:hover {
   color: var(--ofs-ink);
-  background: rgba(255, 255, 255, 0.06);
+  background: var(--ofs-sunken);
   border-color: var(--ofs-hairline);
 }
 
@@ -5224,7 +5308,7 @@
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--ofs-hairline);
-  background: rgba(0, 0, 0, 0.28);
+  background: var(--ofs-mat);
   aspect-ratio: 4 / 3;
 }
 
@@ -5285,7 +5369,7 @@
   border-radius: 7px;
   overflow: hidden;
   border: 2px solid transparent;
-  background: rgba(255, 255, 255, 0.05);
+  background: var(--ofs-mat);
   cursor: pointer;
   opacity: 0.72;
   transition: opacity 140ms ease, border-color 140ms ease;
@@ -5297,7 +5381,7 @@
 }
 
 .ofs-inspire-res-thumb-btn.is-active {
-  border-color: var(--ofs-accent, #7c9cff);
+  border-color: var(--ofs-accent);
 }
 
 .ofs-inspire-res-thumb-btn img {
@@ -5341,7 +5425,7 @@
   padding: 8px 6px;
   border-radius: 10px;
   border: 1px solid var(--ofs-hairline);
-  background: var(--ofs-surface-2, rgba(255, 255, 255, 0.04));
+  background: var(--ofs-sunken);
 }
 
 .ofs-inspire-res-stat strong {

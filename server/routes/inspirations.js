@@ -68,7 +68,11 @@ export function createInspirationRoutes({
     {
       name: 'inspirationBookmarks',
       path: ROUTES.inspirationBookmarks.path,
-      method: ROUTES.inspirationBookmarks.method,
+      method: [
+        ROUTES.inspirationBookmarks.method,
+        ROUTES.inspirationBookmarkSave.method,
+        ROUTES.inspirationBookmarkDelete.method,
+      ],
       async handler(req, res) {
         const url = new URL(req.url || '/', 'http://127.0.0.1')
         if (req.method === ROUTES.inspirationBookmarks.method) {
@@ -132,7 +136,7 @@ export function createInspirationRoutes({
     {
       name: 'inspirationBookmarkThumb',
       path: ROUTES.inspirationBookmarkThumb.path,
-      method: ROUTES.inspirationBookmarkThumb.method,
+      method: ['GET', 'HEAD'],
       async handler(req, res) {
         if (req.method !== 'GET' && req.method !== 'HEAD') {
           methodNotAllowed(res, 'GET, HEAD')

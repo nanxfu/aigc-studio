@@ -22,6 +22,7 @@ import {
   normalizeInspirationType,
   validInspirationItems,
 } from '../shared/inspiration-cache.js'
+import { splitTriggerWords } from '../shared/lora-card.js'
 import { createSerialQueue, writeFileAtomic } from './fs-atomic.js'
 
 const CIVITAI_IMAGES_ENDPOINT = 'https://civitai.com/api/v1/images'
@@ -64,6 +65,7 @@ function readPositiveNumber(value) {
 }
 
 function readFiniteNumber(value) {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null
   const n = Number(value)
   return Number.isFinite(n) ? n : null
 }
@@ -135,9 +137,9 @@ export function buildCivitaiSizedUrl(rawUrl, width) {
   return url
 }
 
-function extractCivitaiResources(raw, meta) {
-  const list = Array.isArray(meta?.civitaiResources) ? meta.civitaiResources : []
-  if (list.length === 0) return []
+export function normalizeInspirationResources(list, { fallbackBaseModel = '' } = {}) {
+  if (!Array.isArray(list) || list.length === 0) return []
+  const fallbackBase = typeof fallbackBaseModel === 'string' ? fallbackBaseModel.trim().slice(0, 60) : ''
   const out = []
   const seen = new Set()
   for (const entry of list) {
@@ -153,16 +155,12 @@ function extractCivitaiResources(raw, meta) {
     if (seen.has(key)) continue
     seen.add(key)
     const weight = readFiniteNumber(entry.weight)
-    const triggers = Array.isArray(entry.trainedWords)
-      ? Array.from(
-          new Set(
-            entry.trainedWords
-              .flatMap((t) => (typeof t === 'string' ? t.split(',') : []))
-              .map((t) => t.trim())
-              .filter(Boolean),
-          ),
-        ).slice(0, 12)
-      : []
+    const rawTriggers = Array.isArray(entry.trainedWords)
+      ? entry.trainedWords
+      : Array.isArray(entry.triggers)
+        ? entry.triggers
+        : []
+    const triggers = rawTriggers.length > 0 ? splitTriggerWords(rawTriggers, 12) : []
     out.push({
       type: rawType,
       modelVersionId: versionId,
@@ -170,16 +168,20 @@ function extractCivitaiResources(raw, meta) {
       versionName: typeof entry.versionName === 'string' ? entry.versionName.trim().slice(0, 80) : '',
       weight: weight !== null ? Math.round(weight * 100) / 100 : null,
       baseModel:
-        typeof entry.baseModel === 'string'
+        typeof entry.baseModel === 'string' && entry.baseModel.trim()
           ? entry.baseModel.trim().slice(0, 60)
-          : typeof raw.baseModel === 'string'
-            ? raw.baseModel.trim().slice(0, 60)
-            : '',
+          : fallbackBase,
       triggers,
     })
     if (out.length >= 16) break
   }
   return out
+}
+
+function extractCivitaiResources(raw, meta) {
+  return normalizeInspirationResources(meta?.civitaiResources, {
+    fallbackBaseModel: typeof raw?.baseModel === 'string' ? raw.baseModel : '',
+  })
 }
 
 /**
@@ -1084,14 +1086,7 @@ function normalizeCivitaiResourceDetail(
     : (typeof modelData?.type === 'string' ? modelData.type.trim() : '')
   const baseModel = typeof versionData?.baseModel === 'string' ? versionData.baseModel.trim() : ''
   const trainedWords = Array.isArray(versionData?.trainedWords)
-    ? Array.from(
-        new Set(
-          versionData.trainedWords
-            .flatMap((w) => (typeof w === 'string' ? w.split(',') : []))
-            .map((w) => w.trim())
-            .filter(Boolean),
-        ),
-      ).slice(0, 16)
+    ? splitTriggerWords(versionData.trainedWords, 16)
     : []
 
   const rawImages = Array.isArray(versionData?.images) ? versionData.images : []

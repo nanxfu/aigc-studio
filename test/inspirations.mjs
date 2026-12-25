@@ -11,6 +11,7 @@ import {
   buildCivitaiSizedUrl,
   clearInspirationsCache,
   createInspirationFeed,
+  createInspirationResourceCache,
   fetchInspirationFeed,
   matchesInspirationTerms,
   normalizeCivitaiItem,
@@ -25,6 +26,7 @@ import {
 } from '../web/logic/inspiration.js'
 import { customModelToPreset } from '../shared/custom-models.js'
 import { createInspirationRoutes } from '../server/routes/inspirations.js'
+import { registerRoutes } from '../server/route-kit.js'
 import { INSPIRATION_CACHE } from '../shared/inspiration-cache.js'
 import { createInspirationCache } from '../web/logic/inspirationCache.js'
 
@@ -1085,8 +1087,27 @@ test('createInspirationRoutes serves bookmark CRUD and cached thumb endpoints', 
   const bmRoute = routes.find((r) => r.name === 'inspirationBookmarks')
   const thumbRoute = routes.find((r) => r.name === 'inspirationBookmarkThumb')
   assert.ok(bmRoute && thumbRoute)
+  assert.deepEqual(bmRoute.method, ['GET', 'POST', 'DELETE'])
+  assert.deepEqual(thumbRoute.method, ['GET', 'HEAD'])
+
+  const registeredHandlers = new Map()
+  registerRoutes(
+    {
+      effect(fn) {
+        fn()
+      },
+      webServer: {
+        register({ path, handler }) {
+          registeredHandlers.set(path, handler)
+          return () => registeredHandlers.delete(path)
+        },
+      },
+    },
+    routes,
+  )
 
   function invokeRoute(route, { method = 'GET', url, body } = {}) {
+    const handler = registeredHandlers.get(route.path) || route.handler
     return new Promise((resolve) => {
       const req = new EventEmitter()
       req.method = method
@@ -1103,7 +1124,7 @@ test('createInspirationRoutes serves bookmark CRUD and cached thumb endpoints', 
           resolve({ status: this.statusCode, headers: this.headers, body: buf })
         },
       }
-      void route.handler(req, res)
+      void handler(req, res)
       if (body !== undefined) {
         req.emit('data', Buffer.from(JSON.stringify(body), 'utf8'))
       }
@@ -1555,4 +1576,104 @@ test('bookmarks list honors includeMode and client cache isolates AND/OR and rej
   assert.equal(reloaded.filters('image').includeMode, 'or')
   assert.equal(reloaded.read('Most Reactions', 'Month', 'image', 'sfw', 'oldtag', '', 'and'), null)
   assert.equal(reloaded.read('Most Reactions', 'Month', 'image', 'sfw', 'gay,realistic', '', 'or')?.items[0].id, 'o1')
+})
+
+test('resource detail and civitaiResources preserve parenthesized trigger phrases without mid-group truncation', async () => {
+  const trainedWords = [
+    'Medium Pectoral Muscles.',
+    'Large Pectoral Muscle. Big Pectoral Muscles.',
+    'Oversized pectoral muscle size.',
+    'His chest size is (AVGMALECHST, MALECHEST-AVERAGE, AVERAGEMALECHESTPECTORALSIZE)',
+    'His Chest Size is (Medium Chest Pectorals, MEDMALECHST, MALECHEST-MEDIUM, MEDIUMMALECHESTPECTORALSIZE)',
+    'His chest size is (Large Male Chest Pectorals, LARGEMALECHESTPECTORALSIZE, LRGMALECHST, MALECHEST-Large)',
+    'His chest size is (Oversized, OVRSZDMLECHST, OVERSIZEDMALECHESTPECTORALSIZE)',
+  ]
+
+  const item = normalizeCivitaiItem({
+    id: 2002,
+    type: 'image',
+    nsfw: false,
+    nsfwLevel: 'None',
+    url: 'https://image.civitai.com/x/y/original=true/y.jpeg',
+    meta: {
+      prompt: 'portrait',
+      civitaiResources: [
+        { type: 'lora', modelVersionId: 889900, modelName: 'Chest Slider', trainedWords },
+      ],
+    },
+  })
+  assert.deepEqual(item.resources[0].triggers, trainedWords)
+
+  const resCache = createInspirationResourceCache()
+  const fetchImpl = async (url) => {
+    if (url.includes('/api/v1/model-versions/')) {
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return {
+            id: 889900,
+            modelId: 42,
+            name: 'v1',
+            baseModel: 'SDXL',
+            trainedWords,
+            model: { name: 'Chest Slider', type: 'LORA' },
+            images: [],
+          }
+        },
+      }
+    }
+    return {
+      ok: true,
+      status: 200,
+      async json() {
+        return { id: 42, name: 'Chest Slider', type: 'LORA', creator: { username: 'author' } }
+      },
+    }
+  }
+  const { resource } = await resCache.fetch({ versionId: '889900', rating: 'sfw', fetchImpl })
+  assert.deepEqual(resource.trainedWords, trainedWords)
+})
+
+test('bookmarks persist and reload associated LoRA and checkpoint resources', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'aigc-inspire-bm-res-'))
+  const file = join(dir, 'bookmarks.json')
+  const store = createInspirationBookmarks({ file, thumbDir: join(dir, 'thumbs') })
+  const resources = [
+    {
+      type: 'lora',
+      modelVersionId: '3416753',
+      modelName: "Improved Men's Pectorals & Chest Definition",
+      versionName: 'MOSS v1.0',
+      weight: 0.85,
+      baseModel: 'MOSS Image',
+      triggers: [
+        'His chest size is (AVGMALECHST, MALECHEST-AVERAGE, AVERAGEMALECHESTPECTORALSIZE)',
+      ],
+    },
+    {
+      type: 'checkpoint',
+      modelVersionId: '112233',
+      modelName: 'BaseModel',
+      versionName: '',
+      weight: null,
+      baseModel: 'MOSS Image',
+      triggers: [],
+    },
+  ]
+
+  await store.add({
+    id: '555001',
+    mediaType: 'image',
+    rating: 'nsfw',
+    originalUrl: 'https://image.civitai.com/x/y/original=true/y.jpeg',
+    prompt: 'portrait study',
+    baseModel: 'MOSS Image',
+    resources,
+  })
+
+  const reloaded = createInspirationBookmarks({ file, thumbDir: join(dir, 'thumbs') })
+  const listed = await reloaded.list({ mediaType: 'image', rating: 'nsfw' })
+  assert.equal(listed.items.length, 1)
+  assert.deepEqual(listed.items[0].resources, resources)
 })

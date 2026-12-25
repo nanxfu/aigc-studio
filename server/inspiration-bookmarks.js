@@ -17,7 +17,11 @@ import {
   normalizeInspirationType,
 } from '../shared/inspiration-cache.js'
 import { createSerialQueue, writeFileAtomic } from './fs-atomic.js'
-import { matchesInspirationTerms, normalizeFilterTerms } from './inspirations.js'
+import {
+  matchesInspirationTerms,
+  normalizeFilterTerms,
+  normalizeInspirationResources,
+} from './inspirations.js'
 
 const BOOKMARKS_VERSION = 1
 const MAX_BOOKMARKS = 2000
@@ -107,6 +111,9 @@ export function normalizeBookmarkItem(raw, { now = Date.now, preserveBookmarkedA
     if (tags.length >= 40) break
   }
 
+  const baseModel = typeof raw.baseModel === 'string' ? raw.baseModel.trim() : ''
+  const resources = normalizeInspirationResources(raw.resources, { fallbackBaseModel: baseModel })
+
   const savedAt = readPositiveInt(preserveBookmarkedAt, null)
     ?? readPositiveInt(raw.bookmarkedAt, null)
     ?? now()
@@ -126,8 +133,9 @@ export function normalizeBookmarkItem(raw, { now = Date.now, preserveBookmarkedA
     prompt,
     negativePrompt: typeof raw.negativePrompt === 'string' ? raw.negativePrompt.trim() : '',
     tags,
-    baseModel: typeof raw.baseModel === 'string' ? raw.baseModel.trim() : '',
+    baseModel,
     modelName: typeof raw.modelName === 'string' ? raw.modelName.trim() : '',
+    ...(resources.length > 0 ? { resources } : {}),
     steps: readPositiveInt(raw.steps, null),
     cfgScale: readFiniteNumber(raw.cfgScale),
     sampler: typeof raw.sampler === 'string' ? raw.sampler.trim() : '',

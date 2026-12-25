@@ -9,6 +9,7 @@
 
 import React from 'react'
 
+import { splitTriggerWords } from '../../../shared/lora-card.js'
 import { useInspirationResourceQuery } from '../../query/useInspirationQueries.ts'
 import { formatText } from '../../logic/format.js'
 import { Icon } from '../icons.jsx'
@@ -26,21 +27,12 @@ function buildFallbackPageUrl(versionId, rating) {
   return `${origin}/models?modelVersionId=${encodeURIComponent(String(versionId))}`
 }
 
-function splitTriggerWords(sources, limit = 0) {
-  const merged = []
-  const seen = new Set()
-  for (const raw of sources) {
-    if (typeof raw !== 'string') continue
-    for (const part of raw.split(',')) {
-      const word = part.trim()
-      const key = word.toLowerCase()
-      if (!word || seen.has(key)) continue
-      seen.add(key)
-      merged.push(word)
-      if (limit > 0 && merged.length >= limit) return merged
-    }
-  }
-  return merged
+function isLongTriggerWord(word) {
+  if (typeof word !== 'string') return false
+  if (word.length > 32) return true
+  if (/[([（【{][^)\]}）】]*[,，]/.test(word)) return true
+  if (/\.\s+\S/.test(word)) return true
+  return false
 }
 
 function useCopyFeedback() {
@@ -268,6 +260,10 @@ export function InspirationResourceDetailView({
       ...(Array.isArray(resource?.triggers) ? resource.triggers : []),
     ])
   }, [effectiveDetail?.trainedWords, resource?.triggers])
+  const useTriggerRows = React.useMemo(
+    () => triggers.some(isLongTriggerWord),
+    [triggers],
+  )
 
   const stats = effectiveDetail?.stats || {}
   const statItems = [
@@ -417,23 +413,47 @@ export function InspirationResourceDetailView({
                 </span>
               </button>
             </div>
-            <div className="ofs-inspire-res-triggers is-expanded">
-              {triggers.map((word) => {
-                const isCopied = copiedKey === word
-                return (
-                  <button
-                    key={word}
-                    type="button"
-                    className={`ofs-inspire-res-trigger${isCopied ? ' is-copied' : ''}`}
-                    onClick={() => copy(word, word)}
-                    title={word}
-                  >
-                    {isCopied ? <Icon name="check" size={10} /> : null}
-                    <span>{isCopied ? t('studio.inspire.resourceCopied') : word}</span>
-                  </button>
-                )
-              })}
-            </div>
+            {useTriggerRows ? (
+              <div className="ofs-inspire-res-trigger-list">
+                {triggers.map((word) => {
+                  const isCopied = copiedKey === word
+                  const copiedLabel = t('studio.inspire.resourceCopied')
+                  return (
+                    <button
+                      key={word}
+                      type="button"
+                      className={`ofs-inspire-res-trigger-row${isCopied ? ' is-copied' : ''}`}
+                      onClick={() => copy(word, word)}
+                      title={isCopied ? copiedLabel : word}
+                      aria-label={isCopied ? `${word} (${copiedLabel})` : word}
+                    >
+                      <span className="ofs-inspire-res-trigger-row-text">{word}</span>
+                      <span className="ofs-inspire-res-trigger-row-icon" aria-hidden="true">
+                        <Icon name={isCopied ? 'check' : 'copy'} size={12} />
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="ofs-inspire-res-triggers is-expanded">
+                {triggers.map((word) => {
+                  const isCopied = copiedKey === word
+                  return (
+                    <button
+                      key={word}
+                      type="button"
+                      className={`ofs-inspire-res-trigger${isCopied ? ' is-copied' : ''}`}
+                      onClick={() => copy(word, word)}
+                      title={word}
+                    >
+                      {isCopied ? <Icon name="check" size={10} /> : null}
+                      <span>{isCopied ? t('studio.inspire.resourceCopied') : word}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </div>
         ) : null}
 
