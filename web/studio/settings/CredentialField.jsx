@@ -1,7 +1,7 @@
 import React from 'react'
 
 /** 已保存的凭据只显示状态；更换时才展开输入，原值从不回传到界面。 */
-export function CredentialField({ t, label, configured, value, clearPending, onChange, onClear, placeholder, savedLabel, clearLabel, pendingLabel, hint, link = null, savedView = null, focusInput = false }) {
+export function CredentialField({ t, label, configured, value, clearPending, onChange, onClear, placeholder, savedLabel, clearLabel, pendingLabel, hint, link = null, savedView = null, focusInput = false, onBlur, onPaste }) {
   const [editing, setEditing] = React.useState(focusInput)
   const previousView = React.useRef(savedView)
   const inputRef = React.useRef(null)
@@ -47,6 +47,8 @@ export function CredentialField({ t, label, configured, value, clearPending, onC
             value={value}
             placeholder={placeholder}
             onChange={(event) => onChange(event.target.value)}
+            onBlur={onBlur}
+            onPaste={onPaste}
           />
           {hint ? <small className="ofs-settings-hint">{hint}</small> : null}
         </>

@@ -168,6 +168,7 @@ export function SettingsDrawer(props) {
   const [workerProbing, setWorkerProbing] = React.useState(false)
   const [saladProbe, setSaladProbe] = React.useState(null)
   const [saladProbing, setSaladProbing] = React.useState(false)
+  const saladProbeSeqRef = React.useRef(0)
   const [vastPreview, setVastPreview] = React.useState(defaultVastPreview)
   const [vastPreviewing, setVastPreviewing] = React.useState(false)
   const [localGpuProbe, setLocalGpuProbe] = React.useState(null)
@@ -344,7 +345,13 @@ export function SettingsDrawer(props) {
   function patchSaladForm(patch) {
     setSaveError(null)
     setSaladForm((previous) => (previous ? { ...previous, ...patch } : previous))
-    setSaladProbe(null)
+    const connectionChanged =
+      'org' in patch || 'project' in patch || 'apiKey' in patch || 'clearApiKey' in patch
+    if (connectionChanged) {
+      saladProbeSeqRef.current += 1
+      setSaladProbing(false)
+      setSaladProbe(null)
+    }
   }
 
   function patchVastForm(patch) {
@@ -448,13 +455,21 @@ export function SettingsDrawer(props) {
   }
 
   /** Salad 连接测试：可用未保存的 Key / org / project，只读查询配额。 */
-  async function testSalad() {
-    if (!saladForm || saladProbeMutation.isPending) return
+  async function testSalad(override = null) {
+    if (!saladForm) return
+    const nextOrg = override && typeof override.org === 'string' ? override.org : saladForm.org
+    const nextProject =
+      override && typeof override.project === 'string' ? override.project : saladForm.project
+    const nextApiKey =
+      override && typeof override.apiKey === 'string' ? override.apiKey : saladForm.apiKey
+    const seq = saladProbeSeqRef.current + 1
+    saladProbeSeqRef.current = seq
     setSaladProbing(true)
     setSaladProbe(null)
     const result = await saladProbeMutation
-      .mutateAsync({ apiKey: saladForm.apiKey, org: saladForm.org, project: saladForm.project })
+      .mutateAsync({ apiKey: nextApiKey, org: nextOrg, project: nextProject })
       .catch((cause) => ({ probe: null, failure: normalizeError(cause, 'remote_error') }))
+    if (saladProbeSeqRef.current !== seq) return
     setSaladProbing(false)
     if (result.probe) {
       setSaladProbe(result.probe)
@@ -642,7 +657,7 @@ export function SettingsDrawer(props) {
     const appPatches = [
       workerDirty ? { patch: workerPatch, apply: (next) => { setAppView(next); setWorkerForm(workerFormOf(next)); setWorkerProbe(null) } } : null,
       imageApiDirty ? { patch: imageApiPatch, apply: (next) => { setAppView(next); setImageApiForm(imageApiFormOf(next)) } } : null,
-      saladDirty ? { patch: saladPatch, apply: (next) => { setAppView(next); setSaladForm(saladFormOf(next)); setSaladProbe(null) } } : null,
+      saladDirty ? { patch: saladPatch, apply: (next) => { saladProbeSeqRef.current += 1; setAppView(next); setSaladForm(saladFormOf(next)); setSaladProbing(false); setSaladProbe(null) } } : null,
       vastDirty ? { patch: vastPatch, apply: (next) => { setAppView(next); setVastForm(vastFormOf(next)); setVastPreview(null) } } : null,
     ].filter(Boolean)
 

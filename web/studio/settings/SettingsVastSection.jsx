@@ -144,10 +144,13 @@ function SegmentBar({ segments, labelOf, className = '' }) {
 
 export function SettingsVastSection({ t, form, view, preview, previewing, onPatch, onPreview }) {
   const [draggingBudget, setDraggingBudget] = React.useState(false)
+  const [strategyExpanded, setStrategyExpanded] = React.useState(false)
   if (!form) return null
   const configured = Boolean(view && view.hasApiKey)
   const previewOk = Boolean(preview && preview.ok === true)
   const previewFailed = Boolean(preview && preview.ok === false)
+  const showStrategy = configured || previewOk || strategyExpanded
+  const canCollapseStrategy = !configured && !previewOk && strategyExpanded
   const previewError = previewFailed && preview.error ? errorText(t, preview.error) : ''
   const hint = preview && preview.hint ? preview.hint : null
   const candidates = previewOk && Array.isArray(preview.candidates) ? preview.candidates : []
@@ -222,156 +225,189 @@ export function SettingsVastSection({ t, form, view, preview, previewing, onPatc
         }
       />
 
-      <section className="ofs-vast-block">
-        <div className="ofs-settings-label-row">
-          <div className="ofs-settings-inline">
-            <span className="ofs-settings-label">{t('studio.settings.vast.preference')}</span>
-            <Tooltip text={t('studio.settings.vast.preferenceTip')} side="bottom" />
-          </div>
-        </div>
-        <div
-          className="ofs-settings-options is-grid is-trio"
-          role="radiogroup"
-          aria-label={t('studio.settings.vast.preference')}
-        >
-          {PREFERENCE_IDS.map((id) => (
-            <label
-              key={id}
-              className={`ofs-settings-option is-stacked${form.preference === id ? ' is-on' : ''}`}
+      {showStrategy ? (
+        <>
+          <section className="ofs-vast-block">
+            <div className="ofs-settings-label-row">
+              <div className="ofs-settings-inline">
+                <span className="ofs-settings-label">{t('studio.settings.vast.preference')}</span>
+                <Tooltip text={t('studio.settings.vast.preferenceTip')} side="bottom" />
+              </div>
+              {canCollapseStrategy ? (
+                <button
+                  type="button"
+                  className="ofs-settings-text-btn"
+                  onClick={() => setStrategyExpanded(false)}
+                >
+                  {t('studio.settings.vast.strategyCollapse')}
+                </button>
+              ) : null}
+            </div>
+            <div
+              className="ofs-settings-options is-grid is-trio"
+              role="radiogroup"
+              aria-label={t('studio.settings.vast.preference')}
             >
-              <input
-                type="radio"
-                name="ofs-vast-preference"
-                value={id}
-                checked={form.preference === id}
-                onChange={() => onPatch({ preference: id })}
-              />
-              <span className="ofs-settings-option-title">
-                <span>{t(`studio.settings.vast.preference.${id}`)}</span>
-                {id === VAST.defaultPreference ? (
-                  <span className="ofs-settings-block-badge">
-                    {t('studio.settings.vast.recommended')}
+              {PREFERENCE_IDS.map((id) => (
+                <label
+                  key={id}
+                  className={`ofs-settings-option is-stacked${form.preference === id ? ' is-on' : ''}`}
+                >
+                  <input
+                    type="radio"
+                    name="ofs-vast-preference"
+                    value={id}
+                    checked={form.preference === id}
+                    onChange={() => onPatch({ preference: id })}
+                  />
+                  <span className="ofs-settings-option-title">
+                    <span>{t(`studio.settings.vast.preference.${id}`)}</span>
+                    {id === VAST.defaultPreference ? (
+                      <span className="ofs-settings-block-badge">
+                        {t('studio.settings.vast.recommended')}
+                      </span>
+                    ) : null}
                   </span>
-                ) : null}
-              </span>
-              <span className="ofs-settings-option-hint">
-                {t(`studio.settings.vast.preference.${id}.hint`)}
-              </span>
-            </label>
-          ))}
-        </div>
-      </section>
+                  <span className="ofs-settings-option-hint">
+                    {t(`studio.settings.vast.preference.${id}.hint`)}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </section>
 
-      <section className="ofs-vast-block">
-        <div className="ofs-settings-label-row">
-          <div className="ofs-settings-inline">
-            <span className="ofs-settings-label">{t('studio.settings.vast.sessionMode')}</span>
-            <Tooltip text={t('studio.settings.vast.sessionModeTip')} side="bottom" />
-          </div>
-        </div>
-        <div
-          className="ofs-settings-options is-grid is-trio"
-          role="radiogroup"
-          aria-label={t('studio.settings.vast.sessionMode')}
-        >
-          {SESSION_MODE_IDS.map((id) => (
-            <label
-              key={id}
-              className={`ofs-settings-option is-stacked${form.sessionMode === id ? ' is-on' : ''}`}
+          <section className="ofs-vast-block">
+            <div className="ofs-settings-label-row">
+              <div className="ofs-settings-inline">
+                <span className="ofs-settings-label">{t('studio.settings.vast.sessionMode')}</span>
+                <Tooltip text={t('studio.settings.vast.sessionModeTip')} side="bottom" />
+              </div>
+            </div>
+            <div
+              className="ofs-settings-options is-grid is-trio"
+              role="radiogroup"
+              aria-label={t('studio.settings.vast.sessionMode')}
             >
-              <input
-                type="radio"
-                name="ofs-vast-session"
-                value={id}
-                checked={form.sessionMode === id}
-                onChange={() => onPatch({ sessionMode: id })}
-              />
-              <span className="ofs-settings-option-title">
-                <span>{t(`studio.settings.vast.sessionMode.${id}`)}</span>
-              </span>
-              <span className="ofs-settings-option-hint">
-                {t(`studio.settings.vast.sessionMode.${id}.hint`)}
-              </span>
-            </label>
-          ))}
-        </div>
-        <div className="ofs-vast-weights">
-          <div className="ofs-vast-weights-head">
-            <span>{t('studio.settings.vast.effectiveWeights')}</span>
-            <span className="ofs-vast-readout">
-              {formatText(t('studio.settings.vast.amortize'), {
-                duration: hoursText(t, sessionHours),
-              })}
+              {SESSION_MODE_IDS.map((id) => (
+                <label
+                  key={id}
+                  className={`ofs-settings-option is-stacked${form.sessionMode === id ? ' is-on' : ''}`}
+                >
+                  <input
+                    type="radio"
+                    name="ofs-vast-session"
+                    value={id}
+                    checked={form.sessionMode === id}
+                    onChange={() => onPatch({ sessionMode: id })}
+                  />
+                  <span className="ofs-settings-option-title">
+                    <span>{t(`studio.settings.vast.sessionMode.${id}`)}</span>
+                  </span>
+                  <span className="ofs-settings-option-hint">
+                    {t(`studio.settings.vast.sessionMode.${id}.hint`)}
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="ofs-vast-weights">
+              <div className="ofs-vast-weights-head">
+                <span>{t('studio.settings.vast.effectiveWeights')}</span>
+                <span className="ofs-vast-readout">
+                  {formatText(t('studio.settings.vast.amortize'), {
+                    duration: hoursText(t, sessionHours),
+                  })}
+                </span>
+              </div>
+              <SegmentBar segments={segments} labelOf={weightOf} className="is-weights" />
+              <ul className="ofs-vast-legend">
+                {segments.map((segment) => (
+                  <li key={segment.key} data-k={segment.key}>
+                    <i className="ofs-vast-swatch" data-k={segment.key} aria-hidden="true" />
+                    <span>{weightOf(segment.key)}</span>
+                    <b>{Math.round(segment.share)}%</b>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <p className="ofs-settings-muted">{t('studio.settings.vast.sessionModeHint')}</p>
+          </section>
+
+          <section className="ofs-vast-block">
+            <div className="ofs-settings-label-row">
+              <div className="ofs-settings-inline">
+                <span className="ofs-settings-label">{t('studio.settings.vast.budget')}</span>
+                <Tooltip text={t('studio.settings.vast.budgetTip')} side="bottom" />
+              </div>
+              <span className="ofs-vast-readout">{money(form.maxHourlyBudget)}/h</span>
+            </div>
+            <div className="ofs-vast-budget">
+              <div
+                className={`ofs-step-slider-wrap ofs-vast-slider${draggingBudget ? ' is-dragging' : ''}`}
+                style={{ '--ofs-step-pct': `${sliderPct}%` }}
+              >
+                <div className="ofs-step-track" aria-hidden="true">
+                  <div className="ofs-step-track-fill" />
+                  <span className="ofs-step-knob" />
+                </div>
+                <input
+                  className="ofs-step-slider"
+                  type="range"
+                  min={scaleMin}
+                  max={scaleMax}
+                  step={BUDGET_STEP}
+                  value={Math.min(Math.max(budgetValue, scaleMin), scaleMax)}
+                  aria-label={t('studio.settings.vast.budget')}
+                  onPointerDown={() => setDraggingBudget(true)}
+                  onPointerUp={() => setDraggingBudget(false)}
+                  onPointerCancel={() => setDraggingBudget(false)}
+                  onBlur={() => setDraggingBudget(false)}
+                  onChange={(event) => onPatch({ maxHourlyBudget: Number(event.target.value) })}
+                />
+              </div>
+              <div className="ofs-vast-market">
+                <div className="ofs-vast-market-axis" aria-hidden="true">
+                  {priceDots.map((dot) => (
+                    <span
+                      key={dot.key}
+                      className={`ofs-vast-market-dot${dot.price <= budgetValue ? ' is-in' : ''}`}
+                      style={{ left: `${positionOf(dot.price)}%` }}
+                      title={dot.gpuName ? `${dot.gpuName} · ${money(dot.price)}/h` : `${money(dot.price)}/h`}
+                    />
+                  ))}
+                  <span className="ofs-vast-market-cap" style={{ left: `${sliderPct}%` }} />
+                </div>
+                <div className="ofs-vast-market-edges" aria-hidden="true">
+                  <span className="ofs-vast-market-edge">{money(scaleMin)}</span>
+                  <span className="ofs-vast-market-edge">
+                    {scaleMax <= BUDGET_SLIDER_MAX ? `${money(BUDGET_SLIDER_MAX)}+` : money(scaleMax)}
+                  </span>
+                </div>
+              </div>
+            </div>
+            <p className="ofs-settings-muted">{t('studio.settings.vast.budgetHint')}</p>
+          </section>
+        </>
+      ) : (
+        <div className="ofs-settings-summary-row">
+          <div className="ofs-settings-summary-copy">
+            <span className="ofs-settings-label">{t('studio.settings.vast.strategySummary')}</span>
+            <span className="ofs-settings-summary-value">
+              {t(`studio.settings.vast.preference.${form.preference}`)}
+              {' · '}
+              {t(`studio.settings.vast.sessionMode.${form.sessionMode}`)}
+              {' · '}
+              {money(form.maxHourlyBudget)}/h
             </span>
           </div>
-          <SegmentBar segments={segments} labelOf={weightOf} className="is-weights" />
-          <ul className="ofs-vast-legend">
-            {segments.map((segment) => (
-              <li key={segment.key} data-k={segment.key}>
-                <i className="ofs-vast-swatch" data-k={segment.key} aria-hidden="true" />
-                <span>{weightOf(segment.key)}</span>
-                <b>{Math.round(segment.share)}%</b>
-              </li>
-            ))}
-          </ul>
-        </div>
-        <p className="ofs-settings-muted">{t('studio.settings.vast.sessionModeHint')}</p>
-      </section>
-
-      <section className="ofs-vast-block">
-        <div className="ofs-settings-label-row">
-          <div className="ofs-settings-inline">
-            <span className="ofs-settings-label">{t('studio.settings.vast.budget')}</span>
-            <Tooltip text={t('studio.settings.vast.budgetTip')} side="bottom" />
-          </div>
-          <span className="ofs-vast-readout">{money(form.maxHourlyBudget)}/h</span>
-        </div>
-        <div className="ofs-vast-budget">
-          <div
-            className={`ofs-step-slider-wrap ofs-vast-slider${draggingBudget ? ' is-dragging' : ''}`}
-            style={{ '--ofs-step-pct': `${sliderPct}%` }}
+          <button
+            type="button"
+            className="ofs-settings-text-btn"
+            onClick={() => setStrategyExpanded(true)}
           >
-            <div className="ofs-step-track" aria-hidden="true">
-              <div className="ofs-step-track-fill" />
-              <span className="ofs-step-knob" />
-            </div>
-            <input
-              className="ofs-step-slider"
-              type="range"
-              min={scaleMin}
-              max={scaleMax}
-              step={BUDGET_STEP}
-              value={Math.min(Math.max(budgetValue, scaleMin), scaleMax)}
-              aria-label={t('studio.settings.vast.budget')}
-              onPointerDown={() => setDraggingBudget(true)}
-              onPointerUp={() => setDraggingBudget(false)}
-              onPointerCancel={() => setDraggingBudget(false)}
-              onBlur={() => setDraggingBudget(false)}
-              onChange={(event) => onPatch({ maxHourlyBudget: Number(event.target.value) })}
-            />
-          </div>
-          <div className="ofs-vast-market">
-            <div className="ofs-vast-market-axis" aria-hidden="true">
-              {priceDots.map((dot) => (
-                <span
-                  key={dot.key}
-                  className={`ofs-vast-market-dot${dot.price <= budgetValue ? ' is-in' : ''}`}
-                  style={{ left: `${positionOf(dot.price)}%` }}
-                  title={dot.gpuName ? `${dot.gpuName} · ${money(dot.price)}/h` : `${money(dot.price)}/h`}
-                />
-              ))}
-              <span className="ofs-vast-market-cap" style={{ left: `${sliderPct}%` }} />
-            </div>
-            <div className="ofs-vast-market-edges" aria-hidden="true">
-              <span className="ofs-vast-market-edge">{money(scaleMin)}</span>
-              <span className="ofs-vast-market-edge">
-                {scaleMax <= BUDGET_SLIDER_MAX ? `${money(BUDGET_SLIDER_MAX)}+` : money(scaleMax)}
-              </span>
-            </div>
-          </div>
+            {t('studio.settings.vast.strategyAdjust')}
+          </button>
         </div>
-        <p className="ofs-settings-muted">{t('studio.settings.vast.budgetHint')}</p>
-      </section>
+      )}
 
       <div className="ofs-settings-inline">
         <button
