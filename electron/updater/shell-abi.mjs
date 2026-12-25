@@ -10,7 +10,7 @@
  */
 
 /** 当前壳层 ABI 版本；每次不兼容壳层变更时单调递增。 */
-export const SHELL_ABI = 3
+export const SHELL_ABI = 4
 
 /** 默认热更新清单托管地址（Cloudflare Pages，国内直连）。 */
 export const DEFAULT_HOT_MANIFEST_URL = 'https://aigc-studio-8rj.pages.dev/updates/hot-manifest.json'

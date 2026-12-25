@@ -1,5 +1,15 @@
 # 更新日志 (CHANGELOG)
 
+## 0.29.0 (2026-12-25)
+
+### 全新极简暗房安装 / 卸载程序 UI（`SHELL_ABI=4`）
+
+- **自研纯 Win32 + GDI+ + DWM 安装器 UI 插件（`build/nsis-ui/`）**：编写轻量 `x86-unicode` NSIS 插件（`AigcSetupUI.dll`，仅依赖 8 个 Windows 系统 DLL，无第三方运行时与商业皮肤依赖），实现无边框圆角暗房风格与高呼吸感极简排版：安装 4 态（首屏 / 自定义安装位置 / 正在安装 / 已就绪）+ 卸载 3 态（卸载确认 / 正在卸载 / 已卸载）。
+- **交互与高 DPI 适配**：支持线程级 `Per-Monitor V2` 缩放、Win11 原生圆角投影（Win10 回退圆角区域）、现代文件夹选择框（`IFileOpenDialog`）、实时磁盘可用空间探测、快捷方式开关（桌面 / 开始菜单）、平滑进度条与 `AntiAliasGridFit` 抗锯齿渲染。
+- **零侵入接入与静默旁路（`build/installer.nsh`、`electron-builder.yml`）**：通过 `nsis.include` 接入并启用 `AutoCloseWindow true` / `SetAutoClose true` 避免完成后停在隐藏原生页；静默安装（`/S`、`/D=...`）与应用内自动更新（`--updated`）完全旁路自定义 UI，保留 `.blockmap` 差分更新与原有卸载流程。
+- **跨工具链构建与 CI 集成（`tools/build-nsis-ui.mjs`、`.github/workflows/release.yml`）**：优先使用 MSVC `cl.exe`（CI `windows-latest` 通过 `ilammy/msvc-dev-cmd@v1` 自动编译），本地无 MSVC 时自动回退免管理员便携版 `llvm-mingw`；预编译 DLL 输出至 `.tmp/nsis-ui/`，不入仓库。
+- **发版说明**：触及冷更新层 `build/` 与 `electron-builder.yml`，`SHELL_ABI` 由 `3` 递增至 `4`，走完整冷更新 Tag `v0.29.0`；归档 `docs/releases/v0.29.0.md`。
+
 ## 0.28.1 (2026-12-25)
 
 ### 自动更新通道与错误分类修复（`SHELL_ABI=3`）
