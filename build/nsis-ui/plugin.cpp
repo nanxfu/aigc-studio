@@ -529,7 +529,7 @@ void DrawChromeControls(Graphics& gr, UiMode mode) {
 
 void DrawProgressBar(Graphics& gr, float pct) {
     float s = g.dpiScale;
-    float clamped = std::max(0.0f, std::min(100.0f, pct));
+    float clamped = (std::max)(0.0f, (std::min)(100.0f, pct));
     RectF track = ScaledRect(96, 236, kWinW - 192, 6);
     GraphicsPath tp;
     MakeRoundRectPath(tp, track, 3.0f * s);
@@ -537,7 +537,7 @@ void DrawProgressBar(Graphics& gr, float pct) {
     gr.FillPath(&tb, &tp);
 
     if (clamped > 0.5f) {
-        float fw = std::max(track.Height, track.Width * (clamped / 100.0f));
+        float fw = (std::max)(track.Height, track.Width * (clamped / 100.0f));
         RectF fill(track.X, track.Y, fw, track.Height);
         GraphicsPath fp;
         MakeRoundRectPath(fp, fill, 3.0f * s);
@@ -723,7 +723,7 @@ void PaintWindow(HWND hwnd) {
                 DrawCenteredText(gr, mode == MODE_INSTALLING ? L"正在安装" : L"正在卸载", fHeadSm, 188.0f, kTextPri);
                 DrawProgressBar(gr, dispPct);
                 wchar_t pctBuf[16]{};
-                swprintf(pctBuf, 16, L"%d%%", static_cast<int>(std::round(std::max(0.0f, std::min(100.0f, dispPct)))));
+                swprintf(pctBuf, 16, L"%d%%", static_cast<int>(std::round((std::max)(0.0f, (std::min)(100.0f, dispPct)))));
                 DrawCenteredText(gr, pctBuf, fMeta, 258.0f, kTextMuted);
                 break;
             }
@@ -982,7 +982,7 @@ void UpdateProgressTick(HWND hwnd) {
         int pos = static_cast<int>(SendMessageW(hProg, PBM_GETPOS, 0, 0));
         if (pos > rng.iLow) {
             float rawPct = (static_cast<float>(pos - rng.iLow) / static_cast<float>(span)) * 96.0f;
-            rawPct = std::max(0.0f, std::min(96.0f, rawPct));
+            rawPct = (std::max)(0.0f, (std::min)(96.0f, rawPct));
             if (rawPct > g.targetPct) g.targetPct = rawPct;
             g.lastRawPos = pos;
         }
@@ -993,7 +993,7 @@ void UpdateProgressTick(HWND hwnd) {
     float timeConst = (mode == MODE_UNINSTALLING) ? 1800.0f : 45000.0f;
     float drift = g.softCeiling * (1.0f - std::exp(-static_cast<float>(elapsedMs) / timeConst));
     if (drift > g.targetPct && g.targetPct < g.softCeiling) {
-        g.targetPct = std::min(g.softCeiling, drift);
+        g.targetPct = (std::min)(g.softCeiling, drift);
     }
 
     float prev = g.displayPct;
@@ -1145,7 +1145,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             float pct = static_cast<float>(wParam);
             EnterCriticalSection(&g.lock);
             g.manualProgress = true;
-            if (pct > g.targetPct) g.targetPct = std::min(100.0f, pct);
+            if (pct > g.targetPct) g.targetPct = (std::min)(100.0f, pct);
             LeaveCriticalSection(&g.lock);
             return 0;
         }

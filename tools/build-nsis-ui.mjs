@@ -116,6 +116,7 @@ async function main() {
       '/O2',
       '/MT',
       '/EHsc',
+      '/utf-8',
       '/std:c++17',
       '/DUNICODE',
       '/D_UNICODE',
