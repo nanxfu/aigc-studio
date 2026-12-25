@@ -203,6 +203,12 @@ PBR 组合预览使用同一材质版本且尺寸一致的四张通道图。进�
 
 `npm run icons:check` 校验三层资产齐全与尺寸表完整；CI 与 Release 流程都会在打包前执行它，防止任一端单独漂移。
 
+## 安装与卸载向导（2026-12-25）
+
+Windows NSIS 安装包与卸载程序（`build/nsis-ui/` + `build/installer.nsh`）沿用同一套暗房极简语言：无边框圆角窗体、墨黑微渐变底色（`#16161A → #0E0E11`）、淡安全灯晕光、`#E6613E` 主按钮/复选框/细进度条，不放标题栏文字、背景网格或冗余宣传卡片，每页保留 2～3 个核心视觉焦点。
+
+深色背景文字使用 GDI+ `AntiAliasGridFit` 避免 RGB 子像素彩边；UI 线程单独开启 `Per-Monitor V2` 缩放以规避 NSIS 宿主进程 DPI-Unaware 导致的双重放大。插件仅依赖 Windows 系统 DLL，构建产物输出至 `.tmp/nsis-ui/`（不入仓库）；静默安装（`/S`、`/D=...`）与自动更新（`--updated`）完全旁路自定义窗口。
+
 ## 响应性、撤销容错与键盘优先（2026-12-08）
 
 同心圆角派生规则固化到 `web/styles/tokens.css`（`--ofs-r-inner-lg/md/sm`，按 `max(floor, outer - padding)` 计算），作品条、画廊骨架卡与命令面板统一引用；算力与队列弹层以 `transform-origin: top right` 锚定右上触发胶囊。舞台交接接入 800ms 高频交互降级（`motionDurationFor`）：连续第 3 次压缩至 45% 时长，第 4 次起 0ms 瞬切，快速翻图不拖沓。

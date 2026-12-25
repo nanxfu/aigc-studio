@@ -1,0 +1,9 @@
+LIBRARY AigcSetupUI
+EXPORTS
+    ShowInstall
+    AttachProgress
+    SetProgress
+    ShowDone
+    ShowUninstall
+    ShowUninstallDone
+    Close

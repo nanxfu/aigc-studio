@@ -102,6 +102,14 @@ jobs:
       - name: Host tests
         run: npm run test:host
 
+      - name: Setup MSVC x86 for NSIS UI plugin
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Build NSIS UI plugin
+        run: npm run nsis-ui:build
+
       - name: Build web
         run: npm run build:web
 

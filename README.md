@@ -9,7 +9,7 @@
 **装在自己电脑上的个人 AIGC 创作工作台——作品、素材库与后期留在本地，算力按任务插拔。**<br/>
 免配 Python、PyTorch 或 ComfyUI，安装包打开即用。轻任务直接跑本机显卡，重任务按需借云卡或 API，用完自动关机；从找灵感、出图、局部改、转视频/3D 到后期交付，全部收在同一个本地工作区里。
 
-[![Version](https://img.shields.io/badge/Version-0.25.0-blue?style=flat-square)](https://github.com/nanxfu/aigc-studio/releases)
+[![Version](https://img.shields.io/badge/Version-0.29.0-blue?style=flat-square)](https://github.com/nanxfu/aigc-studio/releases)
 [![Website](https://img.shields.io/badge/Website-aigc--studio--8rj.pages.dev-e6613e?style=flat-square)](https://aigc-studio-8rj.pages.dev)
 [![Electron](https://img.shields.io/badge/Electron-Desktop-47848F?style=flat-square)](https://www.electronjs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-black?style=flat-square)](package.json)
@@ -266,8 +266,10 @@ npm run dev:web      # Vite 前端（默认 http://127.0.0.1:5173）
 
 ```powershell
 npm run pack         # 构建免安装目录（输出至 release/win-unpacked/）
-npm run dist         # 构建安装包与便携版（输出至 release/）
+npm run dist         # 自动编译 NSIS UI 插件并构建安装包与便携版（输出至 release/）
 ```
+
+> `npm run dist` 会先执行 `npm run nsis-ui:build` 编译 `build/nsis-ui/` 安装/卸载界面插件（自动探测 MSVC x86 `cl.exe` 或便携版 `llvm-mingw` `i686-w64-mingw32-g++`）。
 
 ### 更新与前置预期
 

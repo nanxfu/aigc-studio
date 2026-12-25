@@ -83,11 +83,14 @@ win:
 
 nsis:
   oneClick: false
-  allowToChangeInstallationDirectory: true
+  # 目录选择与快捷方式开关已由 build/installer.nsh + AigcSetupUI 暗房 UI 接管，
+  # 静默参数 /S 与 /D=... 仍由 NSIS 内核原生支持。
+  allowToChangeInstallationDirectory: false
   perMachine: false
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: AIGC Studio
+  include: build/installer.nsh
   # 差分更新依赖 .blockmap；显式声明，避免未来默认值变化后静默退化为全量下载。
   # 当前 asar: false，没有 app.asar 可存，不需要 "store-asar"。
   differentialPackage: true
